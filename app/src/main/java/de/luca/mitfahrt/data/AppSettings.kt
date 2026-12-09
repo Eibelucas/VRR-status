@@ -2,6 +2,10 @@ package de.luca.mitfahrt.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import de.luca.mitfahrt.shared.transit.BuiltInRegionProfiles
+import de.luca.mitfahrt.shared.transit.RegionProfile
+import de.luca.mitfahrt.shared.transit.SourcePolicy
+import de.luca.mitfahrt.shared.transit.TransitSources
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
@@ -54,6 +58,20 @@ data class SettingDefinition(
                     .distinct().joinToString(",")
                 "report_fields" -> (text.split(',').map(String::trim).filter { it in listOf("line", "route", "date", "operator_times", "own_arrival", "sources") } + "sources")
                     .distinct().joinToString(",")
+                TransitSources.SETTING_VRS_TRIAS_ENDPOINT -> when {
+                    text.isEmpty() -> ""
+                    text.length <= 512 &&
+                        !text.any { it.isWhitespace() || it.isISOControl() } &&
+                        text.startsWith("https://", ignoreCase = true) &&
+                        text.length > 8 -> text
+                    else -> null
+                }
+                TransitSources.SETTING_VRS_REQUESTOR_REF -> when {
+                    text.isEmpty() -> ""
+                    text.length <= 128 &&
+                        !text.any { it.isWhitespace() || it.isISOControl() || it in "<>&\"'" } -> text
+                    else -> null
+                }
                 else -> if (key.startsWith("tpl_")) TextTemplates.clean(text, TextTemplates.slots.firstOrNull { it.key == key }?.maxLength ?: 120) else text
             }
         }
@@ -168,6 +186,31 @@ object SettingsCatalog {
             hint = "Zeigt einen Hinweis, wenn der bestätigte NEW-Bus mindestens 3 Minuten von der VRR-Prognose abweicht."),
         b("offline_prefetch", "Stammhaltestellen im WLAN offline vorladen", "live", true,
             hint = "Lädt einmal täglich im WLAN die Fahrpläne deiner aktiven Routen für Funklöcher vor."),
+        b(TransitSources.SETTING_VRR_ENABLED, "VRR als Datenquelle verwenden", "live", true,
+            hint = "Wenn ausgeschaltet, gehen keine Abfragen an den VRR und alte VRR-Cachewerte werden ausgeblendet. Lokale Fahrpläne und zulässige NEW-Fahrzeugdaten bleiben nutzbar."),
+        c(
+            TransitSources.SETTING_REGION_ID,
+            "Betriebsgebiet",
+            "live",
+            BuiltInRegionProfiles.MOENCHENGLADBACH.id,
+            *BuiltInRegionProfiles.all.map { it.id to it.displayName }.toTypedArray()
+        ),
+        t(
+            TransitSources.SETTING_VRS_TRIAS_ENDPOINT,
+            "VRS TRIAS-Endpunkt (optional)",
+            "live",
+            "",
+            advanced = true,
+            hint = "Nur nach eigener VRS-OpenService-Freigabe (api@vrs.de) als https://-URL eintragen. Bleibt leer für Testdaten/Offline."
+        ),
+        t(
+            TransitSources.SETTING_VRS_REQUESTOR_REF,
+            "VRS RequestorRef / Zugangskennung (optional)",
+            "live",
+            "",
+            advanced = true,
+            hint = "Persönliche Kennung aus der VRS-Nutzungsvereinbarung. Wird niemals im Repository hinterlegt."
+        ),
         c("alert_target", "Vibration auf", "alerts", "both", "phone" to "Handy", "watch" to "Watch", "both" to "Beiden Geräten", "auto" to "Watch, wenn verbunden"),
         c("vibration_arrival", "Vibration: Bus kommt", "alerts", "double", "short" to "Kurz", "double" to "Zweimal", "long" to "Lang", "off" to "Aus", advanced = true),
         c("vibration_exit", "Vibration: Aussteigen", "alerts", "long", "short" to "Kurz", "double" to "Zweimal", "long" to "Lang", "off" to "Aus", advanced = true),
@@ -417,3 +460,35 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
     }
     companion object { const val PREFERENCES = "app_customization" }
 }
+
+/** True when VRR EFA requests and cached VRR display data are allowed. */
+fun AppSettings.vrrEnabled(): Boolean = bool(TransitSources.SETTING_VRR_ENABLED, true)
+
+/** Active declarative region profile selected in settings. */
+fun AppSettings.regionProfile(): RegionProfile =
+    BuiltInRegionProfiles.byId(string(TransitSources.SETTING_REGION_ID, BuiltInRegionProfiles.MOENCHENGLADBACH.id))
+
+/** Maps user settings and active region profile to the shared [SourcePolicy]. */
+fun AppSettings.toSourcePolicy(): SourcePolicy = regionProfile().toPolicy(
+    disabledSources = if (vrrEnabled()) emptySet() else setOf(TransitSources.VRR_EFA_ID)
+)
+
+/** True only if the active region profile and user settings include an enabled vehicle-position source. */
+fun AppSettings.liveMapAllowed(): Boolean = regionProfile().liveMapAllowed(toSourcePolicy())
+
+/** Local user configuration for the VRS OpenService TRIAS interface (no embedded keys). */
+data class VrsOpenServiceConfig(
+    val endpointUrl: String = "",
+    val requestorRef: String = ""
+) {
+    val isConfigured: Boolean
+        get() = endpointUrl.startsWith("https://", ignoreCase = true) &&
+            endpointUrl.length > 8 &&
+            requestorRef.isNotBlank()
+}
+
+/** Reads optional user-supplied VRS OpenService TRIAS credentials from [AppSettings]. */
+fun AppSettings.vrsOpenServiceConfig(): VrsOpenServiceConfig = VrsOpenServiceConfig(
+    endpointUrl = string(TransitSources.SETTING_VRS_TRIAS_ENDPOINT, "").trim(),
+    requestorRef = string(TransitSources.SETTING_VRS_REQUESTOR_REF, "").trim()
+)

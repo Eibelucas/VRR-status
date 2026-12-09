@@ -1,7 +1,15 @@
 package de.luca.mitfahrt.wear
 
+import de.luca.mitfahrt.shared.WatchLibrary
+import de.luca.mitfahrt.shared.WatchProtocol
 import de.luca.mitfahrt.shared.WatchRide
 import de.luca.mitfahrt.shared.WatchTile
+import de.luca.mitfahrt.shared.transit.ResolvedTimeState
+import de.luca.mitfahrt.shared.transit.SourceDisabledException
+import de.luca.mitfahrt.shared.transit.TransitSources
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -42,6 +50,102 @@ class WatchOfflineTest {
         assertNull(DepartureIdentity.from(mapOf("ride_stop_id" to "x")))
         assertEquals(identity, DepartureIdentity.from(mapOf("ride_stop_id" to identity.stopId, "ride_line_id" to identity.lineId,
             "ride_trip_code" to identity.tripCode, "ride_planned" to identity.planned.toString())))
+    }
+
+    @Test fun `DirectVrr makes zero network requests when VRR is disabled`() = runBlocking {
+        assertTrue(DirectVrr.isAllowed(emptyMap()))
+        assertFalse(DirectVrr.isAllowed(mapOf(TransitSources.SETTING_VRR_ENABLED to "false")))
+        var calls = 0
+        val failure = runCatching {
+            DirectVrr.fetch(identity, vrrEnabled = false) {
+                calls++
+                """{"stopEvents":[]}"""
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is SourceDisabledException)
+        assertEquals(0, calls)
+    }
+
+    @Test fun `reconnect keeps newer snapshot and protects v2 planned times against v1 library duplicates`() {
+        val planned = t0.plusSeconds(300) // 08:05 Europe/Berlin
+        val v2Live = WatchRide(
+            sentAt = t0,
+            active = true,
+            running = true,
+            fetchedAt = t0,
+            line = "M12",
+            destination = "Lindenplatz",
+            boardingAt = t0.plusSeconds(420),
+            plannedBoardingAt = planned,
+            sourceId = TransitSources.VRR_EFA_ID,
+            timeState = ResolvedTimeState.LIVE.name,
+            dataAgeSeconds = 5L
+        )
+        val v1SameTime = WatchProtocol.decode(WatchProtocol.encodeV1(v2Live))
+        val libraryWithV1 = WatchLibrary(sentAt = t0, ride = v1SameTime)
+
+        // Same timestamp: v2 metadata from PATH_V2 wins over v1 library duplicate and WatchStore ignores v1 overwrite.
+        assertFalse(shouldAcceptRideSnapshot(v2Live, v1SameTime))
+        assertFalse(shouldAcceptRideSnapshot(v2Live, v2Live.copy(sentAt = t0.minusSeconds(10))))
+        val chosen = selectActiveWatchRide(v2Live, libraryWithV1)!!
+        assertTrue(chosen.hasV2Metadata())
+        assertEquals(planned, chosen.plannedBoardingAt)
+
+        // After disconnect (>120s), watch falls back to planned time on complication without countdown.
+        val disconnectedAt = t0.plusSeconds(180)
+        val offlineComp = ComplicationFace.of(chosen, null, disconnectedAt)
+        assertEquals("08:05", offlineComp.value)
+        assertNull(offlineComp.countdownTo)
+        assertTrue(offlineComp.description.contains("Stand veraltet"))
+
+        // After reconnect, newer schedule-only v2 snapshot replaces offline state with fresh planned display.
+        val reconnectAt = t0.plusSeconds(240)
+        val v2Schedule = v2Live.copy(
+            sentAt = reconnectAt,
+            fetchedAt = reconnectAt,
+            boardingAt = null,
+            sourceId = TransitSources.LOCAL_OFFLINE_TIMETABLE_ID,
+            timeState = ResolvedTimeState.SCHEDULE_ONLY.name,
+            dataAgeSeconds = -1L
+        )
+        assertTrue(shouldAcceptRideSnapshot(v2Live, v2Schedule))
+        val reconnected = selectActiveWatchRide(v2Schedule, libraryWithV1)!!
+        assertEquals(reconnectAt, reconnected.sentAt)
+        assertEquals(WatchDataState.LIVE, WatchFreshness.state(reconnected, reconnectAt.plusSeconds(10)))
+        assertEquals(RideTimeDisplay("08:05", "Plan · keine Live-Zeit"), rideTimeDisplay(reconnected, reconnectAt.plusSeconds(10)))
+    }
+
+    @Test fun `in-flight DirectVrr is discarded on disable and v1 watches lose DepartureIdentity once synced`() = runBlocking {
+        var enabled = true
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val job = async {
+            runCatching {
+                DirectVrr.fetch(identity, vrrEnabled = true, isEnabled = { enabled }) {
+                    started.complete(Unit)
+                    gate.await()
+                    """{"stopEvents":[${event("new:80007: :H:m26", "4711", "2026-11-18T07:10:00Z", "2026-11-18T07:13:00Z")}]}"""
+                }
+            }
+        }
+        started.await()
+        enabled = false
+        gate.complete(Unit)
+        assertTrue(job.await().exceptionOrNull() is SourceDisabledException)
+
+        // Disconnected legacy watch library before sync still carries DepartureIdentity (documented boundary).
+        val legacyBeforeSync = mapOf(
+            "ride_stop_id" to identity.stopId,
+            "ride_line_id" to identity.lineId,
+            "ride_trip_code" to identity.tripCode,
+            "ride_planned" to identity.planned.toString()
+        )
+        assertNotNull(DepartureIdentity.from(legacyBeforeSync))
+
+        // Synced WatchLibrary when VRR is off removes ride_* identity keys, disabling DirectVrr even for v1 APKs.
+        val syncedAfterDisable = mapOf(TransitSources.SETTING_VRR_ENABLED to "false")
+        assertNull(DepartureIdentity.from(syncedAfterDisable))
+        assertFalse(DirectVrr.isAllowed(syncedAfterDisable))
     }
 
     @Test fun `watch switches only after the phone reports the new journey`() {

@@ -105,7 +105,7 @@ data class WidgetPalette(
     }
 }
 
-enum class FetchFailure { OFFLINE, SOURCE }
+enum class FetchFailure { OFFLINE, SOURCE, SOURCE_DISABLED }
 
 /** Last fetched data for one widget. Nothing in here is ever written back to the app's stores. */
 data class WidgetSnapshot(

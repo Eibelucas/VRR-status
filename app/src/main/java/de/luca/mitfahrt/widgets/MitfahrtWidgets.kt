@@ -118,16 +118,25 @@ object MitfahrtWidgets {
             val age = previous.fetchedAt?.let { now.epochSecond - it.epochSecond }
             val recent = age != null && age in 0 until
                 (if (userInitiated) MANUAL_MIN_GAP_SECONDS else PERIODIC_MIN_AGE_SECONDS)
-            if (config.kind != WidgetKind.ACTIVE && recent && previous.failure == null) return@forEach
+            val vrrAllowed = repository.vrrAllowed()
+            if (vrrAllowed && config.kind != WidgetKind.ACTIVE && recent && previous.failure == null) return@forEach
             if (config.kind == WidgetKind.ROUTE && repository.route(config.targetId) == null) {
                 store.saveSnapshotIfCurrent(id, config, request.revision, WidgetSnapshot(targetMissing = true)); return@forEach
+            }
+            if (!vrrAllowed) {
+                store.saveSnapshotIfCurrent(id, config, request.revision, repository.fetch(config, previous, now, flipped)); return@forEach
             }
             if (!online && config.kind != WidgetKind.ACTIVE) {
                 val offlineSnap = repository.offlineFallback(config, now, FetchFailure.OFFLINE, flipped)
                     ?: previous.copy(failure = FetchFailure.OFFLINE, failedAt = now)
                 store.saveSnapshotIfCurrent(id, config, request.revision, offlineSnap); return@forEach
             }
-            store.saveSnapshotIfCurrent(id, config, request.revision, repository.fetch(config, previous, now, flipped))
+            val fetched = repository.fetch(config, previous, now, flipped)
+            val safeSnapshot = if (!repository.vrrAllowed() && fetched.failure != FetchFailure.SOURCE_DISABLED) {
+                repository.offlineFallback(config, now, FetchFailure.SOURCE_DISABLED, flipped)
+                    ?: WidgetSnapshot(fetchedAt = null, failure = FetchFailure.SOURCE_DISABLED, failedAt = now)
+            } else fetched
+            store.saveSnapshotIfCurrent(id, config, request.revision, safeSnapshot)
         }
     }
 

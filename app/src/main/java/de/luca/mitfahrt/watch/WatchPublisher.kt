@@ -14,6 +14,7 @@ import java.time.Instant
 import de.luca.mitfahrt.MitfahrtApplication
 import de.luca.mitfahrt.data.AppSettingsStore
 import de.luca.mitfahrt.data.RuntimeAlertOptions
+import de.luca.mitfahrt.data.toSourcePolicy
 import de.luca.mitfahrt.shared.WatchCompanion
 
 class WatchPublisher(context: Context, private val store: RideStore) {
@@ -45,14 +46,15 @@ class WatchPublisher(context: Context, private val store: RideStore) {
         scope.launch { (contextRef as MitfahrtApplication).savedStops.state.collect { publish(urgent = true) } }
         scope.launch {
             store.state.map { state ->
+                val policy = settings.current().toSourcePolicy()
                 listOf(
-                    state.watchSnapshot().copy(sentAt = Instant.EPOCH),
+                    state.watchSnapshot(policy = policy).copy(sentAt = Instant.EPOCH),
                     state.transferHandoff,
                     state.missedBusPrompt,
                     state.alternateBus?.vehicle?.id
                 )
             }.distinctUntilChanged().collectLatest {
-                val active = store.state.value.watchSnapshot()
+                val active = store.state.value.watchSnapshot(policy = settings.current().toSourcePolicy())
                 publish(urgent = true)
                 while (active.running && active.active) {
                     delay(60_000)
@@ -96,18 +98,24 @@ class WatchPublisher(context: Context, private val store: RideStore) {
                 connected = Wearable.getNodeClient(contextRef).connectedNodes.await().isNotEmpty(); connectedAt = now
             }
             val tracking = store.state.value
-            val snapshot = tracking.watchSnapshot(now)
+            val currentSettings = settings.current()
+            val snapshot = tracking.watchSnapshot(now, policy = currentSettings.toSourcePolicy())
             val normalizedKey = snapshot.copy(sentAt = Instant.EPOCH).toString()
             val rideChanged = normalizedKey != lastRideKey
             val heartbeatDue = now.epochSecond - lastRideSentAt.epochSecond >= 55
             if (rideChanged || heartbeatDue || forceMap) {
-                val request = PutDataRequest.create(WatchProtocol.PATH).setData(WatchProtocol.encode(snapshot))
-                if (urgent && rideChanged) request.setUrgent()
-                client.putDataItem(request).await()
+                val v1Request = PutDataRequest.create(WatchProtocol.PATH).setData(WatchProtocol.encodeV1(snapshot))
+                val v2Request = PutDataRequest.create(WatchProtocol.PATH_V2).setData(WatchProtocol.encodeV2(snapshot))
+                if (urgent && rideChanged) {
+                    v1Request.setUrgent()
+                    v2Request.setUrgent()
+                }
+                client.putDataItem(v1Request).await()
+                client.putDataItem(v2Request).await()
                 lastRideKey = normalizedKey
                 lastRideSentAt = now
             }
-            val gpsEnabled = settings.current().bool("gps_next_stop", true) && settings.current().string("location_mode") != "off"
+            val gpsEnabled = currentSettings.bool("gps_next_stop", true) && currentSettings.string("location_mode") != "off"
             watchFaceMap.publish(tracking, gpsEnabled = gpsEnabled, force = forceMap)
             companion.publish(forceUrgent = urgent && (rideChanged || forceMap))
         } catch (cancelled: CancellationException) { throw cancelled

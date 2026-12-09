@@ -27,8 +27,8 @@ import java.time.format.DateTimeFormatter
 class RideTileService : TileService() {
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> {
         val store = (application as WatchApplication).store
-        val snapshot = store.ride.value
         val library = store.library.value
+        val snapshot = selectActiveWatchRide(store.ride.value, library)
         val selectedMode = library.settings["watch_tile"] in setOf("route", "stop")
         val selection = library.tile
         val now = Instant.now()

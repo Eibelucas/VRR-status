@@ -1,6 +1,10 @@
 package de.luca.mitfahrt.wear
 
+import de.luca.mitfahrt.shared.WatchLibrary
 import de.luca.mitfahrt.shared.WatchRide
+import de.luca.mitfahrt.shared.transit.ResolvedTimeState
+import de.luca.mitfahrt.shared.transit.SourceDisabledException
+import de.luca.mitfahrt.shared.transit.TransitSources
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -22,7 +26,8 @@ object WatchFreshness {
     fun state(ride: WatchRide, now: Instant): WatchDataState {
         if (!ride.stale(now)) return WatchDataState.LIVE
         val age = Duration.between(ride.sentAt, now).toMinutes()
-        val over = (if (ride.boarded) ride.terminalAt else ride.boardingAt)?.let { now.isAfter(it.plusSeconds(15 * 60)) } == true
+        val referenceTarget = ride.liveTargetAt() ?: ride.plannedTargetAt()
+        val over = referenceTarget?.let { now.isAfter(it.plusSeconds(15 * 60)) } == true
         return if (age in 0..USABLE_MINUTES && !over) WatchDataState.OFFLINE else WatchDataState.EXPIRED
     }
 
@@ -55,6 +60,9 @@ data class DirectDeparture(val at: Instant, val live: Boolean, val cancelled: Bo
  * Only an event with the same line, trip and planned time is used; anything else is no result.
  */
 object DirectVrr {
+    fun isAllowed(settings: Map<String, String>): Boolean =
+        settings[TransitSources.SETTING_VRR_ENABLED] != "false"
+
     fun parse(root: JSONObject, identity: DepartureIdentity, fetchedAt: Instant): DirectDeparture? {
         val events = root.optJSONArray("stopEvents") ?: return null
         val matches = (0 until events.length()).mapNotNull { events.optJSONObject(it) }.filter { event ->
@@ -70,23 +78,35 @@ object DirectVrr {
         return DirectDeparture(estimated ?: identity.planned, estimated != null, cancelled, fetchedAt)
     }
 
-    suspend fun fetch(identity: DepartureIdentity): DirectDeparture? = withContext(Dispatchers.IO) {
+    suspend fun fetch(
+        identity: DepartureIdentity,
+        vrrEnabled: Boolean = true,
+        isEnabled: () -> Boolean = { vrrEnabled },
+        transport: suspend (String) -> String? = ::defaultDirectVrrFetch
+    ): DirectDeparture? {
+        if (!vrrEnabled || !isEnabled()) throw SourceDisabledException(TransitSources.VRR_EFA_ID, "VRR ist deaktiviert.")
         val params = mapOf("outputFormat" to "rapidJSON", "language" to "de", "type_dm" to "stop", "name_dm" to identity.stopId,
             "mode" to "direct", "limit" to "40", "useRealtime" to "1",
             "itdDate" to identity.planned.atZone(ZoneId.of("Europe/Berlin")).format(DateTimeFormatter.ofPattern("yyyyMMdd")),
             "itdTime" to identity.planned.minusSeconds(120).atZone(ZoneId.of("Europe/Berlin")).format(DateTimeFormatter.ofPattern("HHmm")))
         val query = params.entries.joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
-        val connection = URI("https://openservice.vrr.de/static03/XML_DM_REQUEST?$query").toURL().openConnection() as HttpURLConnection
+        val body = transport("https://openservice.vrr.de/static03/XML_DM_REQUEST?$query")
+        if (!vrrEnabled || !isEnabled()) throw SourceDisabledException(TransitSources.VRR_EFA_ID, "VRR ist deaktiviert.")
+        if (body == null) return null
+        return parse(JSONObject(body), identity, Instant.now())
+    }
+
+    private suspend fun defaultDirectVrrFetch(url: String): String? = withContext(Dispatchers.IO) {
+        val connection = URI(url).toURL().openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 10_000; connection.readTimeout = 15_000
             connection.setRequestProperty("Accept", "application/json")
             if (connection.responseCode != 200) return@withContext null
-            val body = connection.inputStream.bufferedReader().use { reader ->
+            connection.inputStream.bufferedReader().use { reader ->
                 val text = StringBuilder(); val buffer = CharArray(8192)
                 while (true) { val n = reader.read(buffer); if (n < 0) break; text.append(buffer, 0, n); require(text.length <= 1_500_000) }
                 text.toString()
             }
-            parse(JSONObject(body), identity, Instant.now())
         } finally { connection.disconnect() }
     }
 }
@@ -110,20 +130,36 @@ data class ComplicationFace(val title: String, val value: String, val descriptio
             val current = ride?.takeIf { it.active }
             if (current != null) {
                 val state = WatchFreshness.state(current, now)
-                val target = if (current.boarded) current.terminalAt else current.boardingAt
+                val resolvedState = current.resolvedTimeState()
+                val liveTarget = current.liveTargetAt()?.takeIf {
+                    resolvedState == null || resolvedState == ResolvedTimeState.LIVE || resolvedState == ResolvedTimeState.DEMO
+                }
+                val plannedTarget = current.plannedTargetAt()
                 val title = current.line.take(7).ifBlank { "Bus" }
                 return when {
                     current.cancelled -> ComplicationFace(title, "Ausfall", "Linie ${current.line} fällt aus", null, null)
-                    state == WatchDataState.EXPIRED || target == null ->
+                    state == WatchDataState.EXPIRED ->
                         ComplicationFace(title, "–", "Mitfahrt · keine aktuelle Zeit", null, null)
+                    state == WatchDataState.LIVE && liveTarget != null -> ComplicationFace(
+                        title, WatchFreshness.clock(liveTarget),
+                        "Linie ${current.line} · ${if (current.boarded) "Ankunft" else "Abfahrt"} ${WatchFreshness.clock(liveTarget)}",
+                        liveTarget, listOfNotNull(current.sentAt, current.fetchedAt).minOrNull()?.plusSeconds(120),
+                        "${current.line} · ${WatchFreshness.clock(liveTarget)}"
+                    )
+                    plannedTarget != null -> {
+                        val clock = WatchFreshness.clock(plannedTarget)
+                        val note = if (state == WatchDataState.OFFLINE) "Stand veraltet" else "keine Live-Zeit"
+                        ComplicationFace(
+                            title, clock,
+                            "Linie ${current.line} · Plan $clock · $note",
+                            null, current.sentAt.plusSeconds(WatchFreshness.USABLE_MINUTES * 60),
+                            "${current.line} · Plan $clock"
+                        )
+                    }
                     state == WatchDataState.OFFLINE -> ComplicationFace("Stand", WatchFreshness.clock(current.fetchedAt ?: current.sentAt),
                         "Offline · letzter Stand ${WatchFreshness.clock(current.fetchedAt ?: current.sentAt)}", null,
                         current.sentAt.plusSeconds(WatchFreshness.USABLE_MINUTES * 60))
-                    // Live data: count down until two minutes after the source time, then fall back.
-                    else -> ComplicationFace(title, WatchFreshness.clock(target),
-                        "Linie ${current.line} · ${if (current.boarded) "Ankunft" else "Abfahrt"} ${WatchFreshness.clock(target)}",
-                        target, listOfNotNull(current.sentAt, current.fetchedAt).minOrNull()?.plusSeconds(120),
-                        "${current.line} · ${WatchFreshness.clock(target)}")
+                    else -> ComplicationFace(title, "–", "Mitfahrt · keine aktuelle Zeit", null, null)
                 }
             }
             val chosen = tile?.takeIf { now.epochSecond - it.fetchedAt.epochSecond in -60..120 }
@@ -133,5 +169,22 @@ data class ComplicationFace(val title: String, val value: String, val descriptio
                 at.takeIf { chosen.live }, chosen.fetchedAt.plusSeconds(120), "${chosen.line} · ${WatchFreshness.clock(at)}")
             return ComplicationFace("Mitfahrt", "–", "Mitfahrt · keine Fahrt", null, null)
         }
+    }
+}
+
+/**
+ * Selects the authoritative [WatchRide] between the direct ride channel (`/mitfahrt/ride/v2` or `/v1`)
+ * and the optional companion library copy, preferring the newer snapshot and richer v2 metadata on ties.
+ */
+internal fun selectActiveWatchRide(ride: WatchRide?, library: WatchLibrary): WatchRide? {
+    val libRide = if (library.sentAt != Instant.EPOCH) library.ride else null
+    if (libRide == null) return ride
+    if (ride == null) return libRide
+    return when {
+        ride.sentAt.isAfter(libRide.sentAt) -> ride
+        libRide.sentAt.isAfter(ride.sentAt) -> libRide
+        ride.hasV2Metadata() -> ride
+        libRide.hasV2Metadata() -> libRide
+        else -> libRide
     }
 }

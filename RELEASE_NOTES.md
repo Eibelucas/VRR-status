@@ -1,3 +1,10 @@
+## Mitfahrt 26.12.0
+
+- **Gemeinsamer Fahrtstatus für Handy & Uhr:** Einheitliche Auflösung von Planzeit, echter Live-Prognose, Quelle und Datenalter über `:shared` sowie abwärtskompatibles Watch-Protokoll v2. Fehlen aktuelle Live-Daten, zeigt die Uhr ehrlich dieselbe Planzeit wie das Handy statt veralteter Live-Werte.
+- **Vollständige VRR-Abschaltung:** Zentrale Quellensperre über alle Abrufpunkte inklusive Schutz gegen verspätete Antworten nach dem Abschalten – bei „VRR aus“ gehen keine Abfragen an den VRR und alte VRR-Cachewerte werden ausgeblendet; lokale Fahrpläne bleiben nutzbar.
+- **Lokaler GTFS-Fahrplanimport (offline):** Eigene GTFS-ZIP-Dateien über die Android-Dateiauswahl importieren – ohne Upload, ohne automatisches Nachladen und mit null Netzaufrufen im Modus „Nur lokaler Fahrplan“. Unterstützt Feiertagsausnahmen (`calendar_dates.txt`), Fahrten nach Mitternacht (`>= 24:00`), Gültigkeits- und Ablaufprüfung, Pfad-/Größenlimits sowie sicheren Austausch bei Erhalt des Altbestands im Fehlerfall.
+- **Betriebsgebiete & ehrliche Fähigkeiten:** Versionierte Adapter-Schnittstelle mit auswählbarem Betriebsgebiet; ohne echte Live-Fahrzeugpositionen bleibt die Livekarte verborgen. VRS-Livezugang ist nicht enthalten und es werden keine fiktiven Abfahrten angezeigt.
+
 ## Mitfahrt 26.11.2
 
 - **Losgehzeit & Morgen-Check:** Vor dem Einsteigen zeigen App, Now Bar, Uhr und Widget „Los in 4 Min“ / „Jetzt los“ / „Knapp“. Pro Route lässt sich ein Morgen-Check einschalten, der vor dem Zeitfenster still prüft und mit einem Tipp die Fahrt oder die Ausweichroute startet.

@@ -13,6 +13,7 @@ import de.luca.mitfahrt.shared.WatchCompanion
 import de.luca.mitfahrt.shared.WatchFaceMapProtocol
 import de.luca.mitfahrt.shared.WatchFaceMapSnapshot
 import de.luca.mitfahrt.shared.WatchLibrary
+import de.luca.mitfahrt.shared.WatchRide
 import de.luca.mitfahrt.shared.WatchUpdateProtocol
 import com.google.android.gms.wearable.Wearable
 import java.io.File
@@ -72,8 +73,8 @@ class WatchStore(context: Context) {
 
     @Synchronized fun receive(bytes: ByteArray?) {
         val snapshot = runCatching { bytes?.let(WatchProtocol::decode) }.getOrNull() ?: return
-        if (mutable.value?.sentAt?.isAfter(snapshot.sentAt) == true) return
         val previous = mutable.value
+        if (!shouldAcceptRideSnapshot(previous, snapshot)) return
         prefs.edit().putString("snapshot", Base64.encodeToString(bytes, Base64.NO_WRAP)).apply()
         mutable.value = snapshot
         syncMessage.value = null
@@ -81,6 +82,13 @@ class WatchStore(context: Context) {
             RideTileUpdates.request(tileContext)
         RideComplicationUpdates.request(tileContext)
     }
+}
+
+internal fun shouldAcceptRideSnapshot(previous: WatchRide?, incoming: WatchRide): Boolean {
+    if (previous == null) return true
+    if (previous.sentAt.isAfter(incoming.sentAt)) return false
+    if (previous.sentAt == incoming.sentAt && previous.hasV2Metadata() && !incoming.hasV2Metadata()) return false
+    return true
 }
 
 class WatchDataService : WearableListenerService() {
@@ -115,7 +123,9 @@ class WatchDataService : WearableListenerService() {
         }
     }
     override fun onDataChanged(events: DataEventBuffer) {
-        for (event in events) if (event.type == DataEvent.TYPE_CHANGED && event.dataItem.uri.path == WatchProtocol.PATH)
+        for (event in events) if (event.type == DataEvent.TYPE_CHANGED &&
+            (event.dataItem.uri.path == WatchProtocol.PATH_V2 || event.dataItem.uri.path == WatchProtocol.PATH)
+        )
             (application as WatchApplication).store.receive(event.dataItem.data)
         else if (event.type == DataEvent.TYPE_CHANGED && event.dataItem.uri.path == WatchCompanion.LIBRARY)
             (application as WatchApplication).store.receiveLibrary(event.dataItem.data)

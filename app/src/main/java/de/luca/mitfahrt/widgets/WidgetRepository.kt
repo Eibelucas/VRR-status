@@ -13,6 +13,7 @@ import de.luca.mitfahrt.data.RoutePlan
 import de.luca.mitfahrt.data.Stop
 import de.luca.mitfahrt.data.VrrClient
 import de.luca.mitfahrt.data.stopKey
+import de.luca.mitfahrt.data.vrrEnabled
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import java.net.ConnectException
@@ -21,38 +22,49 @@ import java.net.UnknownHostException
 import java.time.Instant
 
 /** Reads the app's existing stores and VRR queries. It never starts, saves or changes a ride. */
-internal class WidgetRepository(private val context: Context) {
-    private val app = context.applicationContext as MitfahrtApplication
-    private val vrr: VrrClient get() = app.vrr
+internal class WidgetRepository(
+    private val context: Context,
+    private val vrrProvider: () -> VrrClient = { (context.applicationContext as MitfahrtApplication).vrr },
+    private val isVrrEnabled: () -> Boolean = { (context.applicationContext as MitfahrtApplication).settingsStore.current().vrrEnabled() },
+    private val offlineBoardsProvider: () -> de.luca.mitfahrt.data.OfflineBoards = { (context.applicationContext as MitfahrtApplication).offlineBoards },
+    private val routePlansProvider: () -> List<RoutePlan> = { (context.applicationContext as MitfahrtApplication).routePlans.current().routes },
+    private val activeStateProvider: () -> ActiveRideInput = {
+        val state = (context.applicationContext as MitfahrtApplication).store.state.value
+        ActiveRideInput(state.ride, state.running, state.lastRefreshFailed, vrrEnabled = isVrrEnabled())
+    },
+    private val smartRouteSelector: (Instant, String?) -> RoutePlan? = { now, flipped ->
+        val application = context.applicationContext as MitfahrtApplication
+        val routes = application.routePlans.current().routes
+        if (routes.isEmpty()) null
+        else if (!flipped.isNullOrBlank() && routes.any { it.id == flipped && it.enabled }) {
+            routes.first { it.id == flipped && it.enabled }
+        } else {
+            val settings = application.settingsStore.current()
+            val overrides = application.dayOverrides.current()
+            val calendar = application.schoolCalendar.state.value
+            routes.firstOrNull { plan ->
+                CustomizationPolicy.active(plan, now, emptyList(), settings, overrides, calendar)
+            }
+        }
+    }
+) {
+    private val vrr: VrrClient get() = vrrProvider()
     // One loader per refresh batch shares its short cache between widgets of the same route.
-    private val loader = PlannedJourneyLoader(vrr::departures, vrr::ride)
+    private val loader = PlannedJourneyLoader({ stop -> vrr.departures(stop) }, { dep -> vrr.ride(dep) })
     private val boards = mutableMapOf<String, List<Departure>>()
 
-    fun activeInput(): ActiveRideInput {
-        val state = app.store.state.value
-        return ActiveRideInput(state.ride, state.running, state.lastRefreshFailed)
-    }
+    fun vrrAllowed(): Boolean = isVrrEnabled()
 
-    fun route(id: String): RoutePlan? = app.routePlans.current().routes.firstOrNull { it.id == id }
+    fun activeInput(): ActiveRideInput = activeStateProvider()
+
+    fun route(id: String): RoutePlan? = routePlansProvider().firstOrNull { it.id == id }
 
     /** Picks the currently active route respecting school calendar, day overrides, and optional 30-min flip. */
-    fun selectSmartRoute(now: Instant, flippedRouteId: String? = null): RoutePlan? {
-        val routes = app.routePlans.current().routes
-        if (routes.isEmpty()) return null
-        if (!flippedRouteId.isNullOrBlank()) {
-            routes.firstOrNull { it.id == flippedRouteId && it.enabled }?.let { return it }
-        }
-        val settings = app.settingsStore.current()
-        val overrides = app.dayOverrides.current()
-        val calendar = app.schoolCalendar.state.value
-        return routes.firstOrNull { plan ->
-            CustomizationPolicy.active(plan, now, emptyList(), settings, overrides, calendar)
-        }
-    }
+    fun selectSmartRoute(now: Instant, flippedRouteId: String? = null): RoutePlan? = smartRouteSelector(now, flippedRouteId)
 
     /** Finds the next route to flip to when tapping the SMART_ROUTE header (alternateRouteId or next enabled route). */
     fun nextSmartFlipRoute(now: Instant, currentFlippedId: String?): RoutePlan? {
-        val routes = app.routePlans.current().routes.filter { it.enabled }
+        val routes = routePlansProvider().filter { it.enabled }
         if (routes.size < 2) return null
         val current = selectSmartRoute(now, currentFlippedId)
         val explicitAlternate = current?.alternateRouteId?.let { altId -> routes.firstOrNull { it.id == altId } }
@@ -69,25 +81,39 @@ internal class WidgetRepository(private val context: Context) {
     }.getOrDefault(true)
 
     /** Returns a new snapshot; on failure falls back to local OfflineBoards when available, or keeps previous data. */
-    suspend fun fetch(config: WidgetConfig, previous: WidgetSnapshot, now: Instant, flippedRouteId: String? = null): WidgetSnapshot = try {
-        when (config.kind) {
-            WidgetKind.STOP -> stop(config, now)
-            WidgetKind.ROUTE -> route(config, previous, now)
-            WidgetKind.SMART_ROUTE -> smartRoute(previous, now, flippedRouteId)
-            WidgetKind.ACTIVE -> active(previous, now)
+    suspend fun fetch(config: WidgetConfig, previous: WidgetSnapshot, now: Instant, flippedRouteId: String? = null): WidgetSnapshot {
+        fun disabledSnapshot(): WidgetSnapshot {
+            boards.clear()
+            return if (config.kind == WidgetKind.ACTIVE) {
+                WidgetSnapshot(fetchedAt = now, failure = FetchFailure.SOURCE_DISABLED, failedAt = now)
+            } else {
+                offlineFallback(config, now, FetchFailure.SOURCE_DISABLED, flippedRouteId)
+                    ?: WidgetSnapshot(fetchedAt = null, failure = FetchFailure.SOURCE_DISABLED, failedAt = now)
+            }
         }
-    } catch (error: CancellationException) {
-        throw error
-    } catch (error: Exception) {
-        val failure = classify(error)
-        offlineFallback(config, now, failure, flippedRouteId) ?: previous.copy(failure = failure, failedAt = now)
+        if (!isVrrEnabled()) return disabledSnapshot()
+        return try {
+            val result = when (config.kind) {
+                WidgetKind.STOP -> stop(config, now)
+                WidgetKind.ROUTE -> route(config, previous, now)
+                WidgetKind.SMART_ROUTE -> smartRoute(previous, now, flippedRouteId)
+                WidgetKind.ACTIVE -> active(previous, now)
+            }
+            if (!isVrrEnabled()) disabledSnapshot() else result
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (!isVrrEnabled()) return disabledSnapshot()
+            val failure = classify(error)
+            offlineFallback(config, now, failure, flippedRouteId) ?: previous.copy(failure = failure, failedAt = now)
+        }
     }
 
     /** Explicit offline board fallback callable even when [isOnline] is already known to be false. */
     fun offlineFallback(config: WidgetConfig, now: Instant, failure: FetchFailure = FetchFailure.OFFLINE, flippedRouteId: String? = null): WidgetSnapshot? {
         return when (config.kind) {
             WidgetKind.STOP -> {
-                val board = app.offlineBoards.getById(config.targetId, now.atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDate()) ?: return null
+                val board = offlineBoardsProvider().getById(config.targetId, now.atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDate()) ?: return null
                 val deps = board.asDepartures(Stop(config.targetId, config.targetName), now).take(12)
                 if (deps.isEmpty()) null else WidgetSnapshot(
                     fetchedAt = board.savedAt, departures = deps, failure = failure, failedAt = now, offlineFallback = true
@@ -108,7 +134,7 @@ internal class WidgetRepository(private val context: Context) {
     }
 
     private fun offlineForPlan(plan: RoutePlan, now: Instant, failure: FetchFailure): WidgetSnapshot? {
-        val board = app.offlineBoards.getById(plan.origin.id, now.atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDate()) ?: return null
+        val board = offlineBoardsProvider().getById(plan.origin.id, now.atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDate()) ?: return null
         val allowed = (plan.allowedLines + plan.line).map { it.trim() }.filter { it.isNotBlank() }
         val deps = board.asDepartures(plan.origin, now).filter { dep ->
             plan.match == RouteMatch.STOP || allowed.isEmpty() || allowed.any { it.equals(dep.line, true) }
@@ -129,7 +155,12 @@ internal class WidgetRepository(private val context: Context) {
 
     private suspend fun stop(config: WidgetConfig, now: Instant): WidgetSnapshot {
         val key = stopKey(config.targetId)
-        val departures = boards[key] ?: vrr.departures(Stop(config.targetId, config.targetName)).also { boards[key] = it }
+        val departures = boards[key] ?: vrr.departures(Stop(config.targetId, config.targetName)).also { loaded ->
+            if (!isVrrEnabled()) throw de.luca.mitfahrt.shared.transit.SourceDisabledException(
+                de.luca.mitfahrt.shared.transit.TransitSources.VRR_EFA_ID
+            )
+            boards[key] = loaded
+        }
         return WidgetSnapshot(
             fetchedAt = now,
             departures = departures.filter {

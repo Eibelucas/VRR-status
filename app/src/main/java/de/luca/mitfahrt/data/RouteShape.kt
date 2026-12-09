@@ -173,7 +173,8 @@ class RouteShapeCache(
 class RouteShapeRepository(
     private val fetchTrip: suspend (Departure) -> List<GeoPoint>?,
     private val cache: RouteShapeCache,
-    private val clock: () -> Instant = Instant::now
+    private val clock: () -> Instant = Instant::now,
+    private val isVrrEnabled: () -> Boolean = { true }
 ) {
     private val mutex = Mutex()
     private val attempts = object : LinkedHashMap<String, Instant>(16, .75f, true) {
@@ -181,7 +182,16 @@ class RouteShapeRepository(
     }
     private var last: RouteShape? = null
 
+    fun clearMemoryCache() {
+        last = null
+        synchronized(attempts) { attempts.clear() }
+    }
+
     suspend fun load(ride: Ride): RouteShape? = mutex.withLock {
+        if (!isVrrEnabled()) {
+            last = null
+            return@withLock null
+        }
         if (ride.demo) return@withLock null
         last?.takeIf { it.journeyKey == ride.departure.key }?.let { cached ->
             // The ride may have been refreshed (diversion stops); re-verify against its current order.
@@ -194,6 +204,10 @@ class RouteShapeRepository(
             attempts[key] = clock()
             val points = try { fetchTrip(ride.departure) } catch (cancelled: CancellationException) { throw cancelled
             } catch (_: Exception) { null }
+            if (!isVrrEnabled()) {
+                last = null
+                return@withLock null
+            }
             points?.let { RouteShape.verify(ride, it, RouteShapeSource.TRIP) }?.let { shape ->
                 cache.put(shape.variantKey, shape.points)
                 last = shape

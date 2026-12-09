@@ -1,17 +1,23 @@
 package de.luca.mitfahrt.wear
 
 import de.luca.mitfahrt.shared.WatchRide
+import de.luca.mitfahrt.shared.transit.ResolvedTimeState
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.ceil
 import java.util.Locale
 
 internal data class RideTileWindow(val startMillis: Long, val endMillis: Long)
 
+private val watchClockFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.of("Europe/Berlin"))
+
 /** Minute boundaries and freshness expiry are known without waking the phone or a timer. */
 internal fun rideTileWindows(ride: WatchRide?, now: Instant): List<RideTileWindow> {
     if (ride?.active != true || ride.stale(now)) return emptyList()
     val expiry = minOf(ride.sentAt.epochSecond + 121, requireNotNull(ride.fetchedAt).epochSecond + 121) * 1000
-    val target = (if (ride.boarded) ride.terminalAt else ride.boardingAt)?.toEpochMilli()
+    val target = ride.liveTargetAt()?.toEpochMilli()
     val windows = mutableListOf<RideTileWindow>()
     var cursor = now.toEpochMilli()
     // Freshness is bounded to at most three minutes, including tolerated future clock skew.
@@ -28,23 +34,54 @@ internal fun rideTileWindows(ride: WatchRide?, now: Instant): List<RideTileWindo
 
 internal data class RideTimeDisplay(val value: String, val detail: String)
 
-/** Missing or expired live times never turn into a synthetic zero-minute arrival. */
-internal fun rideTimeDisplay(ride: WatchRide, now: Instant, minutesOnly: Boolean = false,
-    expired: Boolean = false): RideTimeDisplay {
+/**
+ * Missing or expired live times never turn into a synthetic zero-minute arrival or live countdown.
+ * When a v2 planned schedule time is present and the snapshot is not expired, displays the exact
+ * planned clock time clearly labelled as schedule (never live).
+ */
+internal fun rideTimeDisplay(
+    ride: WatchRide,
+    now: Instant,
+    minutesOnly: Boolean = false,
+    expired: Boolean = false
+): RideTimeDisplay {
     if (ride.cancelled) return RideTimeDisplay("Fällt aus", "Andere Fahrt wählen")
-    if (expired || ride.stale(now)) return RideTimeDisplay("–", if (!ride.running) "Fahrt pausiert" else "Daten veraltet")
-    val target = if (ride.boarded) ride.terminalAt else ride.boardingAt
-    if (target == null) return RideTimeDisplay("–", if (ride.boarded) "Ankunft unbekannt" else "Keine Live-Zeit")
-    val seconds = (target.epochSecond - now.epochSecond).coerceAtLeast(0)
-    val value = when {
-        !ride.boarded && seconds == 0L -> "Erwartet"
-        ride.boarded || minutesOnly -> "${ceil(seconds / 60.0).toInt()} Min"
-        else -> "%d:%02d".format(Locale.ROOT, seconds / 60, seconds % 60)
+    val resolvedState = ride.resolvedTimeState()
+    val liveTarget = ride.liveTargetAt()
+    val plannedTarget = ride.plannedTargetAt()
+    val snapshotStale = expired || ride.stale(now)
+    val liveAllowed = !snapshotStale && liveTarget != null &&
+        (resolvedState == null || resolvedState == ResolvedTimeState.LIVE || resolvedState == ResolvedTimeState.DEMO)
+
+    if (liveAllowed) {
+        val target = liveTarget!!
+        val seconds = (target.epochSecond - now.epochSecond).coerceAtLeast(0)
+        val value = when {
+            !ride.boarded && seconds == 0L -> "Erwartet"
+            ride.boarded || minutesOnly -> "${ceil(seconds / 60.0).toInt()} Min"
+            else -> "%d:%02d".format(Locale.ROOT, seconds / 60, seconds % 60)
+        }
+        val detail = when {
+            ride.boarded -> "bis zum Ziel"
+            ride.boardingIsArrival -> "bis dein Bus kommt"
+            else -> "bis zur Abfahrt"
+        }
+        return RideTimeDisplay(value, detail)
     }
-    val detail = when {
-        ride.boarded -> "bis zum Ziel"
-        ride.boardingIsArrival -> "bis dein Bus kommt"
-        else -> "bis zur Abfahrt"
+
+    val withinUsableOfflineWindow = !expired && WatchFreshness.state(ride, now) != WatchDataState.EXPIRED
+    if (plannedTarget != null && withinUsableOfflineWindow) {
+        val clock = watchClockFormatter.format(plannedTarget)
+        val detail = when {
+            !ride.running -> "Plan · Fahrt pausiert"
+            snapshotStale || resolvedState == ResolvedTimeState.STALE_FALLBACK_TO_SCHEDULE -> "Plan · Stand veraltet"
+            else -> "Plan · keine Live-Zeit"
+        }
+        return RideTimeDisplay(clock, detail)
     }
-    return RideTimeDisplay(value, detail)
+
+    if (snapshotStale) {
+        return RideTimeDisplay("–", if (!ride.running) "Fahrt pausiert" else "Daten veraltet")
+    }
+    return RideTimeDisplay("–", if (ride.boarded) "Ankunft unbekannt" else "Keine Live-Zeit")
 }

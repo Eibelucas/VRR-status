@@ -67,12 +67,15 @@ fun WatchScreen(
     var confirmationContext by remember { mutableStateOf("") }
     var confirmationJourney by remember { mutableStateOf("") }
     val journey = library.settings["journey_key"].orEmpty()
+    val vrrEnabled = DirectVrr.isAllowed(library.settings)
+    val currentVrrEnabled by rememberUpdatedState(vrrEnabled)
     // Journey key at the moment a start was sent; the screen changes only once the phone reports the new ride.
     var pendingStart by remember { mutableStateOf<String?>(null) }
     var direct by remember { mutableStateOf<DirectDeparture?>(null) }
     var directBusy by remember { mutableStateOf(false) }
     var directMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(vrrEnabled) { if (!vrrEnabled) { direct = null; directMessage = null; directBusy = false } }
     LaunchedEffect(requestedViewToken) {
         if (requestedViewToken > 0 && !requestedView.isNullOrBlank()) {
             view = requestedView
@@ -101,8 +104,8 @@ fun WatchScreen(
         }
     }
     val state = rememberTransformingLazyColumnState()
-    // The optional library snapshot and its command key arrive atomically.
-    val activeRide = if (library.sentAt != Instant.EPOCH) library.ride else ride
+    // Select the newest ride snapshot and keep richer v2 metadata over v1 library duplicates.
+    val activeRide = selectActiveWatchRide(ride, library)
     MaterialTheme(colorScheme = ColorScheme(primary = Lime, onPrimary = Ink, primaryContainer = Panel,
         onPrimaryContainer = Color.White, background = Color.Black, onBackground = Color.White,
         surfaceContainer = Panel, onSurface = Color.White, onSurfaceVariant = Soft)) {
@@ -325,9 +328,9 @@ fun WatchScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Vollbild-Karte") }
                         }
-                        // Without the phone, the watch may ask VRR itself, but only on request and only for this exact departure.
+                        // Without the phone, the watch may ask VRR itself, but only if VRR is enabled and only for this exact departure.
                         val identity = DepartureIdentity.from(library.settings)
-                        if (dataState != WatchDataState.LIVE && !current.boarded && identity != null) {
+                        if (vrrEnabled && dataState != WatchDataState.LIVE && !current.boarded && identity != null) {
                             direct?.takeIf { now.epochSecond - it.fetchedAt.epochSecond <= 120 }?.let { result -> item {
                                 StatusText(listOf(if (result.cancelled) "Fällt aus laut VRR" else
                                     "${if (result.live) "VRR live" else "Fahrplan"} ${WatchFreshness.clock(result.at)}",
@@ -338,12 +341,19 @@ fun WatchScreen(
                                 FilledTonalButton(onClick = {
                                     directBusy = true; directMessage = null
                                     scope.launch {
-                                        val result = runCatching { DirectVrr.fetch(identity) }
-                                        direct = result.getOrNull()
-                                        directMessage = when {
-                                            result.isFailure -> "Uhr hat gerade kein Internet"
-                                            direct == null -> "VRR meldet diese Fahrt nicht eindeutig"
-                                            else -> null
+                                        val result = runCatching {
+                                            DirectVrr.fetch(identity, vrrEnabled = currentVrrEnabled, isEnabled = { currentVrrEnabled })
+                                        }
+                                        if (currentVrrEnabled) {
+                                            direct = result.getOrNull()
+                                            directMessage = when {
+                                                result.isFailure -> "Uhr hat gerade kein Internet"
+                                                direct == null -> "VRR meldet diese Fahrt nicht eindeutig"
+                                                else -> null
+                                            }
+                                        } else {
+                                            direct = null
+                                            directMessage = null
                                         }
                                         directBusy = false
                                     }
@@ -375,8 +385,11 @@ fun WatchScreen(
                         }
                         item {
                             val fetched = current.fetchedAt?.atZone(ZoneId.of("Europe/Berlin"))?.format(DateTimeFormatter.ofPattern("HH:mm"))
+                            val ageLabel = current.dataAgeSeconds.takeIf { it >= 0L }?.let { secs ->
+                                if (secs < 60L) "Alter ${secs}s" else "Alter ${secs / 60} Min"
+                            }
                             StatusText(listOfNotNull(current.source.takeIf { it.isNotBlank() }, fetched?.let { "Stand $it" },
-                                current.delay.takeIf { it.isNotBlank() }).joinToString(" · "), Soft)
+                                ageLabel, current.delay.takeIf { it.isNotBlank() }).joinToString(" · "), Soft)
                         }
                     }
                     confirmation?.let { departure ->

@@ -20,14 +20,19 @@ import de.luca.mitfahrt.RideViewModel
 import de.luca.mitfahrt.data.*
 import java.time.LocalDate
 
-internal val personalModules = linkedMapOf("exceptions" to "Routenausnahmen", "calendar" to "Schulkalender NRW",
+internal val personalModules = linkedMapOf("gtfs" to "Lokaler Fahrplan (GTFS)", "exceptions" to "Routenausnahmen", "calendar" to "Schulkalender NRW",
     "archive" to "Fahrtenarchiv", "arrivals" to "Eigene Ankünfte", "punctuality" to "Pünktlichkeit", "backup" to "Sicherung")
 
 @Composable
 internal fun PersonalModuleLinks(onOpen: (String) -> Unit, query: String = "") {
     val matches = personalModules.filter { (key, name) -> query.isBlank() ||
-        (name + when (key) { "exceptions" -> " heute später andere Uhrzeit"; "calendar" -> " Ferien Feiertage freie Tage";
-            "archive" -> " Fahrt Verlauf löschen"; else -> " Ankunft Haltestelle löschen" }).contains(query.trim(), ignoreCase = true) }
+        (name + when (key) {
+            "gtfs" -> " GTFS Fahrplan ZIP import lokal offline"
+            "exceptions" -> " heute später andere Uhrzeit"
+            "calendar" -> " Ferien Feiertage freie Tage"
+            "archive" -> " Fahrt Verlauf löschen"
+            else -> " Ankunft Haltestelle löschen"
+        }).contains(query.trim(), ignoreCase = true) }
     if (matches.isNotEmpty()) AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
         matches.forEach { (key, title) ->
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onOpen(key) }.padding(horizontal = 18.dp, vertical = 12.dp),
@@ -56,6 +61,7 @@ internal fun PersonalModuleScreen(module: String, vm: RideViewModel, today: Loca
                 Text(personalModules[module].orEmpty(), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             }
             when (module) {
+                "gtfs" -> Box(Modifier.weight(1f)) { LocalGtfsScreen(vm) }
                 "archive" -> JourneyArchiveScreen(archived, today, vm::removeArchived, vm::restoreArchived, vm::clearArchive,
                     vm::setArchiveEnabled, vm::setArchiveRetention, modifier = Modifier.weight(1f), onReport = onReport)
                 "arrivals" -> ArrivalHistoryScreen(arrivals, today, vm::removeArrival, modifier = Modifier.weight(1f))
