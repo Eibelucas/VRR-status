@@ -897,6 +897,7 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
     val activeProfile = settings.regionProfile()
     val isMg = activeProfile.id == BuiltInRegionProfiles.MOENCHENGLADBACH.id
     val vrsConfig = settings.vrsOpenServiceConfig()
+    val localGtfs by vm.localGtfs.collectAsStateWithLifecycle()
     fun select(stop: Stop) { keyboard?.hide(); focus.clearFocus(); vm.selectStop(stop) }
     LaunchedEffect(home.stops, home.loading, home.status) {
         if (waitingNearby && home.status == NearbyStatus.READY && !home.loading && home.stops.isNotEmpty()) { waitingNearby = false; vm.nearby() }
@@ -954,6 +955,34 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
                                 point = if (previewStop.latitude != null && previewStop.longitude != null) GeoPoint(previewStop.latitude!!, previewStop.longitude!!) else null
                             )
                             StopRow(asStop) { select(asStop) }
+                        }
+                    }
+                } else if (activeProfile.id == BuiltInRegionProfiles.LOCAL_ONLY.id) {
+                    item {
+                        val dateFmt = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy") }
+                        val gtfs = localGtfs
+                        val expired = gtfs?.isExpired(now) == true
+                        AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(gtfs?.sourceDisplayName ?: "Nur lokaler Fahrplan", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    when {
+                                        gtfs == null -> "Noch kein GTFS-Fahrplan importiert. Importiere eine lokale GTFS-ZIP-Datei vom Gerät (ohne Netzanfragen)."
+                                        expired -> "Abgelaufen (gültig bis ${dateFmt.format(gtfs.validTo)}). Keine Abfahrten bis zum Import eines neuen Fahrplans."
+                                        else -> "${gtfs.stopCount} Haltestellen · gültig ${dateFmt.format(gtfs.validFrom)}–${dateFmt.format(gtfs.validTo)} · nur Planzeiten, keine Netzanfragen."
+                                    },
+                                    color = if (expired) Amber else Soft,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp
+                                )
+                                OutlinedButton(
+                                    onClick = { onOpenModule("gtfs") },
+                                    shape = ControlShape,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                                ) {
+                                    Text(if (gtfs == null) "GTFS-ZIP importieren" else "GTFS-Fahrplan verwalten")
+                                }
+                            }
                         }
                     }
                 } else {
@@ -1191,6 +1220,14 @@ private fun ResolvedDepartureRow(
                 overflow = TextOverflow.Ellipsis,
                 color = if (cancelled) Soft else Paper
             )
+            val validUntilText = if (!isLive && !entry.isFictionalNotLive) {
+                status.time.plannedProvenance?.validUntil?.let { until ->
+                    val date = until.atZone(ZoneId.of("Europe/Berlin")).toLocalDate()
+                    "Gültig bis ${DateTimeFormatter.ofPattern("dd.MM.yyyy").format(date)}"
+                }
+            } else {
+                null
+            }
             val detail = listOfNotNull(
                 entry.platform?.takeIf { it.isNotBlank() }?.let { "Steig $it" },
                 plannedAt?.let { "Plan ${clockTime(it)}" },
@@ -1201,7 +1238,8 @@ private fun ResolvedDepartureRow(
                     status.time.state == ResolvedTimeState.STALE_FALLBACK_TO_SCHEDULE -> "Prognose veraltet"
                     else -> null
                 },
-                "Quelle: $sourceLabel"
+                "Quelle: $sourceLabel",
+                validUntilText
             ).joinToString(" · ")
             Spacer(Modifier.height(2.dp))
             Text(
@@ -1486,6 +1524,21 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
         }
         item {
             SettingsGroup("App & Erweitert") {
+                val gtfsMeta by (context.applicationContext as de.luca.mitfahrt.MitfahrtApplication)
+                    .localGtfs.metadata.collectAsStateWithLifecycle()
+                val gtfsBadge = when {
+                    gtfsMeta == null -> "Leer"
+                    gtfsMeta!!.isExpired(Instant.now()) -> "Abgelaufen"
+                    else -> "Aktiv"
+                }
+                SettingsLink(
+                    icon = Icons.Outlined.FolderOpen,
+                    title = "Lokaler Fahrplan (GTFS)",
+                    hint = gtfsMeta?.let { "${it.sourceDisplayName} · ${it.stopCount} Halte" } ?: "GTFS-ZIP lokal importieren (offline)",
+                    badge = gtfsBadge,
+                    onClick = { onOpenModule("gtfs") }
+                )
+                SettingsDivider()
                 SettingsLink(
                     icon = Icons.Outlined.Public,
                     title = "Betriebsgebiet & Datenquellen",
