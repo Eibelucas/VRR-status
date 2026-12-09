@@ -47,7 +47,7 @@ class VrrStopBoardAdapter(
         stopName: String,
         now: Instant
     ): List<AdapterStopDeparture> =
-        vrr.departures(Stop(stopId, stopName), newOnly = newOnly).map { dep ->
+        vrr.departures(Stop(stopId, stopName), newOnly = newOnly, observedAt = now).map { dep ->
             dep.toAdapterDeparture(descriptor, now)
         }
 

@@ -93,12 +93,16 @@ class VrrClient(
         ))).sortedBy { it.distance ?: Int.MAX_VALUE }
     }
 
-    suspend fun departures(stop: Stop, newOnly: Boolean = true): List<Departure> {
+    suspend fun departures(
+        stop: Stop,
+        newOnly: Boolean = true,
+        observedAt: java.time.Instant = java.time.Instant.now()
+    ): List<Departure> {
         requireEnabled()
         return EfaParser.departures(request("XML_DM_REQUEST", mapOf(
             "type_dm" to "stop", "name_dm" to stop.id, "mode" to "direct", "limit" to "80",
             "timeOffset" to "-5", "useRealtime" to "1"
-        )), newOnly = newOnly)
+        )), observedAt = observedAt, newOnly = newOnly)
     }
 
     suspend fun offlineTimetable(stop: Stop, day: java.time.LocalDate): OfflineBoard {
