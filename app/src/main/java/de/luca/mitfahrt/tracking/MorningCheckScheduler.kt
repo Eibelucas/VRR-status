@@ -190,6 +190,7 @@ class MorningCheckReceiver : BroadcastReceiver() {
             try {
                 val now = Instant.now()
                 val settings = app.settingsStore.current()
+                if (!settings.vrrEnabled()) return@launch
                 val runtime = RuntimeAlertOptions.from(settings)
                 val today = LocalDate.now(ZoneId.of("Europe/Berlin"))
                 val plans = app.routePlans.current().routes

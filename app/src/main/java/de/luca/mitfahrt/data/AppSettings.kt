@@ -2,6 +2,8 @@ package de.luca.mitfahrt.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import de.luca.mitfahrt.shared.transit.SourcePolicy
+import de.luca.mitfahrt.shared.transit.TransitSources
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
@@ -168,6 +170,8 @@ object SettingsCatalog {
             hint = "Zeigt einen Hinweis, wenn der bestätigte NEW-Bus mindestens 3 Minuten von der VRR-Prognose abweicht."),
         b("offline_prefetch", "Stammhaltestellen im WLAN offline vorladen", "live", true,
             hint = "Lädt einmal täglich im WLAN die Fahrpläne deiner aktiven Routen für Funklöcher vor."),
+        b(TransitSources.SETTING_VRR_ENABLED, "VRR als Datenquelle verwenden", "live", true,
+            hint = "Wenn ausgeschaltet, gehen keine Abfragen an den VRR und alte VRR-Cachewerte werden ausgeblendet. Lokale Fahrpläne und zulässige NEW-Fahrzeugdaten bleiben nutzbar."),
         c("alert_target", "Vibration auf", "alerts", "both", "phone" to "Handy", "watch" to "Watch", "both" to "Beiden Geräten", "auto" to "Watch, wenn verbunden"),
         c("vibration_arrival", "Vibration: Bus kommt", "alerts", "double", "short" to "Kurz", "double" to "Zweimal", "long" to "Lang", "off" to "Aus", advanced = true),
         c("vibration_exit", "Vibration: Aussteigen", "alerts", "long", "short" to "Kurz", "double" to "Zweimal", "long" to "Lang", "off" to "Aus", advanced = true),
@@ -417,3 +421,11 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
     }
     companion object { const val PREFERENCES = "app_customization" }
 }
+
+/** True when VRR EFA requests and cached VRR display data are allowed. */
+fun AppSettings.vrrEnabled(): Boolean = bool(TransitSources.SETTING_VRR_ENABLED, true)
+
+/** Maps user settings to the shared [SourcePolicy]. */
+fun AppSettings.toSourcePolicy(): SourcePolicy = SourcePolicy(
+    disabledSources = if (vrrEnabled()) emptySet() else setOf(TransitSources.VRR_EFA_ID)
+)

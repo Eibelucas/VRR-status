@@ -58,6 +58,18 @@ class TripPlannerViewModel(application: Application) : AndroidViewModel(applicat
     val currentPosition: GeoPoint? get() = position
     private var placeJob: Job? = null
 
+    init {
+        viewModelScope.launch {
+            settingsStore.state.collect { config ->
+                if (!config.vrrEnabled()) {
+                    engine.clear()
+                    selectedSnapshot = null
+                    selectedState.value = null
+                }
+            }
+        }
+    }
+
     /**
      * Called by the screen with the in-memory position; it is never stored. [unavailable] means
      * no permission, location off or switched off in Mitfahrt – not just "no fix yet".

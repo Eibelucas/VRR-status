@@ -67,12 +67,14 @@ fun WatchScreen(
     var confirmationContext by remember { mutableStateOf("") }
     var confirmationJourney by remember { mutableStateOf("") }
     val journey = library.settings["journey_key"].orEmpty()
+    val vrrEnabled = DirectVrr.isAllowed(library.settings)
     // Journey key at the moment a start was sent; the screen changes only once the phone reports the new ride.
     var pendingStart by remember { mutableStateOf<String?>(null) }
     var direct by remember { mutableStateOf<DirectDeparture?>(null) }
     var directBusy by remember { mutableStateOf(false) }
     var directMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(vrrEnabled) { if (!vrrEnabled) { direct = null; directMessage = null; directBusy = false } }
     LaunchedEffect(requestedViewToken) {
         if (requestedViewToken > 0 && !requestedView.isNullOrBlank()) {
             view = requestedView
@@ -325,9 +327,9 @@ fun WatchScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Vollbild-Karte") }
                         }
-                        // Without the phone, the watch may ask VRR itself, but only on request and only for this exact departure.
+                        // Without the phone, the watch may ask VRR itself, but only if VRR is enabled and only for this exact departure.
                         val identity = DepartureIdentity.from(library.settings)
-                        if (dataState != WatchDataState.LIVE && !current.boarded && identity != null) {
+                        if (vrrEnabled && dataState != WatchDataState.LIVE && !current.boarded && identity != null) {
                             direct?.takeIf { now.epochSecond - it.fetchedAt.epochSecond <= 120 }?.let { result -> item {
                                 StatusText(listOf(if (result.cancelled) "Fällt aus laut VRR" else
                                     "${if (result.live) "VRR live" else "Fahrplan"} ${WatchFreshness.clock(result.at)}",
@@ -338,7 +340,7 @@ fun WatchScreen(
                                 FilledTonalButton(onClick = {
                                     directBusy = true; directMessage = null
                                     scope.launch {
-                                        val result = runCatching { DirectVrr.fetch(identity) }
+                                        val result = runCatching { DirectVrr.fetch(identity, vrrEnabled = vrrEnabled) }
                                         direct = result.getOrNull()
                                         directMessage = when {
                                             result.isFailure -> "Uhr hat gerade kein Internet"

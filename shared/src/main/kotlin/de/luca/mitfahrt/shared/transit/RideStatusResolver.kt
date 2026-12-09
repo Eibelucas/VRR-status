@@ -131,6 +131,7 @@ object RideStatusResolver {
                 val source = schedule.provenance.source
                 val state = policy.effectiveState(source.id, input.sourceRuntimeStates)
                 state != SourceState.DISABLED &&
+                    state != SourceState.UNSUPPORTED &&
                     SourceCapability.STOPS_AND_SCHEDULE in source.capabilities &&
                     schedule.timeFor(input.eventKind) != null &&
                     evaluateFreshness(
@@ -138,11 +139,15 @@ object RideStatusResolver {
                         now = now,
                         maxAge = null,
                         maxClockSkew = policy.maxClockSkew,
-                        sourceState = state
+                        sourceState = SourceState.ENABLED
                     ).status == FreshnessStatus.FRESH
             }
             .sortedWith(
                 compareBy<ScheduledStopTime> { priorityIndex(it.provenance.source.id, policy.schedulePriority) }
+                    .thenBy {
+                        val state = policy.effectiveState(it.provenance.source.id, input.sourceRuntimeStates)
+                        if (state == SourceState.ENABLED) 0 else 1
+                    }
                     .thenBy { if (it.provenance.source.kind == SourceKind.LOCAL_SCHEDULE) 1 else 0 }
                     .thenByDescending { it.provenance.effectiveTimestamp }
                     .thenBy { it.provenance.source.id }

@@ -144,6 +144,7 @@ object OfflinePrefetcher {
         vrr: VrrClient,
         now: Instant = Instant.now()
     ) {
+        if (!settings.vrrEnabled()) return
         if (!settings.bool("offline_prefetch", true)) return
         if (!isUnmeteredWifi(context)) return
         val today = now.atZone(OfflineBoards.zone).toLocalDate()

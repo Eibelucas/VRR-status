@@ -28,7 +28,12 @@ internal object WidgetTiming {
 }
 
 /** The tracked ride as the app currently knows it. */
-data class ActiveRideInput(val ride: Ride?, val tracking: Boolean, val refreshFailed: Boolean)
+data class ActiveRideInput(
+    val ride: Ride?,
+    val tracking: Boolean,
+    val refreshFailed: Boolean,
+    val vrrEnabled: Boolean = true
+)
 
 object WidgetPresenter {
     private val zone = ZoneId.of("Europe/Berlin")
@@ -60,13 +65,15 @@ object WidgetPresenter {
         val rowAction = open
         val walkMinutes = snapshot.resolvedWalkMinutes
         val bufferMinutes = snapshot.resolvedBufferMinutes ?: 2
-        val rows = snapshot.departures.mapNotNull { departureRow(it, now, config.info, rowAction, walkMinutes, bufferMinutes) }
+        val sourceDepartures = if (snapshot.failure == FetchFailure.SOURCE_DISABLED && !snapshot.offlineFallback) emptyList() else snapshot.departures
+        val rows = sourceDepartures.mapNotNull { departureRow(it, now, config.info, rowAction, walkMinutes, bufferMinutes) }
             .map { it.copy(sourceAt = it.sourceAt ?: snapshot.fetchedAt) }
         val fetchedAt = snapshot.fetchedAt
         val stale = fetchedAt == null || age(fetchedAt, now) !in -30..WidgetTiming.PROGNOSIS_SECONDS
         val status = when {
             loading -> WidgetStatus.LOADING
             snapshot.offlineFallback && rows.isNotEmpty() -> WidgetStatus.OFFLINE
+            snapshot.failure == FetchFailure.SOURCE_DISABLED -> WidgetStatus.ERROR
             snapshot.failure == FetchFailure.OFFLINE -> WidgetStatus.OFFLINE
             snapshot.failure == FetchFailure.SOURCE -> WidgetStatus.ERROR
             config.kind == WidgetKind.SMART_ROUTE && snapshot.smartEmptyReason != null && rows.isEmpty() -> WidgetStatus.EMPTY
@@ -76,7 +83,9 @@ object WidgetPresenter {
         }
         val label = when {
             status == WidgetStatus.LOADING -> "Aktualisiere …"
+            snapshot.failure == FetchFailure.SOURCE_DISABLED && snapshot.offlineFallback && rows.isNotEmpty() -> "Fahrplan (lokal)"
             snapshot.offlineFallback && rows.isNotEmpty() -> "Fahrplan (offline)"
+            snapshot.failure == FetchFailure.SOURCE_DISABLED -> "VRR deaktiviert"
             status == WidgetStatus.OFFLINE -> "Keine Verbindung"
             status == WidgetStatus.ERROR -> "VRR nicht erreichbar"
             status == WidgetStatus.STALE -> if (fetchedAt == null) "Noch keine Daten" else "Veraltet"
@@ -85,6 +94,7 @@ object WidgetPresenter {
         }
         val message = if (rows.isNotEmpty()) null else when {
             status == WidgetStatus.LOADING -> "Abfahrten werden geladen"
+            snapshot.failure == FetchFailure.SOURCE_DISABLED -> "VRR ist ausgeschaltet · lokaler Fahrplan nicht vorhanden"
             status == WidgetStatus.OFFLINE -> "Offline – später aktualisieren"
             status == WidgetStatus.ERROR -> "Daten gerade nicht verfügbar"
             config.kind == WidgetKind.SMART_ROUTE && snapshot.smartEmptyReason != null -> snapshot.smartEmptyReason
@@ -180,14 +190,16 @@ object WidgetPresenter {
         if (stored == null) return WidgetModel(
             title = "Aktuelle Fahrt", status = if (loading) WidgetStatus.LOADING else WidgetStatus.EMPTY,
             statusLine = "Keine Fahrt aktiv", message = "Fahrt in der App wählen", open = openRide)
-        // A display refresh is only used for the same trip and only while it is newer.
-        val ride = snapshot.ride?.takeIf { it.fetchedAt.isAfter(stored.fetchedAt) }
+        // A display refresh is only used for the same trip and only while it is newer and VRR is allowed.
+        val ride = if (!input.vrrEnabled) stored
+        else snapshot.ride?.takeIf { it.fetchedAt.isAfter(stored.fetchedAt) }
             ?.let { mergeDisplayRide(stored, it) } ?: stored
-        val fresh = !input.refreshFailed && age(ride.fetchedAt, now) in -30..WidgetTiming.LIVE_SECONDS
-        val recent = age(ride.fetchedAt, now) in -30..WidgetTiming.PROGNOSIS_SECONDS
+        val vrrAllowed = input.vrrEnabled || ride.demo
+        val fresh = vrrAllowed && !input.refreshFailed && age(ride.fetchedAt, now) in -30..WidgetTiming.LIVE_SECONDS
+        val recent = vrrAllowed && age(ride.fetchedAt, now) in -30..WidgetTiming.PROGNOSIS_SECONDS
         val rows = mutableListOf<WidgetRow>()
         val badge = ride.departure.line.ifBlank { "?" }
-        val cancelled = ride.departure.cancelled || ride.stops.getOrNull(ride.boardingIndex)?.cancelled == true
+        val cancelled = vrrAllowed && (ride.departure.cancelled || ride.stops.getOrNull(ride.boardingIndex)?.cancelled == true)
         val ended = ride.complete(now)
 
         if (!ride.boarded) {
@@ -196,7 +208,9 @@ object WidgetPresenter {
             val boarding = ride.boardingTime()
             val live = if (fresh && !ride.demo && !cancelled) ride.liveBoardingTime(now) else null
             val sourceAt = boarding.observedAt ?: ride.fetchedAt
-            val prognosis = boarding.at.takeIf { boarding.live && !cancelled && age(sourceAt, now) in -30..WidgetTiming.PROGNOSIS_SECONDS }
+            val prognosis = if (vrrAllowed) {
+                boarding.at.takeIf { boarding.live && !cancelled && age(sourceAt, now) in -30..WidgetTiming.PROGNOSIS_SECONDS }
+            } else null
             val name = shortName(boardingStop?.name ?: ride.departure.stopName)
             rows += timedRow(badge, "Einstieg $name", planned, live?.at, prognosis, cancelled, now,
                 detail = if (config.info == InfoLevel.DETAILED) "Richtung ${shortName(ride.departure.destination)}" else null,
@@ -220,6 +234,7 @@ object WidgetPresenter {
         val status = when {
             loading -> WidgetStatus.LOADING
             ride.demo -> WidgetStatus.READY
+            !input.vrrEnabled -> WidgetStatus.ERROR
             input.refreshFailed -> WidgetStatus.ERROR
             snapshot.failure == FetchFailure.OFFLINE && !recent -> WidgetStatus.OFFLINE
             snapshot.failure == FetchFailure.SOURCE && !recent -> WidgetStatus.ERROR
@@ -229,6 +244,7 @@ object WidgetPresenter {
         val label = when {
             ride.demo -> "Demo"
             status == WidgetStatus.LOADING -> "Aktualisiere …"
+            !input.vrrEnabled -> "VRR deaktiviert · Fahrplan"
             cancelled -> "Fahrt fällt aus"
             ended -> "Fahrt beendet"
             status == WidgetStatus.ERROR -> "Aktualisierung fehlgeschlagen"

@@ -172,6 +172,7 @@ class TripSearchEngine(
         .sortedWith(compareBy<TripJourney> { it.plannedDeparture ?: Instant.MAX }.thenBy { it.plannedArrival ?: Instant.MAX })
 
     private fun message(error: Throwable): String = when (error) {
+        is de.luca.mitfahrt.shared.transit.SourceDisabledException -> error.message ?: "VRR ist deaktiviert."
         is java.net.UnknownHostException, is java.net.ConnectException, is java.net.SocketTimeoutException ->
             "Keine Verbindung zum VRR. Prüfe dein Internet."
         is TripSearchException -> error.message ?: "Die Suche ist fehlgeschlagen."

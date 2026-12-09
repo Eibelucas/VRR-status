@@ -10,6 +10,7 @@ import de.luca.mitfahrt.widgets.MitfahrtWidgets
 import de.luca.mitfahrt.data.RideStore
 import de.luca.mitfahrt.data.ArrivalStore
 import de.luca.mitfahrt.data.VrrClient
+import de.luca.mitfahrt.data.vrrEnabled
 import de.luca.mitfahrt.reports.ReportFiles
 import de.luca.mitfahrt.watch.WatchPublisher
 import de.luca.mitfahrt.data.RouteHistoryStore
@@ -27,12 +28,13 @@ class MitfahrtApplication : Application() {
         setEnabled(settings.current().bool("calendar_enabled", true))
     } }
     val store by lazy { RideStore(this, onRideUpdated = archive::update) }
-    val vrr by lazy { VrrClient() }
+    val vrr by lazy { VrrClient(isEnabled = { settingsStore.current().vrrEnabled() }) }
     val newVehicles by lazy { de.luca.mitfahrt.data.NewVehicleClient() }
     val liveBusTracker by lazy { de.luca.mitfahrt.data.LiveBusTracker(newVehicles::fetch, newVehicles::vehicle) }
     /** Verified public line geometry; cached in the app's cache directory, no personal data. */
     val routeShapes by lazy { de.luca.mitfahrt.data.RouteShapeRepository(vrr::tripPath,
-        de.luca.mitfahrt.data.RouteShapeCache(java.io.File(cacheDir, "route_shapes.json"))) }
+        de.luca.mitfahrt.data.RouteShapeCache(java.io.File(cacheDir, "route_shapes.json")),
+        isVrrEnabled = { settingsStore.current().vrrEnabled() }) }
     val reports by lazy { ReportFiles(this) }
     val reportLayouts by lazy { de.luca.mitfahrt.reports.ReportLayoutStore(this) }
     /** One report per accompanied connection; stays on the device until exported by hand. */
@@ -72,7 +74,29 @@ class MitfahrtApplication : Application() {
             }.collect { snapshot -> runCatching { journeyReports.sync(snapshot, settings.current().bool("report_auto", true)) } }
         }
         widgetScope.launch { runCatching { journeyReports.prune() } }
-        widgetScope.launch { settings.state.drop(1).collect { runCatching { MitfahrtWidgets.settingsChanged(this@MitfahrtApplication); de.luca.mitfahrt.widgets.BusMapWidget.update(this@MitfahrtApplication, force = true) } } }
+        widgetScope.launch {
+            settings.state.drop(1).collect { current ->
+                if (!current.vrrEnabled()) {
+                    vrr.clearCaches()
+                    routeShapes.clearMemoryCache()
+                    de.luca.mitfahrt.widgets.WidgetStore(this@MitfahrtApplication).clearSnapshots()
+                    companionNext.value = null
+                    store.update {
+                        it.copy(
+                            routeShape = null,
+                            forecastDivergence = null,
+                            alternateBus = null,
+                            candidates = emptyList()
+                        )
+                    }
+                    runCatching { watch.requestPublish(forceMap = true) }
+                }
+                runCatching {
+                    MitfahrtWidgets.settingsChanged(this@MitfahrtApplication)
+                    de.luca.mitfahrt.widgets.BusMapWidget.update(this@MitfahrtApplication, force = true)
+                }
+            }
+        }
         widgetScope.launch { routePlans.state.drop(1).collect { runCatching { de.luca.mitfahrt.tracking.MorningCheckScheduler.scheduleNext(this@MitfahrtApplication); MitfahrtWidgets.settingsChanged(this@MitfahrtApplication); de.luca.mitfahrt.widgets.BusMapWidget.update(this@MitfahrtApplication, force = true) } } }
         widgetScope.launch { savedStops.state.drop(1).collect { runCatching { MitfahrtWidgets.settingsChanged(this@MitfahrtApplication); de.luca.mitfahrt.widgets.BusMapWidget.update(this@MitfahrtApplication, force = true) } } }
         widgetScope.launch {

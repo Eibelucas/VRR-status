@@ -262,6 +262,7 @@ class RideService : Service(), LocationListener {
                         continue
                     }
                     if (ride != null) {
+                        val vrrAllowed = settings.vrrEnabled()
                         val plan = powerPlan(settings)
                         if (plan.saving != store.state.value.powerSaving) store.update { it.copy(powerSaving = plan.saving) }
                         val backoffInterval = when {
@@ -270,11 +271,27 @@ class RideService : Service(), LocationListener {
                             refreshFailures == 2 -> maxOf(plan.refreshMillis, 30_000L)
                             else -> maxOf(plan.refreshMillis, 60_000L)
                         }
-                        if (RideRefreshPolicy.needsRefresh(ride, elapsed - lastRideRefresh, lastCompletionCheck, now, backoffInterval)) {
-                            lastRideRefresh = elapsed
-                            refreshRide(ride)
-                            store.state.value.ride?.takeIf { it.departure.key == ride.departure.key && it.complete(Instant.now()) }?.let {
-                                lastCompletionCheck = it.terminal.effective(it.offsetSeconds)
+                        if (vrrAllowed) {
+                            if (RideRefreshPolicy.needsRefresh(ride, elapsed - lastRideRefresh, lastCompletionCheck, now, backoffInterval)) {
+                                lastRideRefresh = elapsed
+                                refreshRide(ride)
+                                store.state.value.ride?.takeIf { it.departure.key == ride.departure.key && it.complete(Instant.now()) }?.let {
+                                    lastCompletionCheck = it.terminal.effective(it.offsetSeconds)
+                                }
+                            }
+                        } else {
+                            val currentBeforeClear = store.state.value
+                            if (currentBeforeClear.routeShape != null || currentBeforeClear.forecastDivergence != null ||
+                                currentBeforeClear.alternateBus != null || currentBeforeClear.candidates.isNotEmpty()
+                            ) {
+                                store.update {
+                                    it.copy(
+                                        routeShape = null,
+                                        forecastDivergence = null,
+                                        alternateBus = null,
+                                        candidates = emptyList()
+                                    )
+                                }
                             }
                         }
                         val refreshed = store.state.value
@@ -284,9 +301,12 @@ class RideService : Service(), LocationListener {
                             store.clear(); stopSelf(); break
                         }
                         if (evaluateBoarding()) { stopSelf(); break }
-                        evaluateAlternateBus()
+                        if (vrrAllowed) evaluateAlternateBus()
                     } else if (store.state.value.monitoring && store.state.value.wifi in setOf(WifiSignal.CONNECTED, WifiSignal.NEARBY)) {
-                        findCandidates()
+                        if (settings.vrrEnabled()) findCandidates()
+                        else if (store.state.value.candidates.isNotEmpty()) {
+                            store.update { it.copy(candidates = emptyList(), message = "VRR ist deaktiviert. Haltestellen-Suche über VRR pausiert.") }
+                        }
                     }
                     val current = store.state.value
                     val currentRide = current.ride
@@ -311,7 +331,7 @@ class RideService : Service(), LocationListener {
                         }
                         checkWalkingAlert(current, settings, runtime, checkNow)
                         checkDisruptionAlerts(current, settings, runtime, checkNow)
-                        pollCompanionTransfer(currentRide, elapsed, runtime, checkNow)
+                        if (settings.vrrEnabled()) pollCompanionTransfer(currentRide, elapsed, runtime, checkNow)
                         if (settings.bool("exit_countdown_haptics", true)) {
                             ExitCountdownHaptics.due(current, checkNow)?.let { signal ->
                                 if (!eventSeen(signal.id) && runtime.allowed("exit", checkNow)) {
@@ -373,7 +393,7 @@ class RideService : Service(), LocationListener {
         try {
             val result = app.liveBusTracker.refresh(ride, input, phone, options,
                 before.routeShape?.takeIf { it.journeyKey == key })
-            val divergence = if (settings.bool("forecast_fusion", true)) {
+            val divergence = if (settings.vrrEnabled() && settings.bool("forecast_fusion", true)) {
                 ForecastReconciler.evaluate(ride, result, Instant.now())
             } else null
             store.update { if (applies(it)) it.copy(liveBus = result, forecastDivergence = divergence) else it }
@@ -389,6 +409,12 @@ class RideService : Service(), LocationListener {
         val state = store.state.value
         val ride = state.ride ?: return
         val key = ride.departure.key
+        if (!customization.current().vrrEnabled()) {
+            if (state.routeShape != null) {
+                store.update { if (it.ride?.departure?.key == key) it.copy(routeShape = null) else it }
+            }
+            return
+        }
         state.routeShape?.takeIf { it.journeyKey == key }?.let { shape ->
             // A refreshed ride (e.g. diversion stops) must still match; otherwise drop the geometry.
             if (RouteShape.verify(ride, shape.points, shape.source) == null) {
@@ -497,6 +523,7 @@ class RideService : Service(), LocationListener {
     }
 
     private suspend fun refreshRide(ride: Ride) {
+        if (!customization.current().vrrEnabled()) return
         try {
             var departure = ride.departure
             // The trip endpoint may omit real-time estimates even if the departure monitor has them.
@@ -639,6 +666,10 @@ class RideService : Service(), LocationListener {
             if (report != null) app.journeyReports.observe(report.id, observation)
         }
         store.update { it.copy(missedBusPrompt = false, message = "$observation. Suche nächsten Bus…") }
+        if (!customization.current().vrrEnabled()) {
+            store.update { it.copy(message = "$observation festgehalten. VRR ist deaktiviert.") }
+            return
+        }
         // 2. Find next non-cancelled departure from the same boarding stop serving the same exit target.
         try {
             val stop = Stop(previous.departure.stopId, previous.departure.stopName, previous.stops.getOrNull(previous.boardingIndex)?.point)
@@ -685,6 +716,10 @@ class RideService : Service(), LocationListener {
 
     /** 1-tap start of the next leg of an accompanied multi-leg journey (from Now Bar / Watch handoff). */
     private suspend fun startCompanionNextLeg() {
+        if (!customization.current().vrrEnabled()) {
+            store.update { it.copy(message = "VRR ist deaktiviert. Nächster Abschnitt nicht abrufbar.") }
+            return
+        }
         val current = app.companion.state.value ?: return
         val nextComp = JourneyCompanions.advance(current) ?: return
         val leg = nextComp.leg
@@ -719,6 +754,11 @@ class RideService : Service(), LocationListener {
 
     /** 1-tap start of a saved [RoutePlan] from the morning check notification or watch. */
     private suspend fun startPlannedRoute(plan: RoutePlan) {
+        if (!customization.current().vrrEnabled()) {
+            store.update { it.copy(message = "VRR ist deaktiviert. ${plan.name} konnte nicht live geladen werden.") }
+            if (store.state.value.ride == null) stopSelf()
+            return
+        }
         try {
             val now = Instant.now()
             val loader = PlannedJourneyLoader(app.vrr::departures, app.vrr::ride)
@@ -938,7 +978,7 @@ class RideService : Service(), LocationListener {
         val ride = state.ride ?: return
         val settings = customization.current()
         val mode = settings.string("auto_switch_bus", "ask")
-        if (mode == "off" || ride.demo || !hasLocation()) {
+        if (!settings.vrrEnabled() || mode == "off" || ride.demo || !hasLocation()) {
             if (state.alternateBus != null) store.update { it.copy(alternateBus = null) }
             return
         }
@@ -1018,6 +1058,10 @@ class RideService : Service(), LocationListener {
     }
 
     private suspend fun switchToAlternate(previous: Ride, departure: Departure, autoSwitched: Boolean) {
+        if (!customization.current().vrrEnabled()) {
+            store.update { it.copy(message = "VRR ist deaktiviert. Wechsel nicht möglich.") }
+            return
+        }
         try {
             val loaded = app.vrr.ride(departure)
             val current = store.state.value.ride ?: return

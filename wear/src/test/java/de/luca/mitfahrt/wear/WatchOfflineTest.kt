@@ -2,6 +2,9 @@ package de.luca.mitfahrt.wear
 
 import de.luca.mitfahrt.shared.WatchRide
 import de.luca.mitfahrt.shared.WatchTile
+import de.luca.mitfahrt.shared.transit.SourceDisabledException
+import de.luca.mitfahrt.shared.transit.TransitSources
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -42,6 +45,20 @@ class WatchOfflineTest {
         assertNull(DepartureIdentity.from(mapOf("ride_stop_id" to "x")))
         assertEquals(identity, DepartureIdentity.from(mapOf("ride_stop_id" to identity.stopId, "ride_line_id" to identity.lineId,
             "ride_trip_code" to identity.tripCode, "ride_planned" to identity.planned.toString())))
+    }
+
+    @Test fun `DirectVrr makes zero network requests when VRR is disabled`() = runBlocking {
+        assertTrue(DirectVrr.isAllowed(emptyMap()))
+        assertFalse(DirectVrr.isAllowed(mapOf(TransitSources.SETTING_VRR_ENABLED to "false")))
+        var calls = 0
+        val failure = runCatching {
+            DirectVrr.fetch(identity, vrrEnabled = false) {
+                calls++
+                """{"stopEvents":[]}"""
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is SourceDisabledException)
+        assertEquals(0, calls)
     }
 
     @Test fun `watch switches only after the phone reports the new journey`() {

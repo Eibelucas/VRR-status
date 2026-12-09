@@ -1,6 +1,8 @@
 package de.luca.mitfahrt.wear
 
 import de.luca.mitfahrt.shared.WatchRide
+import de.luca.mitfahrt.shared.transit.SourceDisabledException
+import de.luca.mitfahrt.shared.transit.TransitSources
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -55,6 +57,9 @@ data class DirectDeparture(val at: Instant, val live: Boolean, val cancelled: Bo
  * Only an event with the same line, trip and planned time is used; anything else is no result.
  */
 object DirectVrr {
+    fun isAllowed(settings: Map<String, String>): Boolean =
+        settings[TransitSources.SETTING_VRR_ENABLED] != "false"
+
     fun parse(root: JSONObject, identity: DepartureIdentity, fetchedAt: Instant): DirectDeparture? {
         val events = root.optJSONArray("stopEvents") ?: return null
         val matches = (0 until events.length()).mapNotNull { events.optJSONObject(it) }.filter { event ->
@@ -70,23 +75,32 @@ object DirectVrr {
         return DirectDeparture(estimated ?: identity.planned, estimated != null, cancelled, fetchedAt)
     }
 
-    suspend fun fetch(identity: DepartureIdentity): DirectDeparture? = withContext(Dispatchers.IO) {
+    suspend fun fetch(
+        identity: DepartureIdentity,
+        vrrEnabled: Boolean = true,
+        transport: suspend (String) -> String? = ::defaultDirectVrrFetch
+    ): DirectDeparture? {
+        if (!vrrEnabled) throw SourceDisabledException(TransitSources.VRR_EFA_ID, "VRR ist deaktiviert.")
         val params = mapOf("outputFormat" to "rapidJSON", "language" to "de", "type_dm" to "stop", "name_dm" to identity.stopId,
             "mode" to "direct", "limit" to "40", "useRealtime" to "1",
             "itdDate" to identity.planned.atZone(ZoneId.of("Europe/Berlin")).format(DateTimeFormatter.ofPattern("yyyyMMdd")),
             "itdTime" to identity.planned.minusSeconds(120).atZone(ZoneId.of("Europe/Berlin")).format(DateTimeFormatter.ofPattern("HHmm")))
         val query = params.entries.joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
-        val connection = URI("https://openservice.vrr.de/static03/XML_DM_REQUEST?$query").toURL().openConnection() as HttpURLConnection
+        val body = transport("https://openservice.vrr.de/static03/XML_DM_REQUEST?$query") ?: return null
+        return parse(JSONObject(body), identity, Instant.now())
+    }
+
+    private suspend fun defaultDirectVrrFetch(url: String): String? = withContext(Dispatchers.IO) {
+        val connection = URI(url).toURL().openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 10_000; connection.readTimeout = 15_000
             connection.setRequestProperty("Accept", "application/json")
             if (connection.responseCode != 200) return@withContext null
-            val body = connection.inputStream.bufferedReader().use { reader ->
+            connection.inputStream.bufferedReader().use { reader ->
                 val text = StringBuilder(); val buffer = CharArray(8192)
                 while (true) { val n = reader.read(buffer); if (n < 0) break; text.append(buffer, 0, n); require(text.length <= 1_500_000) }
                 text.toString()
             }
-            parse(JSONObject(body), identity, Instant.now())
         } finally { connection.disconnect() }
     }
 }
