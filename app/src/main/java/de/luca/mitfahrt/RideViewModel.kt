@@ -5,7 +5,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.luca.mitfahrt.data.*
 import de.luca.mitfahrt.reports.DelayEvidence
+import de.luca.mitfahrt.shared.transit.BuiltInRegionProfiles
+import de.luca.mitfahrt.shared.transit.ResolvedStopBoard
+import de.luca.mitfahrt.shared.transit.ResolvedStopBoardEntry
+import de.luca.mitfahrt.shared.transit.ResolvedTimeState
 import de.luca.mitfahrt.shared.transit.SourceDisabledException
+import de.luca.mitfahrt.shared.transit.TransitSources
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +29,10 @@ data class SearchState(
     val searched: Boolean = false, val routeFilter: FrequentRoute? = null, val schoolTrip: SchoolTrip? = null,
     val plannedRoute: RoutePlan? = null, val previewRide: Ride? = null,
     /** A journey leg replaces the current ride without the "Fahrt wechseln?" question. */
-    val replaceRide: Boolean = false
+    val replaceRide: Boolean = false,
+    val regionId: String = BuiltInRegionProfiles.MOENCHENGLADBACH.id,
+    val resolvedBoard: ResolvedStopBoard? = null,
+    val boardNotice: String? = null
 )
 data class AlternativesState(val forJourney: String? = null, val stops: List<Stop> = emptyList(),
     val departures: List<Departure> = emptyList(), val loading: Boolean = false, val error: String? = null)
@@ -190,7 +198,14 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun restoreRoutePlan(plan: RoutePlan): Boolean = app.routePlans.restore(plan).also { if (it) refreshDynamicSuggestions() }
     fun moveRoutePlan(id: String, delta: Int) = app.routePlans.move(id, delta)
-    suspend fun findRouteStops(query: String): List<Stop> = app.vrr.search(query)
+    suspend fun findRouteStops(query: String): List<Stop> {
+        val active = settingsStore.current()
+        if (useDirectMgVrr(active)) return app.vrr.search(query)
+        return app.stopBoardService(active).searchStops(query).map { stop ->
+            val point = if (stop.latitude != null && stop.longitude != null) GeoPoint(stop.latitude!!, stop.longitude!!) else null
+            Stop(stop.stopId, stop.name, point = point, distance = stop.distanceMeters)
+        }
+    }
     suspend fun resolveRouteStop(stop: Stop): Stop = app.vrr.resolveStop(stop)
     val schoolTrips = app.schoolTrips.trips
     val offlineBoards get() = app.offlineBoards
@@ -266,11 +281,17 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     private var lastFix = 0L
     private val reportState = MutableStateFlow(ReportsState())
     val reports = reportState.asStateFlow()
-    private val mutable = MutableStateFlow(SearchState())
+    private val mutable = MutableStateFlow(SearchState(regionId = settingsStore.current().regionProfile().id))
     val search = mutable.asStateFlow()
     private var job: Job? = null
     private var queryJob: Job? = null
     private var nearbyQueries = true
+
+    private fun regionUsesVrr(config: AppSettings): Boolean =
+        config.regionProfile().entryFor(TransitSources.VRR_EFA_ID) != null
+
+    private fun useDirectMgVrr(config: AppSettings): Boolean =
+        config.regionProfile().id == BuiltInRegionProfiles.MOENCHENGLADBACH.id && config.vrrEnabled()
 
     init {
         viewModelScope.launch { app.journeyReports.error.collect { error ->
@@ -279,9 +300,28 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.archive.error.collect { message ->
             if (message != null) { actionState.value = message; app.archive.clearError() }
         } }
+        var lastRegionId = settingsStore.current().regionProfile().id
+        var lastVrsConfig = settingsStore.current().vrsOpenServiceConfig()
         viewModelScope.launch {
             settingsStore.state.collect { config ->
-                if (!config.vrrEnabled()) {
+                val currentRegionId = config.regionProfile().id
+                val currentVrsConfig = config.vrsOpenServiceConfig()
+                if (currentRegionId != lastRegionId || currentVrsConfig != lastVrsConfig) {
+                    lastRegionId = currentRegionId
+                    lastVrsConfig = currentVrsConfig
+                    queryJob?.cancel(); job?.cancel()
+                    nearbyJob?.cancel(); boardsJob?.cancel(); plannedJob?.cancel()
+                    alternativeJob?.cancel(); companionNextJob?.cancel()
+                    companionNextState.value = null
+                    mutable.value = SearchState(regionId = currentRegionId)
+                    if (!regionUsesVrr(config)) {
+                        homeState.value = homeState.value.copy(
+                            stops = emptyList(), departures = emptyList(), loading = false, departuresLoading = false
+                        )
+                        planDepartureState.value = PlanDeparturesState()
+                        alternativeState.value = AlternativesState()
+                    }
+                } else if (!config.vrrEnabled() && regionUsesVrr(config)) {
                     nearbyJob?.cancel(); boardsJob?.cancel(); plannedJob?.cancel()
                     alternativeJob?.cancel(); companionNextJob?.cancel()
                     companionNextState.value = null
@@ -292,7 +332,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
                     alternativeState.value = AlternativesState()
                     mutable.value = mutable.value.copy(
                         stops = emptyList(), departures = emptyList(), previewRide = null,
-                        searched = false, loading = false
+                        resolvedBoard = null, boardNotice = null, searched = false, loading = false
                     )
                 }
             }
@@ -387,8 +427,9 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshAlternatives() {
         val ride = tracking.value.ride ?: return
         if (ride.demo || ride.boarded || !ride.departure.cancelled || alternativeJob?.isActive == true) return
-        if (!settingsStore.current().vrrEnabled()) {
-            alternativeState.value = AlternativesState(ride.departure.key, error = "VRR ist deaktiviert.")
+        val active = settingsStore.current()
+        if (!regionUsesVrr(active) || !active.vrrEnabled()) {
+            alternativeState.value = AlternativesState(ride.departure.key, error = if (!active.vrrEnabled()) "VRR ist deaktiviert." else "Alternativensuche nur im VRR-Gebiet.")
             return
         }
         alternativeState.value = AlternativesState(forJourney = ride.departure.key, loading = true)
@@ -418,7 +459,12 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadNearby(point: GeoPoint) {
-        if (!settingsStore.current().vrrEnabled()) {
+        val active = settingsStore.current()
+        if (!regionUsesVrr(active)) {
+            homeState.value = homeState.value.copy(stops = emptyList(), departures = emptyList(), loading = false, error = null)
+            return
+        }
+        if (!active.vrrEnabled()) {
             homeState.value = homeState.value.copy(stops = emptyList(), departures = emptyList(), loading = false, error = "VRR ist deaktiviert.")
             return
         }
@@ -443,7 +489,8 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun refreshHomeDepartures() {
-        if (!settingsStore.current().vrrEnabled()) {
+        val active = settingsStore.current()
+        if (!regionUsesVrr(active) || !active.vrrEnabled()) {
             homeState.value = homeState.value.copy(departures = emptyList(), departuresLoading = false)
             return
         }
@@ -464,7 +511,8 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun refreshPlanDepartures(force: Boolean = false) {
         if (!nearbyQueries) return
-        if (!settingsStore.current().vrrEnabled()) {
+        val active = settingsStore.current()
+        if (!regionUsesVrr(active) || !active.vrrEnabled()) {
             plannedJob?.cancel()
             planDepartureState.value = PlanDeparturesState()
             return
@@ -669,6 +717,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     }
     private suspend fun configuredNearby(point: GeoPoint): List<Stop> {
         val selected = settingsStore.current()
+        if (!regionUsesVrr(selected) || !selected.vrrEnabled()) return emptyList()
         val radius = selected.int("nearby_radius", 500)
         val found = app.vrr.nearbyWithin(point, radius)
         return if (found.isEmpty() && selected.bool("nearby_expand", true)) app.vrr.nearbyWithin(point, 3000) else found
@@ -747,7 +796,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
 
     fun query(value: String) {
         queryJob?.cancel(); job?.cancel()
-        mutable.value = mutable.value.copy(query = value, stops = emptyList(), loading = false, searched = false, error = null)
+        mutable.value = mutable.value.copy(query = value, stops = emptyList(), resolvedBoard = null, boardNotice = null, loading = false, searched = false, error = null)
         if (value.trim().length >= 2) queryJob = viewModelScope.launch { delay(350); search() }
     }
     fun search() {
@@ -755,17 +804,37 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         val query = mutable.value.query.trim()
         if (query.length < 2) return
         load {
-            mutable.value = mutable.value.copy(selectedStop = null, departures = emptyList(), routeFilter = null, schoolTrip = null, plannedRoute = null)
-            val stops = app.vrr.search(query)
-            if (!settingsStore.current().vrrEnabled()) return@load
-            mutable.value = mutable.value.copy(stops = stops, searched = true)
+            val active = settingsStore.current()
+            val profile = active.regionProfile()
+            mutable.value = mutable.value.copy(
+                selectedStop = null, departures = emptyList(), resolvedBoard = null, boardNotice = null,
+                routeFilter = null, schoolTrip = null, plannedRoute = null, regionId = profile.id
+            )
+            if (useDirectMgVrr(active)) {
+                val stops = app.vrr.search(query)
+                val latest = settingsStore.current()
+                if (!latest.vrrEnabled() || latest.regionProfile().id != profile.id) return@load
+                mutable.value = mutable.value.copy(stops = stops, searched = true, regionId = profile.id)
+            } else {
+                val stops = app.stopBoardService(active).searchStops(query).map { hit ->
+                    val point = if (hit.latitude != null && hit.longitude != null) GeoPoint(hit.latitude!!, hit.longitude!!) else null
+                    Stop(hit.stopId, hit.name, point = point, distance = hit.distanceMeters)
+                }
+                if (settingsStore.current().regionProfile().id != profile.id) return@load
+                mutable.value = mutable.value.copy(stops = stops, searched = true, resolvedBoard = null, boardNotice = null, regionId = profile.id)
+            }
         }
     }
     fun nearby() {
+        val active = settingsStore.current()
+        if (!regionUsesVrr(active)) {
+            mutable.value = mutable.value.copy(error = "Umkreissuche nutzt aktuell VRR. Im Betriebsgebiet ${active.regionProfile().cityLabel} bitte Haltestellennamen eingeben.")
+            return
+        }
         queryJob?.cancel()
         if (homeState.value.stops.isNotEmpty() && homeState.value.status == NearbyStatus.READY) {
             job?.cancel()
-            mutable.value = mutable.value.copy(selectedStop = null, departures = emptyList(),
+            mutable.value = mutable.value.copy(selectedStop = null, departures = emptyList(), resolvedBoard = null, boardNotice = null,
                 stops = homeState.value.stops, searched = true, loading = false, error = null, routeFilter = null, schoolTrip = null, plannedRoute = null)
             return
         }
@@ -778,7 +847,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         load {
-            mutable.value = mutable.value.copy(selectedStop = null, departures = emptyList(), routeFilter = null, schoolTrip = null, plannedRoute = null)
+            mutable.value = mutable.value.copy(selectedStop = null, departures = emptyList(), resolvedBoard = null, boardNotice = null, routeFilter = null, schoolTrip = null, plannedRoute = null)
             mutable.value = mutable.value.copy(stops = CustomizationPolicy.stops(configuredNearby(point), settingsStore.current()), searched = true)
         }
     }
@@ -787,18 +856,32 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         queryJob?.cancel()
         val visitId = UUID.randomUUID().toString()
         load {
-            if (!settingsStore.current().vrrEnabled()) {
+            val active = settingsStore.current()
+            val profile = active.regionProfile()
+            if (!useDirectMgVrr(active)) {
                 val now = Instant.now()
-                val day = now.atZone(OfflineBoards.zone).toLocalDate()
-                val localDeps = app.offlineBoards.get(stop, day)?.asDepartures(stop, now).orEmpty()
+                mutable.value = mutable.value.copy(
+                    selectedStop = stop, departures = emptyList(), resolvedBoard = null, boardNotice = null,
+                    routeFilter = route, schoolTrip = schoolTrip, plannedRoute = null, previewRide = null,
+                    regionId = profile.id
+                )
+                val board = app.stopBoardService(active).queryStopBoard(stop.id, stop.name, now)
+                if (settingsStore.current().regionProfile().id != profile.id) return@load
+                val filteredEntries = if (route == null) board.departures else board.departures.filter { entry ->
+                    entry.status.tripKey.lineId == route.visit.lineId &&
+                        entry.status.destination.trim().equals(route.visit.destination.trim(), ignoreCase = true)
+                }
+                val resolvedBoardFiltered = if (route == null) board else board.copy(departures = filteredEntries)
+                val mapped = filteredEntries.map { it.toDeparture() }
+                val notice = buildBoardNotice(profile.id, resolvedBoardFiltered)
+                val error = if (mapped.isEmpty()) emptyBoardError(active, resolvedBoardFiltered) else null
                 mutable.value = mutable.value.copy(
                     selectedStop = stop,
-                    departures = filterDepartures(localDeps, route),
-                    routeFilter = route,
-                    schoolTrip = schoolTrip,
-                    plannedRoute = null,
-                    previewRide = null,
-                    error = if (localDeps.isEmpty()) "VRR ist deaktiviert. Kein lokaler Fahrplan vorhanden." else null
+                    departures = mapped,
+                    resolvedBoard = resolvedBoardFiltered,
+                    boardNotice = notice,
+                    regionId = profile.id,
+                    error = error
                 )
                 return@load
             }
@@ -814,11 +897,12 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             val point = lastPoint?.takeIf { SystemClock.elapsedRealtime() - lastFix <= 90_000 }
                 ?: tracking.value.location?.takeIf { tracking.value.locationAt?.let { at -> Instant.now().epochSecond - at.epochSecond in 0..90 } == true }
             val selected = nearby ?: canonical.copy(distance = if (point != null) canonical.point?.distanceTo(point)?.toInt() else null)
-            mutable.value = mutable.value.copy(selectedStop = selected, departures = emptyList(), routeFilter = route, schoolTrip = schoolTrip,
-                plannedRoute = null, previewRide = null)
+            mutable.value = mutable.value.copy(selectedStop = selected, departures = emptyList(), resolvedBoard = null, boardNotice = null,
+                routeFilter = route, schoolTrip = schoolTrip, plannedRoute = null, previewRide = null, regionId = profile.id)
             val loadedDepartures = app.vrr.departures(canonical)
-            if (!settingsStore.current().vrrEnabled()) return@load
-            mutable.value = mutable.value.copy(departures = filterDepartures(loadedDepartures, route))
+            val latest = settingsStore.current()
+            if (!latest.vrrEnabled() || latest.regionProfile().id != profile.id) return@load
+            mutable.value = mutable.value.copy(departures = filterDepartures(loadedDepartures, route), resolvedBoard = null, boardNotice = null, regionId = profile.id)
             if (recordVisit) app.savedStops.observe(selected, visitId)
         }
     }
@@ -827,19 +911,32 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         state.plannedRoute?.let { selectRoutePlan(it, recordVisit = false); return }
         state.selectedStop?.let { selectStop(it, state.routeFilter, state.schoolTrip, recordVisit = false) }
     }
-    fun backToStops() { job?.cancel(); mutable.value = mutable.value.copy(selectedStop = null, departures = emptyList(), loading = false, error = null, routeFilter = null, schoolTrip = null, plannedRoute = null, previewRide = null) }
+    fun backToStops() { job?.cancel(); mutable.value = mutable.value.copy(selectedStop = null, departures = emptyList(), resolvedBoard = null, boardNotice = null, loading = false, error = null, routeFilter = null, schoolTrip = null, plannedRoute = null, previewRide = null) }
     suspend fun refreshSelectedStop() {
         val previous = mutable.value
         val stop = previous.selectedStop ?: return
         if (previous.loading) return
-        if (!settingsStore.current().vrrEnabled()) {
+        val active = settingsStore.current()
+        val profile = active.regionProfile()
+        if (!useDirectMgVrr(active)) {
             val now = Instant.now()
-            val day = now.atZone(OfflineBoards.zone).toLocalDate()
-            val localDeps = app.offlineBoards.get(stop, day)?.asDepartures(stop, now).orEmpty()
-            mutable.value = mutable.value.copy(
-                departures = filterDepartures(localDeps, previous.routeFilter),
-                error = if (localDeps.isEmpty()) "VRR ist deaktiviert." else null
-            )
+            val board = runCatching { app.stopBoardService(active).queryStopBoard(stop.id, stop.name, now) }.getOrNull() ?: return
+            if (settingsStore.current().regionProfile().id != profile.id) return
+            val filteredEntries = if (previous.routeFilter == null) board.departures else board.departures.filter { entry ->
+                entry.status.tripKey.lineId == previous.routeFilter.visit.lineId &&
+                    entry.status.destination.trim().equals(previous.routeFilter.visit.destination.trim(), ignoreCase = true)
+            }
+            val resolvedBoardFiltered = if (previous.routeFilter == null) board else board.copy(departures = filteredEntries)
+            val mapped = filteredEntries.map { it.toDeparture() }
+            if (mutable.value.selectedStop?.id == stop.id && mutable.value.routeFilter?.key == previous.routeFilter?.key && !mutable.value.loading) {
+                mutable.value = mutable.value.copy(
+                    departures = mapped,
+                    resolvedBoard = resolvedBoardFiltered,
+                    boardNotice = buildBoardNotice(profile.id, resolvedBoardFiltered),
+                    regionId = profile.id,
+                    error = if (mapped.isEmpty()) emptyBoardError(active, resolvedBoardFiltered) else null
+                )
+            }
             return
         }
         try {
@@ -868,6 +965,16 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     fun chooseAlternative(departure: Departure) { chooseWithTarget(departure, tracking.value.ride?.exitTargetStop()?.id, tracking.value.ride?.targetOccurrence() ?: 0) }
     private fun chooseWithTarget(departure: Departure, targetId: String?, occurrence: Int, preview: Boolean = true) {
         if (departure.cancelled) return
+        val active = settingsStore.current()
+        val hasFictionalBoard = mutable.value.resolvedBoard?.departures?.any { it.isFictionalNotLive } == true
+        if (hasFictionalBoard || departure.lineId.startsWith("vrs-test:")) {
+            actionState.value = "Testdaten (nicht live) können nicht als echte Fahrt begleitet werden."
+            return
+        }
+        if (!regionUsesVrr(active) || !active.vrrEnabled() || departure.lineId.startsWith("offline:") || departure.lineId.startsWith("vrs:")) {
+            actionState.value = "Fahrtbegleitung ist für diese Datenquelle noch nicht verfügbar."
+            return
+        }
         val visitId = UUID.randomUUID().toString()
         load {
             mutable.value = mutable.value.copy(choosing = departure.key)
@@ -963,7 +1070,8 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Loads the next leg's trip (any operator) for a live transfer check. */
     fun refreshCompanionNext() {
-        if (!settingsStore.current().vrrEnabled()) {
+        val active = settingsStore.current()
+        if (!regionUsesVrr(active) || !active.vrrEnabled()) {
             companionNextJob?.cancel()
             companionNextState.value = null
             return
@@ -990,6 +1098,57 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     private fun filterDepartures(departures: List<Departure>, route: FrequentRoute?): List<Departure> = CustomizationPolicy.departures(departures, settingsStore.current()).filter {
         it.effective.isAfter(Instant.now().minusSeconds(180)) && (route == null ||
             it.lineId == route.visit.lineId && it.destination.trim().equals(route.visit.destination.trim(), true))
+    }
+
+    private fun ResolvedStopBoardEntry.toDeparture(): Departure {
+        val planned = status.time.plannedAt ?: status.time.displayAt ?: status.evaluatedAt
+        val estimated = if (isFictionalNotLive) null else status.time.liveAt
+        val sourceLabel = status.time.liveProvenance?.source?.displayName
+            ?: status.time.plannedProvenance?.source?.displayName
+        val notices = buildList {
+            sourceLabel?.let { add("Quelle: $it") }
+            if (isFictionalNotLive) add("Testdaten · nicht live")
+        }
+        return Departure(
+            lineId = status.tripKey.lineId,
+            line = status.line,
+            destination = status.destination,
+            stopId = status.stopId,
+            stopName = status.stopName,
+            tripCode = status.tripKey.tripId,
+            planned = planned,
+            estimated = estimated,
+            platform = platform.orEmpty(),
+            cancelled = status.cancellation.cancelled,
+            notices = notices,
+            observedAt = if (isFictionalNotLive) null else status.time.liveProvenance?.observedAt,
+            operator = status.tripKey.sourceId
+        )
+    }
+
+    private fun buildBoardNotice(regionId: String, board: ResolvedStopBoard): String? = when {
+        TransitSources.VRS_REALTIME_ID in board.unavailableSourceIds && board.departures.isNotEmpty() ->
+            "VRS-Echtzeit gerade nicht erreichbar – Anzeige nutzt lokalen Fahrplan."
+        TransitSources.VRR_EFA_ID in board.unavailableSourceIds && board.departures.isNotEmpty() ->
+            "VRR gerade nicht erreichbar – Anzeige nutzt lokalen Fahrplan."
+        board.departures.any { it.isFictionalNotLive } ->
+            "Köln (VRS): Testdaten – nicht live. Für echte Prognosen fehlen VRS-Nutzungsvereinbarung (api@vrs.de) und Zugangsdaten in den Einstellungen."
+        regionId == BuiltInRegionProfiles.KOELN.id && !board.liveMapVisible && board.departures.isNotEmpty() ->
+            "Köln: Keine Live-Fahrzeugpositionen verfügbar – Livekarte ausgeblendet."
+        else -> null
+    }
+
+    private fun emptyBoardError(settings: AppSettings, board: ResolvedStopBoard): String? {
+        val profile = settings.regionProfile()
+        return when {
+            profile.id == BuiltInRegionProfiles.KOELN.id && TransitSources.VRS_REALTIME_ID in board.unavailableSourceIds ->
+                "VRS ist gerade nicht erreichbar und es ist kein lokaler Fahrplan gespeichert."
+            regionUsesVrr(settings) && !settings.vrrEnabled() ->
+                "VRR ist deaktiviert. Kein lokaler Fahrplan vorhanden."
+            profile.id == BuiltInRegionProfiles.LOCAL_ONLY.id ->
+                "Kein lokaler Fahrplan für diese Haltestelle gespeichert."
+            else -> null
+        }
     }
 
     private fun load(block: suspend () -> Unit) {
