@@ -381,6 +381,7 @@ class RideService : Service(), LocationListener {
         val ride = before.ride ?: return
         if (!before.running || ride.demo || ride.departure.cancelled || !ride.departure.newOperated) return
         val settings = customization.current()
+        if (!settings.liveMapAllowed()) return
         if (!settings.bool(if (ride.boarded) "map_onboard" else "map_waiting", true)) return
         val key = ride.departure.key
         val revision = before.liveBus.revision

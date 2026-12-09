@@ -131,7 +131,8 @@ fun MitfahrtApp(
     var departureBoard by rememberSaveable { mutableStateOf<String?>(null) }
     var editHomeLayout by rememberSaveable { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
-    var showLiveMap by rememberSaveable { mutableStateOf(settings.string("start_page") == "map") }
+    val liveMapAllowed = settings.liveMapAllowed()
+    var showLiveMap by rememberSaveable { mutableStateOf(settings.string("start_page") == "map" && liveMapAllowed) }
     var showRoutePlans by rememberSaveable { mutableStateOf(settings.string("start_page") == "routes") }
     var newRoutePlan by rememberSaveable { mutableStateOf(false) }
     var dismissedReportOffer by rememberSaveable(tracking.ride?.departure?.key) { mutableStateOf(false) }
@@ -432,7 +433,7 @@ fun MitfahrtApp(
                                 onBoard = vm::boardBus, onNotOnBoard = vm::notOnBoard, onStillOnBoard = vm::stillOnBoard, onEnd = { confirmStop = true })
                         }
                         // NEW live positions only for NEW trips; trains and other operators have none.
-                        if (!ride.demo && tracking.running && ride.departure.newOperated) item {
+                        if (liveMapAllowed && !ride.demo && tracking.running && ride.departure.newOperated) item {
                             LiveBusCard(ride, tracking.liveBus, now,
                                 onSelect = { vm.selectLiveVehicle(ride.departure.key, it) },
                                 onClear = { vm.clearLiveVehicle(ride.departure.key) },
@@ -470,7 +471,7 @@ fun MitfahrtApp(
                                 Text("Eigene Ankunft: ${shortName(mark.stopName)} · ${clockTime(mark.at)}", color = Lime, fontSize = 12.sp)
                             }
                         }
-                        if (!ride.demo && ride.departure.newOperated) item { TextButton(onClick = { showLiveMap = true }) { Icon(Icons.Outlined.Map, null); Spacer(Modifier.width(8.dp)); Text("Livekarte") } }
+                        if (liveMapAllowed && !ride.demo && ride.departure.newOperated) item { TextButton(onClick = { showLiveMap = true }) { Icon(Icons.Outlined.Map, null); Spacer(Modifier.width(8.dp)); Text("Livekarte") } }
                         item {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text("Halte", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
@@ -543,7 +544,7 @@ fun MitfahrtApp(
                                 onDeparture = vm::chooseHomeDeparture, onClearHistory = ::clearRouteHistory, onRemoveRoute = ::removeRoute,
                                 showNearby = false, showRoutes = true, showSearch = false)
                         }
-                        "map" -> item { BusMapShortcut { showLiveMap = true } }
+                        "map" -> if (liveMapAllowed) item { BusMapShortcut { showLiveMap = true } }
                         "last" -> lastRide?.let { previous -> item {
                             AppCard(onClick = { page = 2 }, shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
                                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -556,8 +557,10 @@ fun MitfahrtApp(
                     } }
                     if (tracking.ride == null) item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { showLiveMap = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                Icon(Icons.Outlined.Map, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Livekarte") }
+                            if (liveMapAllowed) {
+                                TextButton(onClick = { showLiveMap = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                                    Icon(Icons.Outlined.Map, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Livekarte") }
+                            }
                             TextButton(onClick = { personalModule = "network" }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Liniennetz") }
                             TextButton(onClick = if (tracking.monitoring) onStop else onMonitor, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                                 Icon(Icons.Outlined.Wifi, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (tracking.monitoring) "Suche stoppen" else "Bus finden") }
@@ -589,7 +592,7 @@ fun MitfahrtApp(
             }
         }
         search.previewRide?.let { preview -> JourneyPreviewSheet(preview, now, vm::confirmPreview, vm::dismissPreview) }
-        if (showLiveMap) BusMapOverview(onBack = { showLiveMap = false })
+        if (showLiveMap && liveMapAllowed) BusMapOverview(onBack = { showLiveMap = false })
         if (showPlanner) {
             JourneyPlannerScreen(planner, now, locationUsable,
                 positionNote = if (home.approximate) "Mein Standort (ungefähr) an VRR übermittelt" else "Mein Standort an VRR übermittelt",

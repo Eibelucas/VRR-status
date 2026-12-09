@@ -9,8 +9,17 @@ import kotlinx.coroutines.flow.drop
 import de.luca.mitfahrt.widgets.MitfahrtWidgets
 import de.luca.mitfahrt.data.RideStore
 import de.luca.mitfahrt.data.ArrivalStore
+import de.luca.mitfahrt.data.LocalOfflineBoardAdapter
 import de.luca.mitfahrt.data.VrrClient
+import de.luca.mitfahrt.data.VrrStopBoardAdapter
+import de.luca.mitfahrt.data.regionProfile
+import de.luca.mitfahrt.data.stopKey
+import de.luca.mitfahrt.data.toSourcePolicy
 import de.luca.mitfahrt.data.vrrEnabled
+import de.luca.mitfahrt.shared.transit.SourceKind
+import de.luca.mitfahrt.shared.transit.StopBoardQueryService
+import de.luca.mitfahrt.shared.transit.TransitSourceAdapter
+import de.luca.mitfahrt.shared.transit.TransitSources
 import de.luca.mitfahrt.reports.ReportFiles
 import de.luca.mitfahrt.watch.WatchPublisher
 import de.luca.mitfahrt.data.RouteHistoryStore
@@ -51,6 +60,36 @@ class MitfahrtApplication : Application() {
     /** Journey with several legs that is accompanied leg by leg. */
     val companionNext = kotlinx.coroutines.flow.MutableStateFlow<de.luca.mitfahrt.data.Ride?>(null)
     val companion by lazy { de.luca.mitfahrt.data.JourneyCompanionStore(this) }
+
+    /** Builds the region-scoped stop-board query service for the active [AppSettings] profile. */
+    fun stopBoardService(activeSettings: de.luca.mitfahrt.data.AppSettings = settingsStore.current()): StopBoardQueryService {
+        val profile = activeSettings.regionProfile()
+        val policy = activeSettings.toSourcePolicy()
+        val adapters = buildList<TransitSourceAdapter> {
+            profile.entryFor(TransitSources.VRR_EFA_ID)?.let { entry ->
+                add(VrrStopBoardAdapter(vrr, entry.descriptor))
+            }
+            profile.sources
+                .filter { it.descriptor.kind == SourceKind.LOCAL_SCHEDULE }
+                .forEach { entry ->
+                    add(
+                        LocalOfflineBoardAdapter(offlineBoards, entry.descriptor) {
+                            val saved = savedStops.state.value
+                            (saved.favorites + saved.recent).distinctBy { stopKey(it.id) }
+                        }
+                    )
+                }
+        }
+        return StopBoardQueryService(
+            profile = profile,
+            adapters = adapters,
+            policy = policy,
+            isSourceEnabled = { sourceId ->
+                sourceId !in policy.disabledSources &&
+                    (sourceId != TransitSources.VRR_EFA_ID || settingsStore.current().vrrEnabled())
+            }
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()

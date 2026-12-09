@@ -11,10 +11,16 @@ object TransitSources {
     const val VRR_EFA_ID = "vrr-efa"
     const val NEW_VEHICLES_ID = "new-vehicles"
     const val LOCAL_OFFLINE_TIMETABLE_ID = "local-offline-timetable"
+    const val LOCAL_GTFS_KOELN_ID = "local-gtfs-koeln"
+    const val LOCAL_GTFS_DUESSELDORF_ID = "local-gtfs-duesseldorf"
+    const val VRS_REALTIME_ID = "vrs-realtime"
+    const val KVB_INFRASTRUCTURE_ID = "kvb-infrastructure"
+    const val RHEINBAHN_OPERATOR_ID = "rheinbahn-operator"
     const val DEVICE_LOCATION_ID = "device-location"
     const val DEMO_ID = "demo"
 
     const val SETTING_VRR_ENABLED = "source_vrr_enabled"
+    const val SETTING_REGION_ID = "region_profile_id"
 
     fun vrrEfa(regionId: String = "mg"): SourceDescriptor = SourceDescriptor(
         id = VRR_EFA_ID,
