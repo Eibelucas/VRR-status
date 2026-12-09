@@ -1205,7 +1205,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             TransitSources.VRR_EFA_ID in board.unavailableSourceIds && board.departures.isNotEmpty() ->
                 "VRR gerade nicht erreichbar – Anzeige nutzt lokalen Fahrplan."
             board.departures.any { it.isFictionalNotLive } ->
-                "Köln (VRS): Testdaten – nicht live. Für echte Prognosen fehlen VRS-Nutzungsvereinbarung (api@vrs.de) und Zugangsdaten in den Einstellungen."
+                "Testdaten – nicht live."
             regionId == BuiltInRegionProfiles.LOCAL_ONLY.id && gtfsMeta != null && board.departures.isNotEmpty() ->
                 "${gtfsMeta.sourceDisplayName} · gültig ${dateFmt.format(gtfsMeta.validFrom)}–${dateFmt.format(gtfsMeta.validTo)} · nur Planzeiten, keine Netzanfragen."
             regionId == BuiltInRegionProfiles.KOELN.id && !board.liveMapVisible && board.departures.isNotEmpty() ->

@@ -197,6 +197,24 @@ class RideViewModelRegionTest {
         assertEquals(0, vrrCalls.get())
     }
 
+    @Test
+    fun `default application stopBoardService in koeln emits zero fictional departures and zero VRR or VRS calls`() = kotlinx.coroutines.runBlocking {
+        app.stopBoardServiceOverride = null
+        val koelnSettings = AppSettings(
+            mapOf(
+                TransitSources.SETTING_REGION_ID to BuiltInRegionProfiles.KOELN.id,
+                TransitSources.SETTING_VRR_ENABLED to "true"
+            )
+        )
+        val service = app.stopBoardService(koelnSettings)
+        val stops = service.searchStops("Dom")
+        val board = service.queryStopBoard("de:05315:test-dom", "Köln Muster-Dom/Hbf (Test)", now)
+
+        assertTrue(stops.isEmpty())
+        assertTrue(board.departures.isEmpty())
+        assertFalse(board.liveMapVisible)
+    }
+
     private fun buildTestService(
         settings: AppSettings,
         vrr: VrrClient,

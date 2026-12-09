@@ -896,7 +896,6 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
     val focus = LocalFocusManager.current
     val activeProfile = settings.regionProfile()
     val isMg = activeProfile.id == BuiltInRegionProfiles.MOENCHENGLADBACH.id
-    val vrsConfig = settings.vrsOpenServiceConfig()
     val localGtfs by vm.localGtfs.collectAsStateWithLifecycle()
     fun select(stop: Stop) { keyboard?.hide(); focus.clearFocus(); vm.selectStop(stop) }
     LaunchedEffect(home.stops, home.loading, home.status) {
@@ -931,30 +930,22 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
                 } else if (activeProfile.id == BuiltInRegionProfiles.KOELN.id) {
                     item {
                         AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
-                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Köln (KVB & VRS)", fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    if (vrsConfig.isConfigured) "Köln (VRS TRIAS live)"
-                                    else "Köln (KVB & VRS) · Testdaten (nicht live)",
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (vrsConfig.isConfigured) Paper else Amber
+                                    "Aktuell ohne Live-Anbindung. Nutze einen lokal importierten GTFS-Fahrplan im Modus „Nur lokaler Fahrplan“ oder gespeicherte Offline-Fahrpläne. Ohne Fahrzeugpositionen bleibt die Livekarte aus; es erfolgt kein VRR-Rückfall.",
+                                    color = Soft,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp
                                 )
-                                Text(
-                                    if (vrsConfig.isConfigured) "Haltestellensuche und Abfahrten nutzen deine hinterlegte VRS-OpenService-Kennung. Ohne Fahrzeugpositionen bleibt die Livekarte aus."
-                                    else "Für echte VRS-Live-Prognosen fehlen VRS-Nutzungsvereinbarung (api@vrs.de), TRIAS-Endpunkt und RequestorRef in den erweiterten Einstellungen. Ohne Live-Daten laufen Test-Haltestellen oder gespeicherte lokale Fahrpläne ohne VRR-Rückfall.",
-                                    color = Soft, fontSize = 13.sp, lineHeight = 18.sp
-                                )
+                                OutlinedButton(
+                                    onClick = { onOpenModule("gtfs") },
+                                    shape = ControlShape,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                                ) {
+                                    Text("Lokalen GTFS-Fahrplan öffnen")
+                                }
                             }
-                        }
-                    }
-                    if (!vrsConfig.isConfigured) {
-                        item { Text("Köln · Test-Haltestellen (nicht live)", color = Soft, fontSize = 13.sp) }
-                        items(KoelnFictionalPreview.stops, key = { "koeln-preview/${it.stopId}" }) { previewStop ->
-                            val asStop = Stop(
-                                id = previewStop.stopId,
-                                name = previewStop.name,
-                                point = if (previewStop.latitude != null && previewStop.longitude != null) GeoPoint(previewStop.latitude!!, previewStop.longitude!!) else null
-                            )
-                            StopRow(asStop) { select(asStop) }
                         }
                     }
                 } else if (activeProfile.id == BuiltInRegionProfiles.LOCAL_ONLY.id) {
