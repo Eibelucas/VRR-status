@@ -186,13 +186,21 @@ object BuiltInRegionProfiles {
         cityLabel = "Lokal / Offline",
         sources = listOf(
             SourceProfileEntry(
+                descriptor = TransitSources.localGtfsImport(regionId = "local-only"),
+                connectionMode = ProfileConnectionMode.LOCAL_SCHEDULE_ONLY,
+                notes = "Importierter lokaler GTFS-Fahrplan (nur Planzeiten, offline)."
+            ),
+            SourceProfileEntry(
                 descriptor = TransitSources.localOfflineTimetable(regionId = "local-only"),
                 connectionMode = ProfileConnectionMode.LOCAL_SCHEDULE_ONLY,
                 notes = "Rein lokaler Fahrplan ohne VRR- oder Live-Abfragen."
             )
         ),
         predictionPriority = emptyList(),
-        schedulePriority = listOf(TransitSources.LOCAL_OFFLINE_TIMETABLE_ID),
+        schedulePriority = listOf(
+            TransitSources.LOCAL_GTFS_IMPORT_ID,
+            TransitSources.LOCAL_OFFLINE_TIMETABLE_ID
+        ),
         vehiclePositionPriority = emptyList()
     )
 

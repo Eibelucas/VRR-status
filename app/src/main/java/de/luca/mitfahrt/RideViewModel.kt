@@ -204,7 +204,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         return app.stopBoardService(active).searchStops(query).map { stop ->
             val point = if (stop.latitude != null && stop.longitude != null) GeoPoint(stop.latitude!!, stop.longitude!!) else null
             Stop(stop.stopId, stop.name, point = point, distance = stop.distanceMeters)
-        }
+        }.distinctBy { stopKey(it.id) }
     }
     suspend fun resolveRouteStop(stop: Stop): Stop = app.vrr.resolveStop(stop)
     val schoolTrips = app.schoolTrips.trips
@@ -819,7 +819,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
                 val stops = app.stopBoardService(active).searchStops(query).map { hit ->
                     val point = if (hit.latitude != null && hit.longitude != null) GeoPoint(hit.latitude!!, hit.longitude!!) else null
                     Stop(hit.stopId, hit.name, point = point, distance = hit.distanceMeters)
-                }
+                }.distinctBy { stopKey(it.id) }
                 if (settingsStore.current().regionProfile().id != profile.id) return@load
                 mutable.value = mutable.value.copy(stops = stops, searched = true, resolvedBoard = null, boardNotice = null, regionId = profile.id)
             }

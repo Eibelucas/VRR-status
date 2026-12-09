@@ -11,6 +11,7 @@ object TransitSources {
     const val VRR_EFA_ID = "vrr-efa"
     const val NEW_VEHICLES_ID = "new-vehicles"
     const val LOCAL_OFFLINE_TIMETABLE_ID = "local-offline-timetable"
+    const val LOCAL_GTFS_IMPORT_ID = "local-gtfs-import"
     const val LOCAL_GTFS_KOELN_ID = "local-gtfs-koeln"
     const val LOCAL_GTFS_DUESSELDORF_ID = "local-gtfs-duesseldorf"
     const val VRS_REALTIME_ID = "vrs-realtime"
@@ -50,6 +51,18 @@ object TransitSources {
     fun localOfflineTimetable(regionId: String = "mg"): SourceDescriptor = SourceDescriptor(
         id = LOCAL_OFFLINE_TIMETABLE_ID,
         displayName = "Lokaler Fahrplan",
+        regionId = regionId,
+        operatorId = null,
+        kind = SourceKind.LOCAL_SCHEDULE,
+        capabilities = setOf(SourceCapability.STOPS_AND_SCHEDULE)
+    )
+
+    fun localGtfsImport(
+        regionId: String = "local-only",
+        displayName: String = "Lokaler GTFS-Fahrplan"
+    ): SourceDescriptor = SourceDescriptor(
+        id = LOCAL_GTFS_IMPORT_ID,
+        displayName = displayName,
         regionId = regionId,
         operatorId = null,
         kind = SourceKind.LOCAL_SCHEDULE,

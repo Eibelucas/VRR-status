@@ -13,6 +13,8 @@ import de.luca.mitfahrt.data.LocalOfflineBoardAdapter
 import de.luca.mitfahrt.data.VrrClient
 import de.luca.mitfahrt.data.VrrStopBoardAdapter
 import de.luca.mitfahrt.data.VrsKoelnAdapter
+import de.luca.mitfahrt.data.gtfs.GtfsLocalAdapter
+import de.luca.mitfahrt.data.gtfs.LocalGtfsStore
 import de.luca.mitfahrt.data.regionProfile
 import de.luca.mitfahrt.data.stopKey
 import de.luca.mitfahrt.data.toSourcePolicy
@@ -55,6 +57,7 @@ class MitfahrtApplication : Application() {
     val routePlans by lazy { de.luca.mitfahrt.data.RoutePlansStore(this) }
     val routes by lazy { RouteHistoryStore(this, store.lastRide.value) }
     val offlineBoards by lazy { de.luca.mitfahrt.data.OfflineBoards(this) }
+    val localGtfs by lazy { LocalGtfsStore(this) }
     val savedStops by lazy { de.luca.mitfahrt.data.SavedStopsStore(this) }
     val schoolTrips by lazy { de.luca.mitfahrt.data.SchoolTripStore(this) }
     /** Saved destinations and the optional search history of the journey planner; never own coordinates. */
@@ -81,12 +84,16 @@ class MitfahrtApplication : Application() {
             profile.sources
                 .filter { it.descriptor.kind == SourceKind.LOCAL_SCHEDULE }
                 .forEach { entry ->
-                    add(
-                        LocalOfflineBoardAdapter(offlineBoards, entry.descriptor) {
-                            val saved = savedStops.state.value
-                            (saved.favorites + saved.recent).distinctBy { stopKey(it.id) }
-                        }
-                    )
+                    if (entry.descriptor.id == TransitSources.LOCAL_GTFS_IMPORT_ID) {
+                        add(GtfsLocalAdapter(localGtfs, entry.descriptor.regionId))
+                    } else {
+                        add(
+                            LocalOfflineBoardAdapter(offlineBoards, entry.descriptor) {
+                                val saved = savedStops.state.value
+                                (saved.favorites + saved.recent).distinctBy { stopKey(it.id) }
+                            }
+                        )
+                    }
                 }
         }
         return StopBoardQueryService(

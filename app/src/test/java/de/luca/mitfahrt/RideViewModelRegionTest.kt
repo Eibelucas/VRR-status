@@ -12,6 +12,7 @@ import de.luca.mitfahrt.data.Stop
 import de.luca.mitfahrt.data.VrrClient
 import de.luca.mitfahrt.data.VrrStopBoardAdapter
 import de.luca.mitfahrt.data.VrsKoelnAdapter
+import de.luca.mitfahrt.data.gtfs.GtfsLocalAdapter
 import de.luca.mitfahrt.data.liveMapAllowed
 import de.luca.mitfahrt.data.regionProfile
 import de.luca.mitfahrt.data.toSourcePolicy
@@ -214,7 +215,11 @@ class RideViewModelRegionTest {
             profile.sources
                 .filter { it.descriptor.kind == SourceKind.LOCAL_SCHEDULE }
                 .forEach { entry ->
-                    add(LocalOfflineBoardAdapter(boards, entry.descriptor) { localStops })
+                    if (entry.descriptor.id == TransitSources.LOCAL_GTFS_IMPORT_ID) {
+                        add(GtfsLocalAdapter(app.localGtfs, entry.descriptor.regionId))
+                    } else {
+                        add(LocalOfflineBoardAdapter(boards, entry.descriptor) { localStops })
+                    }
                 }
         }
         return StopBoardQueryService(profile, adapters, policy)
