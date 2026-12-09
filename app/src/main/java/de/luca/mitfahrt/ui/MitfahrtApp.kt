@@ -55,6 +55,9 @@ import java.io.File
 import de.luca.mitfahrt.SearchState
 import de.luca.mitfahrt.ReportsState
 import de.luca.mitfahrt.data.*
+import de.luca.mitfahrt.shared.transit.ResolvedTimeState
+import de.luca.mitfahrt.shared.transit.SourcePolicy
+import de.luca.mitfahrt.shared.transit.TransitSources
 import de.luca.mitfahrt.tracking.RideNotifications
 import de.luca.mitfahrt.tracking.NowBarSupport
 import de.luca.mitfahrt.reports.DelayEvidence
@@ -325,7 +328,7 @@ fun MitfahrtApp(
             bottomBar = {
                 Column {
                     tracking.ride?.takeIf { page != RIDE_PAGE }?.let { ride ->
-                        ActiveRideBar(ride, tracking, now, companion?.takeIf { companionPhase == CompanionPhase.TRACKING }) { page = RIDE_PAGE }
+                        ActiveRideBar(ride, tracking, now, companion?.takeIf { companionPhase == CompanionPhase.TRACKING }, settings.toSourcePolicy()) { page = RIDE_PAGE }
                     }
                 // Three places for three questions: what now, what leaves here, what happened. Settings sit behind the gear.
                 HorizontalDivider(color = Hairline)
@@ -385,7 +388,8 @@ fun MitfahrtApp(
                             }
                         }
                         item { RideHero(ride, now, tracking.running && !tracking.lastRefreshFailed,
-                            TravelEstimator.estimate(tracking, now, settings.bool("gps_next_stop", true)).takeIf { settings.bool("gps_travel_time", true) }) }
+                            TravelEstimator.estimate(tracking, now, settings.bool("gps_next_stop", true)).takeIf { settings.bool("gps_travel_time", true) },
+                            settings.toSourcePolicy()) }
                         companion?.takeIf { companionPhase == CompanionPhase.TRACKING }?.let { current -> item {
                             CompanionCard(current, CompanionPhase.TRACKING, ride, companionNext, now, search.loading,
                                 onContinue = vm::continueJourney, onResume = vm::resumeJourney,
@@ -483,7 +487,7 @@ fun MitfahrtApp(
                                 indices.indexOf(index).let { pos -> pos > 0 && index - indices[pos - 1] > 1 })
                         }
                         item {
-                            Text(sourceText(ride, now), color = Soft, fontSize = 12.sp, lineHeight = 18.sp)
+                            Text(sourceText(ride, now, tracking, settings.toSourcePolicy()), color = Soft, fontSize = 12.sp, lineHeight = 18.sp)
                         }
                         item {
                             OutlinedButton(shape = ControlShape, onClick = { confirmStop = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
@@ -716,17 +720,31 @@ private fun DetectionCard(state: TrackingState, onMonitor: () -> Unit, onStop: (
 }
 
 @Composable
-internal fun RideHero(ride: Ride, now: Instant, liveAllowed: Boolean, estimate: TravelEstimate? = null) {
-    val positionEstimate = TravelEstimator.fallback(ride, now, liveAllowed, estimate)
-    val dataFresh = liveAllowed && now.epochSecond - ride.fetchedAt.epochSecond in -30..120
-    val remaining = if (dataFresh || ride.demo) ride.minutesToTarget(now) else ride.displayTarget().planned?.let { minutesUntil(it, now) }
+internal fun RideHero(
+    ride: Ride,
+    now: Instant,
+    liveAllowed: Boolean,
+    estimate: TravelEstimate? = null,
+    policy: SourcePolicy = SourcePolicy()
+) {
+    val resolved = TrackingState(ride = ride, running = liveAllowed, lastRefreshFailed = !liveAllowed)
+        .resolveRideStatus(now, policy)
+    val vrrDisabled = !ride.demo && !ride.departure.lineId.startsWith("offline:") &&
+        TransitSources.VRR_EFA_ID in policy.disabledSources
+    val positionEstimate = if (vrrDisabled) null else TravelEstimator.fallback(ride, now, liveAllowed, estimate)
+    val dataFresh = resolved?.time?.state == ResolvedTimeState.LIVE || ride.demo
     val waiting = !ride.boarded
     val boarding = ride.boardingTime()
-    val liveBoarding = if (liveAllowed) ride.liveBoardingTime(now) else null
-    val countdownAvailable = ride.demo || liveBoarding != null
-    val boardingStop = ride.stops.getOrNull(ride.boardingIndex)
-    val plannedBoarding = if (boarding.isArrival) boardingStop?.arrival ?: ride.departure.planned
-        else boardingStop?.departure ?: ride.departure.planned
+    val liveAt = resolved?.time?.liveAt
+    val plannedAt = resolved?.time?.plannedAt
+    val displayAt = resolved?.time?.displayAt
+    val countdownAvailable = resolved?.time?.countdownAllowed == true
+    val cancelled = resolved?.cancellation?.cancelled == true
+    val remaining = if (dataFresh || ride.demo) {
+        (liveAt ?: displayAt ?: plannedAt)?.let { minutesUntil(it, now) }
+    } else {
+        plannedAt?.let { minutesUntil(it, now) }
+    }
     AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = BrandBerry, contentColor = Color.White)) {
         Column(Modifier.padding(24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -738,19 +756,20 @@ internal fun RideHero(ride: Ride, now: Instant, liveAllowed: Boolean, estimate: 
             Spacer(Modifier.height(28.dp))
             if (waiting) {
                 // Without a live time, the chosen bus' position gives a calculated time to the stop.
-                val calculated = positionEstimate?.takeIf { !countdownAvailable && !ride.departure.cancelled }
+                val calculated = positionEstimate?.takeIf { !countdownAvailable && !cancelled }
+                val targetTime = liveAt ?: if (ride.demo) displayAt else null
                 // Whole minutes like the display at the stop; seconds suggested a precision the data does not have.
-                val minutes = if (countdownAvailable && boarding.at.isAfter(now)) minutesLabel(boarding.at, now) else null
+                val minutes = if (countdownAvailable && targetTime != null && targetTime.isAfter(now)) minutesLabel(targetTime, now) else null
                 val soon = minutes == "jetzt"
                 Text(if (calculated != null) "Dein Bus kommt in etwa" else if (!countdownAvailable) "Dein Bus"
                     else if (soon) (if (boarding.isArrival) "Dein Bus kommt" else "Abfahrt")
                     else if (boarding.isArrival) "Dein Bus kommt in" else "Abfahrt in", fontSize = 15.sp)
                 Spacer(Modifier.height(8.dp))
-                Text(if (ride.departure.cancelled) "Fällt aus" else if (calculated != null) "${calculated.minutes} Min" else if (!countdownAvailable) "Keine Live-Zeit"
+                Text(if (cancelled) "Fällt aus" else if (calculated != null) "${calculated.minutes} Min" else if (!countdownAvailable) "Keine Live-Zeit"
                     else minutes ?: "Wird erwartet",
                     style = MaterialTheme.typography.displayMedium.copy(
-                        fontSize = if (calculated != null || minutes != null && !ride.departure.cancelled) 68.sp else 30.sp,
-                        lineHeight = if (calculated != null || minutes != null && !ride.departure.cancelled) 72.sp else 36.sp))
+                        fontSize = if (calculated != null || minutes != null && !cancelled) 68.sp else 30.sp,
+                        lineHeight = if (calculated != null || minutes != null && !cancelled) 72.sp else 36.sp))
                 Spacer(Modifier.height(12.dp))
                 Text(shortName(ride.departure.stopName), fontSize = 19.sp, fontWeight = FontWeight.Medium)
                 if (calculated != null) Text(calculated.label.replaceFirstChar { it.uppercase() } + ", keine VRR-Angabe", fontSize = 13.sp)
@@ -763,7 +782,7 @@ internal fun RideHero(ride: Ride, now: Instant, liveAllowed: Boolean, estimate: 
                 Text("bis ${shortName(ride.displayTarget().name)}", fontSize = 19.sp, fontWeight = FontWeight.Medium)
                 if (positionEstimate != null) Text(positionEstimate.label.replaceFirstChar { it.uppercase() } + ", keine VRR-Angabe", fontSize = 13.sp)
             }
-            if (!ride.demo) {
+            if (!ride.demo && !vrrDisabled) {
                 val next = if (waiting) ride.boardingIndex else ride.nextIndex(now).coerceAtMost(ride.stops.lastIndex)
                 val evidence = DelayEvidence.timingFor(ride, next) ?: DelayEvidence.timingFor(ride, ride.boardingIndex)
                 evidence?.let {
@@ -777,14 +796,19 @@ internal fun RideHero(ride: Ride, now: Instant, liveAllowed: Boolean, estimate: 
                 color = Color.White, trackColor = Color.White.copy(alpha = 0.16f))
             Spacer(Modifier.height(14.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (waiting && positionEstimate != null) "Ankunft etwa ${clockTime(now.plusSeconds(positionEstimate.seconds))}"
-                    else if (waiting) "${if (boarding.isArrival) "Ankunft" else "Abfahrt"} ${clockTime(if (countdownAvailable) boarding.at else plannedBoarding)}"
-                    else if (positionEstimate != null) "Ankunft etwa ${clockTime(now.plusSeconds(positionEstimate.seconds))}"
-                    else "Ankunft ${clockTime(if (dataFresh || ride.demo) ride.displayTarget().effective(ride.offsetSeconds) else ride.displayTarget().planned)}", fontSize = 13.sp)
+                val bottomAt = when {
+                    positionEstimate != null -> now.plusSeconds(positionEstimate.seconds)
+                    waiting -> if (countdownAvailable) (liveAt ?: displayAt ?: plannedAt) else plannedAt
+                    dataFresh || ride.demo -> liveAt ?: displayAt ?: plannedAt
+                    else -> plannedAt
+                }
+                Text(if (positionEstimate != null) "Ankunft etwa ${clockTime(bottomAt)}"
+                    else if (waiting) "${if (boarding.isArrival) "Ankunft" else "Abfahrt"} ${clockTime(bottomAt)}"
+                    else "Ankunft ${clockTime(bottomAt)}", fontSize = 13.sp)
                 Text(when {
                     ride.demo -> "Beispieldaten"
-                    positionEstimate != null && (!waiting || liveBoarding == null) -> "Berechnet"
-                    waiting -> if (liveBoarding != null) "Live" else "Fahrplan"
+                    positionEstimate != null && (!waiting || liveAt == null) -> "Berechnet"
+                    waiting -> if (liveAt != null && countdownAvailable) "Live" else "Fahrplan"
                     dataFresh && ride.displayTarget().estimated != null -> "Live"
                     dataFresh && ride.departure.estimated != null -> "Geschätzt"
                     else -> "Laut Fahrplan"
@@ -1642,26 +1666,48 @@ internal fun EmptyState(title: String, text: String) {
     }
 }
 
-private fun sourceText(ride: Ride, now: Instant): String = when {
-    ride.demo -> "Demofahrt · Keine echten Fahrtdaten"
-    ride.isStale(now) -> "Letzter Stand ${clockTime(ride.fetchedAt)} · Zeiten können abweichen"
-    ride.displayTarget().estimated != null -> "VRR-Echtzeitdaten · Stand ${clockTime(ride.fetchedAt)}"
-    ride.departure.estimated != null -> "Ankunft anhand der letzten Verspätung geschätzt · Stand ${clockTime(ride.departure.observedAt)}"
-    else -> "Zeiten laut Fahrplan · Stand ${clockTime(ride.fetchedAt)}"
+private fun sourceText(
+    ride: Ride,
+    now: Instant,
+    tracking: TrackingState = TrackingState(ride = ride, running = true),
+    policy: SourcePolicy = SourcePolicy()
+): String {
+    val resolved = tracking.resolveRideStatus(now, policy)
+    val vrrDisabled = !ride.demo && !ride.departure.lineId.startsWith("offline:") &&
+        TransitSources.VRR_EFA_ID in policy.disabledSources
+    return when {
+        ride.demo -> "Demofahrt · Keine echten Fahrtdaten"
+        vrrDisabled -> "VRR deaktiviert · " + if (resolved?.time?.plannedAt != null) "Lokaler Fahrplan" else "Keine VRR-Daten"
+        resolved?.time?.state == ResolvedTimeState.CANCELLED -> "Ausfall gemeldet · Stand ${clockTime(ride.fetchedAt)}"
+        resolved?.time?.state == ResolvedTimeState.STALE_FALLBACK_TO_SCHEDULE -> "Letzter Stand ${clockTime(ride.fetchedAt)} · Zeiten können abweichen"
+        resolved?.time?.state == ResolvedTimeState.LIVE && (!ride.boarded || ride.displayTarget().estimated != null) ->
+            "VRR-Echtzeitdaten · Stand ${clockTime(ride.fetchedAt)}"
+        resolved?.time?.state == ResolvedTimeState.LIVE ->
+            "Ankunft anhand der letzten Verspätung geschätzt · Stand ${clockTime(ride.departure.observedAt)}"
+        else -> "Zeiten laut Fahrplan · Stand ${clockTime(ride.fetchedAt)}"
+    }
 }
 
 /** Compact access to the active ride from every tab, without covering the journey search. */
 @Composable
-private fun ActiveRideBar(ride: Ride, tracking: TrackingState, now: Instant, companion: JourneyCompanion?, onOpen: () -> Unit) {
-    val live = if (tracking.running && !tracking.lastRefreshFailed) ride.liveBoardingTime(now) else null
+private fun ActiveRideBar(
+    ride: Ride,
+    tracking: TrackingState,
+    now: Instant,
+    companion: JourneyCompanion?,
+    policy: SourcePolicy = SourcePolicy(),
+    onOpen: () -> Unit
+) {
+    val resolved = tracking.resolveRideStatus(now, policy)
+    val liveAt = resolved?.time?.liveAt?.takeIf { resolved.time.countdownAllowed }
     val status = when {
-        ride.departure.cancelled -> "Fällt aus"
-        !ride.boarded -> live?.at?.takeIf { it.isAfter(now) }?.let { at ->
+        resolved?.cancellation?.cancelled == true -> "Fällt aus"
+        !ride.boarded -> liveAt?.takeIf { it.isAfter(now) }?.let { at ->
             val minutes = minutesLabel(at, now)
-            "${if (live.isArrival) "kommt" else "fährt"} ${if (minutes == "jetzt") minutes else "in $minutes"}" }
-            ?: "Fahrplan ${clockTime(ride.stops.getOrNull(ride.boardingIndex)?.planned ?: ride.departure.planned)}"
+            "${if (ride.boardingTime().isArrival) "kommt" else "fährt"} ${if (minutes == "jetzt") minutes else "in $minutes"}"
+        } ?: resolved?.time?.plannedAt?.let { "Fahrplan ${clockTime(it)}" } ?: "Keine Live-Zeit"
         else -> "bis ${shortName(ride.displayTarget().name)}" +
-            (ride.displayTarget().estimated?.takeIf { !ride.isStale(now) }?.let { " · ${minutesUntil(it, now)} Min" } ?: "")
+            (liveAt?.let { " · ${minutesUntil(it, now)} Min" } ?: "")
     }
     val prefix = companion?.let { "Abschnitt ${it.position}/${it.count} · " }.orEmpty()
     Surface(onClick = onOpen, color = BrandBerry, contentColor = Color.White,

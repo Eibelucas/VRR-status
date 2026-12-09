@@ -53,7 +53,7 @@ object WatchCompanion {
         }
         out.writeBoolean(value.ride != null)
         value.ride?.let { ride ->
-            val snapshot = WatchProtocol.encode(ride)
+            val snapshot = WatchProtocol.encodeV1(ride)
             out.writeInt(snapshot.size); out.write(snapshot)
         }
     }

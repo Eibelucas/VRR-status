@@ -103,8 +103,8 @@ fun WatchScreen(
         }
     }
     val state = rememberTransformingLazyColumnState()
-    // The optional library snapshot and its command key arrive atomically.
-    val activeRide = if (library.sentAt != Instant.EPOCH) library.ride else ride
+    // Select the newest ride snapshot and keep richer v2 metadata over v1 library duplicates.
+    val activeRide = selectActiveWatchRide(ride, library)
     MaterialTheme(colorScheme = ColorScheme(primary = Lime, onPrimary = Ink, primaryContainer = Panel,
         onPrimaryContainer = Color.White, background = Color.Black, onBackground = Color.White,
         surfaceContainer = Panel, onSurface = Color.White, onSurfaceVariant = Soft)) {
@@ -377,8 +377,11 @@ fun WatchScreen(
                         }
                         item {
                             val fetched = current.fetchedAt?.atZone(ZoneId.of("Europe/Berlin"))?.format(DateTimeFormatter.ofPattern("HH:mm"))
+                            val ageLabel = current.dataAgeSeconds.takeIf { it >= 0L }?.let { secs ->
+                                if (secs < 60L) "Alter ${secs}s" else "Alter ${secs / 60} Min"
+                            }
                             StatusText(listOfNotNull(current.source.takeIf { it.isNotBlank() }, fetched?.let { "Stand $it" },
-                                current.delay.takeIf { it.isNotBlank() }).joinToString(" · "), Soft)
+                                ageLabel, current.delay.takeIf { it.isNotBlank() }).joinToString(" · "), Soft)
                         }
                     }
                     confirmation?.let { departure ->

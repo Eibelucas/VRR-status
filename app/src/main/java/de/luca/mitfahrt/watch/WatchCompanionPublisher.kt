@@ -122,7 +122,7 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
                 "ride_line_id" to active.departure.lineId, "ride_trip_code" to active.departure.tripCode,
                 "ride_planned" to active.departure.planned.toString()) } ?: emptyMap() else emptyMap())
         if (vrrAllowed) refreshTile(config, now)
-        val snapshot = tracking.watchSnapshot(now)
+        val snapshot = tracking.watchSnapshot(now, policy = config.toSourcePolicy())
         val library = WatchLibrary(now, entries, selected,
             choices.map { departure -> WatchDeparture(departure.key, departure.line, shortName(departure.destination),
                 departure.liveEstimate(now) ?: departure.planned, departure.liveEstimate(now) != null, departure.cancelled) },

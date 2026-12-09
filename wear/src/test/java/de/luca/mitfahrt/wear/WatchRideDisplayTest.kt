@@ -1,6 +1,8 @@
 package de.luca.mitfahrt.wear
 
 import de.luca.mitfahrt.shared.WatchRide
+import de.luca.mitfahrt.shared.transit.ResolvedTimeState
+import de.luca.mitfahrt.shared.transit.TransitSources
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
@@ -43,5 +45,42 @@ class WatchRideDisplayTest {
         assertEquals(RideTimeDisplay("–", "Ankunft unbekannt"), rideTimeDisplay(waiting().copy(boarded = true), now))
         assertEquals(RideTimeDisplay("2 Min", "bis zum Ziel"),
             rideTimeDisplay(waiting().copy(boarded = true, terminalAt = now.plusSeconds(90)), now))
+    }
+
+    @Test fun `v2 schedule-only ride shows exact planned clock time without claiming live`() {
+        val planned = now.plusSeconds(300) // 09:05 Europe/Berlin (UTC+1 in Nov)
+        val scheduleRide = waiting().copy(
+            plannedBoardingAt = planned,
+            sourceId = TransitSources.LOCAL_OFFLINE_TIMETABLE_ID,
+            timeState = ResolvedTimeState.SCHEDULE_ONLY.name,
+            source = "Keine Live-Zeit"
+        )
+        val display = rideTimeDisplay(scheduleRide, now)
+        assertEquals("09:05", display.value)
+        assertEquals("Plan · keine Live-Zeit", display.detail)
+        assertEquals(display, rideTimeDisplay(scheduleRide, now, minutesOnly = true))
+    }
+
+    @Test fun `old watch message drops live countdown and shows planned clock time as stale until expired`() {
+        val planned = now.plusSeconds(300) // 09:05 Europe/Berlin
+        val live = now.plusSeconds(420)
+        val v2Live = waiting().copy(
+            boardingAt = live,
+            plannedBoardingAt = planned,
+            sourceId = TransitSources.VRR_EFA_ID,
+            timeState = ResolvedTimeState.LIVE.name,
+            dataAgeSeconds = 5L
+        )
+        assertEquals(RideTimeDisplay("7:00", "bis zur Abfahrt"), rideTimeDisplay(v2Live, now))
+
+        // After 180s without phone refresh: snapshot is stale (OFFLINE), so live countdown must stop and fall back to planned clock.
+        val afterDisconnect = now.plusSeconds(180)
+        assertEquals(WatchDataState.OFFLINE, WatchFreshness.state(v2Live, afterDisconnect))
+        assertEquals(RideTimeDisplay("09:05", "Plan · Stand veraltet"), rideTimeDisplay(v2Live, afterDisconnect))
+
+        // After >30 minutes: expired completely.
+        val afterExpiry = now.plusSeconds(31 * 60)
+        assertEquals(WatchDataState.EXPIRED, WatchFreshness.state(v2Live, afterExpiry))
+        assertEquals(RideTimeDisplay("–", "Daten veraltet"), rideTimeDisplay(v2Live, afterExpiry))
     }
 }
