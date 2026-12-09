@@ -60,7 +60,12 @@ class MitfahrtApplication : Application() {
         widgetScope.launch(Dispatchers.IO) {
             runCatching {
                 de.luca.mitfahrt.data.OfflinePrefetcher.prefetchIfDue(
-                    this@MitfahrtApplication, settings.current(), routePlans.current().routes, offlineBoards, vrr
+                    this@MitfahrtApplication,
+                    settings.current(),
+                    routePlans.current().routes,
+                    offlineBoards,
+                    vrr,
+                    isVrrEnabled = { settings.current().vrrEnabled() }
                 )
             }
         }

@@ -15,6 +15,7 @@ import android.net.wifi.WifiManager
 import android.os.*
 import de.luca.mitfahrt.MitfahrtApplication
 import de.luca.mitfahrt.data.*
+import de.luca.mitfahrt.shared.transit.SourceDisabledException
 import de.luca.mitfahrt.widgets.WidgetTilePrefetcher
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -393,7 +394,8 @@ class RideService : Service(), LocationListener {
         try {
             val result = app.liveBusTracker.refresh(ride, input, phone, options,
                 before.routeShape?.takeIf { it.journeyKey == key })
-            val divergence = if (settings.vrrEnabled() && settings.bool("forecast_fusion", true)) {
+            val latestSettings = customization.current()
+            val divergence = if (latestSettings.vrrEnabled() && latestSettings.bool("forecast_fusion", true)) {
                 ForecastReconciler.evaluate(ride, result, Instant.now())
             } else null
             store.update { if (applies(it)) it.copy(liveBus = result, forecastDivergence = divergence) else it }
@@ -531,6 +533,7 @@ class RideService : Service(), LocationListener {
             val monitor = runCatching { app.vrr.departures(Stop(departure.stopId, departure.stopName), newOnly = departure.newOperated) }
                 .getOrElse { error -> if (error is CancellationException) throw error else emptyList() }
                 .firstOrNull { it.key == departure.key }
+            if (!customization.current().vrrEnabled()) return
             monitor?.let { departure = it }
             if (departure.cancelled) {
                 refreshFailures = 0
@@ -543,6 +546,7 @@ class RideService : Service(), LocationListener {
                 return
             }
             val updated = app.vrr.ride(departure)
+            if (!customization.current().vrrEnabled()) return
             refreshFailures = 0
             val current = store.state.value.ride
             if (current?.departure?.key == ride.departure.key) {
@@ -569,6 +573,8 @@ class RideService : Service(), LocationListener {
                 }
             }
         } catch (e: CancellationException) { throw e
+        } catch (_: SourceDisabledException) {
+            refreshFailures = 0
         } catch (_: Exception) {
             refreshFailures = (refreshFailures + 1).coerceAtMost(5)
             if (store.state.value.ride?.departure?.key == ride.departure.key)
@@ -589,6 +595,7 @@ class RideService : Service(), LocationListener {
         companionPollJob = scope.launch {
             val nextRide = runCatching { app.vrr.ride(nextDep) }
                 .getOrElse { if (it is CancellationException) throw it; null } ?: return@launch
+            if (!customization.current().vrrEnabled()) return@launch
             val active = app.companion.state.value
             if (active?.journey?.key != comp.journey.key || active.legIndex != comp.legIndex) return@launch
             app.companionNext.value = nextRide
@@ -692,6 +699,7 @@ class RideService : Service(), LocationListener {
                     break
                 }
             }
+            if (!customization.current().vrrEnabled()) return
             if (replacement != null) {
                 alternateBusState = AlternateBusTrackerState(journeyKey = replacement.departure.key)
                 lastCompletionCheck = null
@@ -729,6 +737,7 @@ class RideService : Service(), LocationListener {
         }
         try {
             val loaded = app.vrr.ride(departure).copy(boarded = false, trackingStartedAt = Instant.now())
+            if (!customization.current().vrrEnabled()) return
             val exit = JourneyCompanions.exitIndex(loaded, leg)
             val selected = if (exit != null) loaded.withExitTarget(exit) else loaded
             app.companion.set(JourneyCompanions.tracking(nextComp, selected.departure.key))
@@ -771,6 +780,7 @@ class RideService : Service(), LocationListener {
                 return
             }
             val ride = app.vrr.ride(next).copy(boarded = false, trackingStartedAt = Instant.now())
+            if (!customization.current().vrrEnabled()) return
             val exitIdx = SchoolTrips.targetIndex(ride, plan.effectiveDestination().id, 0)
             val selected = if (exitIdx != null) ride.withExitTarget(exitIdx) else ride
             lastCompletionCheck = null
@@ -811,6 +821,7 @@ class RideService : Service(), LocationListener {
                 val candidates = nearby.flatMap { app.vrr.departures(it) }
                     .filter { !it.cancelled && it.effective.isAfter(Instant.now().minusSeconds(240)) && it.effective.isBefore(Instant.now().plusSeconds(1200)) }
                     .distinctBy { it.key }.sortedBy { kotlin.math.abs(it.effective.epochSecond - Instant.now().epochSecond) }.take(12)
+                if (!customization.current().vrrEnabled()) return@launch
                 if (store.state.value.monitoring) store.update { it.copy(candidates = candidates,
                     message = if (candidates.isEmpty()) "Keine passende NEW-Fahrt gefunden. Haltestelle manuell wählen."
                     else "${candidates.size} mögliche Fahrten gefunden. Bitte deine Linie und Richtung bestätigen.") }
@@ -1030,6 +1041,7 @@ class RideService : Service(), LocationListener {
                 val currentRide = store.state.value.ride ?: return@launch
                 if (currentRide.departure.key != rideKey) return@launch
                 val previewRide = app.vrr.ride(departure)
+                if (!customization.current().vrrEnabled()) return@launch
                 val switched = AlternateBusDetector.applySwitchedRide(currentRide, previewRide, Instant.now())
                 if (customization.current().string("auto_switch_bus", "ask") == "auto") {
                     applySwitchedRideState(switched, autoSwitched = true)
@@ -1064,6 +1076,7 @@ class RideService : Service(), LocationListener {
         }
         try {
             val loaded = app.vrr.ride(departure)
+            if (!customization.current().vrrEnabled()) return
             val current = store.state.value.ride ?: return
             if (current.departure.key != previous.departure.key) return
             val switched = AlternateBusDetector.applySwitchedRide(current, loaded, Instant.now())

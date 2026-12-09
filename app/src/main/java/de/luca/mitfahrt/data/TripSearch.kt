@@ -41,7 +41,8 @@ class TripSearchEngine(
     private val fetch: suspend (TripQuery, TripPage) -> List<TripJourney>,
     private val clock: () -> Instant = Instant::now,
     private val cacheSeconds: Long = 60,
-    private val maxJourneys: Int = 30
+    private val maxJourneys: Int = 30,
+    private val isAllowed: () -> Boolean = { true }
 ) {
     private val mutable = MutableStateFlow(TripResultsState())
     val state: StateFlow<TripResultsState> = mutable.asStateFlow()
@@ -53,9 +54,18 @@ class TripSearchEngine(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Instant, List<TripJourney>>>?) = size > 12
     }
 
+    @Synchronized fun clearCache() {
+        synchronized(cache) { cache.clear() }
+    }
+
     @Synchronized fun search(query: TripQuery, force: Boolean = false) {
         val current = ++generation
         job?.cancel(); pageJob?.cancel()
+        if (!isAllowed()) {
+            clearCache()
+            mutable.value = TripResultsState(query, error = "VRR ist deaktiviert.")
+            return
+        }
         val page = TripPage(query.mode, query.at)
         val key = query.key()
         val cached = synchronized(cache) { cache[key] }?.takeIf { !force && clock().epochSecond - it.first.epochSecond in 0..cacheSeconds }
@@ -68,7 +78,10 @@ class TripSearchEngine(
             val result = runCatching { fetch(query, page) }
             if (result.exceptionOrNull() is CancellationException) return@launch
             commit(current) {
-                result.fold(
+                if (!isAllowed()) {
+                    clearCache()
+                    TripResultsState(query, error = "VRR ist deaktiviert.")
+                } else result.fold(
                     onSuccess = { journeys ->
                         val sorted = order(journeys)
                         val now = clock()
@@ -95,6 +108,11 @@ class TripSearchEngine(
         val snapshot = mutable.value
         val query = snapshot.query ?: return
         if (snapshot.loading || snapshot.paging != TripPaging.NONE || snapshot.journeys.isEmpty()) return
+        if (!isAllowed()) {
+            clearCache()
+            mutable.value = TripResultsState(query, error = "VRR ist deaktiviert.")
+            return
+        }
         val current = generation
         mutable.update { it.copy(paging = direction, pageError = null) }
         pageJob = scope.launch {
@@ -117,7 +135,10 @@ class TripSearchEngine(
             }
             if (result.exceptionOrNull() is CancellationException) return@launch
             commit(current) { state ->
-                result.fold(
+                if (!isAllowed()) {
+                    clearCache()
+                    TripResultsState(query, error = "VRR ist deaktiviert.")
+                } else result.fold(
                     onSuccess = { added ->
                         val merged = order(state.journeys + added)
                         val trimmed = if (merged.size <= maxJourneys) merged
@@ -140,6 +161,11 @@ class TripSearchEngine(
         val snapshot = mutable.value
         val query = snapshot.query ?: return
         if (snapshot.loading || snapshot.refreshing || snapshot.paging != TripPaging.NONE) return
+        if (!isAllowed()) {
+            clearCache()
+            mutable.value = TripResultsState(query, error = "VRR ist deaktiviert.")
+            return
+        }
         if (snapshot.journeys.isEmpty()) { search(query, force = true); return }
         val current = generation
         val first = snapshot.journeys.mapNotNull { it.plannedDeparture }.minOrNull() ?: return
@@ -148,7 +174,10 @@ class TripSearchEngine(
             val result = runCatching { fetch(query, TripPage(TripTimeMode.DEPART, first, (snapshot.journeys.size + 1).coerceAtMost(8))) }
             if (result.exceptionOrNull() is CancellationException) return@launch
             commit(current) { state ->
-                result.fold(
+                if (!isAllowed()) {
+                    clearCache()
+                    TripResultsState(query, error = "VRR ist deaktiviert.")
+                } else result.fold(
                     onSuccess = { fresh ->
                         val byKey = fresh.associateBy { it.key }
                         val updated = state.journeys.map { byKey[it.key] ?: it }

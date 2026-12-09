@@ -81,15 +81,18 @@ object DirectVrr {
     suspend fun fetch(
         identity: DepartureIdentity,
         vrrEnabled: Boolean = true,
+        isEnabled: () -> Boolean = { vrrEnabled },
         transport: suspend (String) -> String? = ::defaultDirectVrrFetch
     ): DirectDeparture? {
-        if (!vrrEnabled) throw SourceDisabledException(TransitSources.VRR_EFA_ID, "VRR ist deaktiviert.")
+        if (!vrrEnabled || !isEnabled()) throw SourceDisabledException(TransitSources.VRR_EFA_ID, "VRR ist deaktiviert.")
         val params = mapOf("outputFormat" to "rapidJSON", "language" to "de", "type_dm" to "stop", "name_dm" to identity.stopId,
             "mode" to "direct", "limit" to "40", "useRealtime" to "1",
             "itdDate" to identity.planned.atZone(ZoneId.of("Europe/Berlin")).format(DateTimeFormatter.ofPattern("yyyyMMdd")),
             "itdTime" to identity.planned.minusSeconds(120).atZone(ZoneId.of("Europe/Berlin")).format(DateTimeFormatter.ofPattern("HHmm")))
         val query = params.entries.joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
-        val body = transport("https://openservice.vrr.de/static03/XML_DM_REQUEST?$query") ?: return null
+        val body = transport("https://openservice.vrr.de/static03/XML_DM_REQUEST?$query")
+        if (!vrrEnabled || !isEnabled()) throw SourceDisabledException(TransitSources.VRR_EFA_ID, "VRR ist deaktiviert.")
+        if (body == null) return null
         return parse(JSONObject(body), identity, Instant.now())
     }
 

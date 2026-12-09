@@ -13,6 +13,8 @@ import de.luca.mitfahrt.widgets.WidgetPresenter
 import de.luca.mitfahrt.widgets.WidgetRepository
 import de.luca.mitfahrt.widgets.WidgetSnapshot
 import de.luca.mitfahrt.widgets.WidgetStatus
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -300,5 +302,166 @@ class VrrSourceGateTest {
         assertEquals(1, newRequests.get())
         assertEquals(1, vehicles.size)
         assertEquals("M12", vehicles.single().line)
+    }
+
+    @Test
+    fun `mid-flight VRR disable discards late responses from caches and displays`() = runBlocking {
+        // 1. VrrClient: tripPath & ride must not populate tripCoords if VRR is disabled while awaiting transport.
+        var clientEnabled = true
+        val gate = CompletableDeferred<Unit>()
+        val vrrRequests = AtomicInteger(0)
+        val gatedClient = VrrClient(
+            isEnabled = { clientEnabled },
+            transport = { endpoint, _ ->
+                vrrRequests.incrementAndGet()
+                gate.await()
+                when (endpoint) {
+                    "XML_STOPSEQCOORD_REQUEST" -> JSONObject(
+                        """{"leg":{"transportation":{"id":"muster:M12","properties":{"tripCode":"1001"}},"coords":[[51.001,6.002],[51.011,6.012]]}}"""
+                    )
+                    else -> JSONObject()
+                }
+            }
+        )
+        val pathJob = async { runCatching { gatedClient.tripPath(fictionalDeparture) } }
+        while (vrrRequests.get() == 0) kotlinx.coroutines.yield()
+        clientEnabled = false
+        gate.complete(Unit)
+        val lateResult = pathJob.await()
+        assertTrue(lateResult.exceptionOrNull() is SourceDisabledException)
+        // Re-enabling must not serve a stale cached path from the aborted in-flight response.
+        clientEnabled = true
+        val secondGateClient = VrrClient(
+            isEnabled = { true },
+            transport = { _, _ ->
+                vrrRequests.incrementAndGet()
+                JSONObject("""{"leg":{"transportation":{"id":"muster:M12","properties":{"tripCode":"1001"}},"coords":[[51.001,6.002],[51.011,6.012]]}}""")
+            }
+        )
+        assertEquals(1, vrrRequests.get())
+        // Also verify same instance didn't cache: second call while disabled throws before transport.
+        clientEnabled = false
+        assertTrue(runCatching { gatedClient.tripPath(fictionalDeparture) }.exceptionOrNull() is SourceDisabledException)
+        assertEquals(1, vrrRequests.get())
+        secondGateClient.clearCaches()
+
+        // 2. RouteShapeRepository: late response must not write RouteShapeCache.
+        var shapeEnabled = true
+        val shapeStarted = CompletableDeferred<Unit>()
+        val shapeGate = CompletableDeferred<Unit>()
+        val shapeCacheFile = File(app.cacheDir, "test_shapes.json").apply { delete() }
+        val shapeCache = RouteShapeCache(shapeCacheFile)
+        val shapeRepo = RouteShapeRepository(
+            fetchTrip = {
+                shapeStarted.complete(Unit)
+                shapeGate.await()
+                RouteFixtures.street
+            },
+            cache = shapeCache,
+            isVrrEnabled = { shapeEnabled }
+        )
+        val baseRide = RouteFixtures.ride()
+        val shapeJob = async { shapeRepo.load(baseRide) }
+        shapeStarted.await()
+        shapeEnabled = false
+        shapeGate.complete(Unit)
+        assertNull(shapeJob.await())
+        assertNull(shapeCache.get(RouteShape.variantKey(baseRide)))
+
+        // 3. OfflinePrefetcher: late response must not write OfflineBoards.
+        var prefetchEnabled = true
+        val prefetchStarted = CompletableDeferred<Unit>()
+        val prefetchGate = CompletableDeferred<Unit>()
+        val prefetchVrr = VrrClient(
+            isEnabled = { true },
+            transport = { _, _ ->
+                prefetchStarted.complete(Unit)
+                prefetchGate.await()
+                JSONObject("""{"stopEvents":[]}""")
+            }
+        )
+        val boards = OfflineBoards(app)
+        val plan = RoutePlan(
+            id = "r1",
+            name = "Muster",
+            origin = fictionalStop,
+            destination = Stop("muster:stop:linden", "Lindenplatz"),
+            line = "M12"
+        )
+        val prefetchJob = async {
+            OfflinePrefetcher.prefetchIfDue(
+                context = app,
+                settings = AppSettings(mapOf("offline_prefetch" to "true")),
+                plans = listOf(plan),
+                boards = boards,
+                vrr = prefetchVrr,
+                now = now,
+                isVrrEnabled = { prefetchEnabled },
+                checkWifi = false
+            )
+        }
+        prefetchStarted.await()
+        prefetchEnabled = false
+        prefetchGate.complete(Unit)
+        prefetchJob.await()
+        val today = now.atZone(ZoneId.of("Europe/Berlin")).toLocalDate()
+        assertNull(boards.get(fictionalStop, today))
+
+        // 4. TripSearchEngine: late results must not enter state or cache.
+        var searchAllowed = true
+        val searchStarted = CompletableDeferred<Unit>()
+        val searchGate = CompletableDeferred<Unit>()
+        val engine = TripSearchEngine(
+            scope = this,
+            fetch = { _, _ ->
+                searchStarted.complete(Unit)
+                searchGate.await()
+                emptyList()
+            },
+            isAllowed = { searchAllowed }
+        )
+        val query = TripQuery(
+            origin = TripPlace(PlaceKind.STOP, fictionalStop.id, fictionalStop.name),
+            destination = TripPlace(PlaceKind.STOP, "muster:stop:linden", "Lindenplatz")
+        )
+        engine.search(query)
+        searchStarted.await()
+        searchAllowed = false
+        searchGate.complete(Unit)
+        kotlinx.coroutines.yield()
+        assertTrue(engine.state.value.journeys.isEmpty())
+        assertEquals("VRR ist deaktiviert.", engine.state.value.error)
+
+        // 5. WidgetRepository: late VRR departures must be discarded on disable.
+        var widgetVrrEnabled = true
+        val widgetStarted = CompletableDeferred<Unit>()
+        val widgetGate = CompletableDeferred<Unit>()
+        val widgetVrr = VrrClient(
+            isEnabled = { true },
+            transport = { _, _ ->
+                widgetStarted.complete(Unit)
+                widgetGate.await()
+                JSONObject(
+                    """{"stopEvents":[{"departureTimePlanned":"2026-12-09T08:05:00Z","departureTimeEstimated":"2026-12-09T08:07:00Z","transportation":{"id":"muster:M12","disassembledName":"M12","destination":{"name":"Lindenplatz"},"properties":{"tripCode":"1001"}}}]}"""
+                )
+            }
+        )
+        val widgetRepo = WidgetRepository(
+            context = app,
+            vrrProvider = { widgetVrr },
+            isVrrEnabled = { widgetVrrEnabled },
+            offlineBoardsProvider = { boards },
+            routePlansProvider = { emptyList() },
+            activeStateProvider = { ActiveRideInput(null, tracking = false, refreshFailed = false, vrrEnabled = widgetVrrEnabled) },
+            smartRouteSelector = { _, _ -> null }
+        )
+        val stopConfig = WidgetConfig(WidgetKind.STOP, fictionalStop.id, fictionalStop.name)
+        val widgetJob = async { widgetRepo.fetch(stopConfig, WidgetSnapshot(), now) }
+        widgetStarted.await()
+        widgetVrrEnabled = false
+        widgetGate.complete(Unit)
+        val widgetResult = widgetJob.await()
+        assertEquals(FetchFailure.SOURCE_DISABLED, widgetResult.failure)
+        assertTrue(widgetResult.departures.isEmpty())
     }
 }

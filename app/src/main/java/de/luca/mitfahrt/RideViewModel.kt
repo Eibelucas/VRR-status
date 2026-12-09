@@ -406,6 +406,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val stops = (nearby + original).distinctBy { stopKey(it.id) }
                 val result = homeLoader.departures(stops)
+                if (!settingsStore.current().vrrEnabled()) return@launch
                 if (tracking.value.ride?.departure?.key == ride.departure.key)
                     alternativeState.value = AlternativesState(ride.departure.key, stops, result.departures,
                         error = if (result.failed > 0) "Einige Abfahrten sind gerade nicht erreichbar." else null)
@@ -430,6 +431,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         nearbyJob = viewModelScope.launch {
             try {
                 val stops = CustomizationPolicy.stops(homeLoader.stops(point), settingsStore.current())
+                if (!settingsStore.current().vrrEnabled()) return@launch
                 homeState.value = homeState.value.copy(stops = stops, loading = false, updatedAt = Instant.now())
                 refreshHomeDepartures()
                 refreshPlanDepartures(force = true)
@@ -452,6 +454,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             homeState.value = homeState.value.copy(departuresLoading = true)
             try {
                 val result = homeLoader.departures(stops)
+                if (!settingsStore.current().vrrEnabled()) return@launch
                 homeState.value = homeState.value.copy(departures = CustomizationPolicy.departures(result.departures, settingsStore.current()),
                     stops = CustomizationPolicy.stops(homeState.value.stops, settingsStore.current(), result.departures), departuresLoading = false,
                     error = if (result.failed > 0) "Einige Abfahrten konnten nicht geladen werden." else null)
@@ -482,6 +485,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         plannedJob = viewModelScope.launch {
             try {
                 val result = plannedLoader.load(plans, now)
+                if (!settingsStore.current().vrrEnabled()) return@launch
                 if (generation == plannedGeneration) planDepartureState.value = PlanDeparturesState(result.departures,
                     error = if (result.failed > 0) "Einige Routen konnten nicht vollständig geladen werden." else null)
             } catch (e: CancellationException) { throw e
@@ -513,6 +517,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
                 return@load
             }
             val result = plannedLoader.load(listOf(plan), Instant.now())
+            if (!settingsStore.current().vrrEnabled()) return@load
             mutable.value = mutable.value.copy(departures = result.departures[plan.id].orEmpty(),
                 error = if (result.failed > 0) "Einige Fahrten konnten nicht geprüft werden. Bitte erneut versuchen." else null)
             if (recordVisit && (result.failed == 0 || result.departures[plan.id].orEmpty().isNotEmpty()))
@@ -752,6 +757,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         load {
             mutable.value = mutable.value.copy(selectedStop = null, departures = emptyList(), routeFilter = null, schoolTrip = null, plannedRoute = null)
             val stops = app.vrr.search(query)
+            if (!settingsStore.current().vrrEnabled()) return@load
             mutable.value = mutable.value.copy(stops = stops, searched = true)
         }
     }
@@ -810,7 +816,9 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             val selected = nearby ?: canonical.copy(distance = if (point != null) canonical.point?.distanceTo(point)?.toInt() else null)
             mutable.value = mutable.value.copy(selectedStop = selected, departures = emptyList(), routeFilter = route, schoolTrip = schoolTrip,
                 plannedRoute = null, previewRide = null)
-            mutable.value = mutable.value.copy(departures = filterDepartures(app.vrr.departures(canonical), route))
+            val loadedDepartures = app.vrr.departures(canonical)
+            if (!settingsStore.current().vrrEnabled()) return@load
+            mutable.value = mutable.value.copy(departures = filterDepartures(loadedDepartures, route))
             if (recordVisit) app.savedStops.observe(selected, visitId)
         }
     }
@@ -839,6 +847,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             val checked = planned?.let { plannedLoader.load(listOf(it), Instant.now()) }
             val departures = if (planned != null) checked!!.departures[planned.id].orEmpty()
                 else filterDepartures(app.vrr.departures(stop), previous.routeFilter)
+            if (!settingsStore.current().vrrEnabled()) return
             if (mutable.value.selectedStop?.id == stop.id && mutable.value.routeFilter?.key == previous.routeFilter?.key &&
                 mutable.value.plannedRoute == planned && !mutable.value.loading) {
                 if (checked?.failed != null && checked.failed > 0 && departures.isEmpty())
@@ -863,6 +872,10 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         load {
             mutable.value = mutable.value.copy(choosing = departure.key)
             val ride = app.vrr.ride(departure).copy(boarded = false, trackingStartedAt = Instant.now())
+            if (!settingsStore.current().vrrEnabled()) {
+                mutable.value = mutable.value.copy(choosing = null)
+                return@load
+            }
             val selected = if (targetId == null) ride else ride.withExitTarget(SchoolTrips.targetIndex(ride, targetId, occurrence))
             if (targetId != null && selected.exitTargetStop() == null) {
                 actionState.value = "Diese Fahrt bedient deinen Ausstieg nicht. Bitte eine andere Fahrt wählen."
@@ -932,6 +945,10 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         load {
             mutable.value = mutable.value.copy(choosing = departure.key)
             val ride = app.vrr.ride(departure).copy(boarded = false, trackingStartedAt = Instant.now())
+            if (!settingsStore.current().vrrEnabled()) {
+                mutable.value = mutable.value.copy(choosing = null)
+                return@load
+            }
             val exit = JourneyCompanions.exitIndex(ride, leg)
             if (exit == null) {
                 actionState.value = "Der Fahrtverlauf enthält ${shortName(leg.destination.name)} nicht mehr. Bitte neu suchen."
@@ -956,6 +973,10 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         if (companionNextJob?.isActive == true) return
         companionNextJob = viewModelScope.launch {
             val ride = runCatching { app.vrr.ride(departure) }.getOrElse { if (it is CancellationException) throw it; null }
+            if (!settingsStore.current().vrrEnabled()) {
+                companionNextState.value = null
+                return@launch
+            }
             // Only keep it while the same journey and leg are still accompanied.
             val active = companion.value
             if (active?.journey?.key == current.journey.key && active.startedAt == current.startedAt &&

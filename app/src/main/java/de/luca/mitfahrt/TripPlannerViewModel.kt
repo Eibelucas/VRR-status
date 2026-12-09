@@ -38,7 +38,11 @@ data class PlaceSearchState(
 class TripPlannerViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as MitfahrtApplication
     private val settingsStore = AppSettingsStore(app)
-    private val engine = TripSearchEngine(viewModelScope, { query, page -> app.vrr.trips(query, page) })
+    private val engine = TripSearchEngine(
+        scope = viewModelScope,
+        fetch = { query, page -> app.vrr.trips(query, page) },
+        isAllowed = { settingsStore.current().vrrEnabled() }
+    )
     val results: StateFlow<TripResultsState> = engine.state
     val places = app.tripPlaces.state
 
@@ -62,6 +66,7 @@ class TripPlannerViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             settingsStore.state.collect { config ->
                 if (!config.vrrEnabled()) {
+                    engine.clearCache()
                     engine.clear()
                     selectedSnapshot = null
                     selectedState.value = null

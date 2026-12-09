@@ -204,6 +204,10 @@ class RouteShapeRepository(
             attempts[key] = clock()
             val points = try { fetchTrip(ride.departure) } catch (cancelled: CancellationException) { throw cancelled
             } catch (_: Exception) { null }
+            if (!isVrrEnabled()) {
+                last = null
+                return@withLock null
+            }
             points?.let { RouteShape.verify(ride, it, RouteShapeSource.TRIP) }?.let { shape ->
                 cache.put(shape.variantKey, shape.points)
                 last = shape

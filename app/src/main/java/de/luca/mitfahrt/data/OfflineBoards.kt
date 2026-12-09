@@ -142,11 +142,13 @@ object OfflinePrefetcher {
         plans: List<RoutePlan>,
         boards: OfflineBoards,
         vrr: VrrClient,
-        now: Instant = Instant.now()
+        now: Instant = Instant.now(),
+        isVrrEnabled: () -> Boolean = { settings.vrrEnabled() },
+        checkWifi: Boolean = true
     ) {
-        if (!settings.vrrEnabled()) return
+        if (!isVrrEnabled()) return
         if (!settings.bool("offline_prefetch", true)) return
-        if (!isUnmeteredWifi(context)) return
+        if (checkWifi && !isUnmeteredWifi(context)) return
         val today = now.atZone(OfflineBoards.zone).toLocalDate()
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString("last_day", null) == today.toString()) return
@@ -159,15 +161,18 @@ object OfflinePrefetcher {
 
         var fetchedAny = false
         for (stop in stops) {
+            if (!isVrrEnabled()) return
             for (day in listOf(today, today.plusDays(1))) {
+                if (!isVrrEnabled()) return
                 val existing = boards.get(stop, day)
                 if (existing != null && now.epochSecond - existing.savedAt.epochSecond < 12 * 3600) continue
                 val board = runCatching { vrr.offlineTimetable(stop, day) }.getOrNull() ?: continue
+                if (!isVrrEnabled()) return
                 boards.save(stop, board)
                 fetchedAny = true
             }
         }
-        if (fetchedAny) {
+        if (fetchedAny && isVrrEnabled()) {
             prefs.edit().putString("last_day", today.toString()).apply()
         }
     }

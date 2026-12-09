@@ -60,6 +60,7 @@ class VrrClient(
             }
             mgJob.await() to wideJob.await()
         }
+        requireEnabled()
         return (localStops + regionalStops)
             .distinctBy { stopKey(it.id) }
             .sortedBy { stop ->
@@ -134,7 +135,12 @@ class VrrClient(
         val root = request("XML_TRIPSTOPTIMES_REQUEST", tripParameters(departure))
         val ride = EfaParser.ride(root, departure)
         // VRR may include the trip's path as leg.coords; keep it for the map, never stop points.
-        EfaShapeParser.coords(root, departure)?.let { synchronized(tripCoords) { tripCoords[departure.key] = it } }
+        EfaShapeParser.coords(root, departure)?.let {
+            synchronized(tripCoords) {
+                requireEnabled()
+                tripCoords[departure.key] = it
+            }
+        }
         return ride
     }
 
@@ -146,7 +152,10 @@ class VrrClient(
         requireEnabled()
         synchronized(tripCoords) { tripCoords[departure.key] }?.let { return it }
         val coords = EfaShapeParser.coords(request("XML_STOPSEQCOORD_REQUEST", tripParameters(departure)), departure)
-        if (coords != null) synchronized(tripCoords) { tripCoords[departure.key] = coords }
+        if (coords != null) synchronized(tripCoords) {
+            requireEnabled()
+            tripCoords[departure.key] = coords
+        }
         return coords
     }
 
@@ -218,6 +227,10 @@ class VrrClient(
             }
             val vrrResult = vrrJob.await()
             val geocoded = geoJob.await()
+            if (!isEnabled()) {
+                clearCaches()
+                return@coroutineScope geocoded
+            }
             if (vrrResult.isFailure && geocoded.isEmpty()) throw vrrResult.exceptionOrNull()!!
             PlaceGeocoder.merge(text, vrrResult.getOrDefault(emptyList()), geocoded, bias)
         }
@@ -251,7 +264,9 @@ class VrrClient(
     /** EFA reports "nothing found" as an error message; callers that can tell empty from broken use this. */
     private suspend fun requestRaw(endpoint: String, parameters: Map<String, String>): JSONObject {
         requireEnabled()
-        return transport(endpoint, parameters)
+        val result = transport(endpoint, parameters)
+        requireEnabled()
+        return result
     }
 }
 

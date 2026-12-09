@@ -131,7 +131,12 @@ object MitfahrtWidgets {
                     ?: previous.copy(failure = FetchFailure.OFFLINE, failedAt = now)
                 store.saveSnapshotIfCurrent(id, config, request.revision, offlineSnap); return@forEach
             }
-            store.saveSnapshotIfCurrent(id, config, request.revision, repository.fetch(config, previous, now, flipped))
+            val fetched = repository.fetch(config, previous, now, flipped)
+            val safeSnapshot = if (!repository.vrrAllowed() && fetched.failure != FetchFailure.SOURCE_DISABLED) {
+                repository.offlineFallback(config, now, FetchFailure.SOURCE_DISABLED, flipped)
+                    ?: WidgetSnapshot(fetchedAt = null, failure = FetchFailure.SOURCE_DISABLED, failedAt = now)
+            } else fetched
+            store.saveSnapshotIfCurrent(id, config, request.revision, safeSnapshot)
         }
     }
 

@@ -82,7 +82,7 @@ internal class WidgetRepository(
 
     /** Returns a new snapshot; on failure falls back to local OfflineBoards when available, or keeps previous data. */
     suspend fun fetch(config: WidgetConfig, previous: WidgetSnapshot, now: Instant, flippedRouteId: String? = null): WidgetSnapshot {
-        if (!isVrrEnabled()) {
+        fun disabledSnapshot(): WidgetSnapshot {
             boards.clear()
             return if (config.kind == WidgetKind.ACTIVE) {
                 WidgetSnapshot(fetchedAt = now, failure = FetchFailure.SOURCE_DISABLED, failedAt = now)
@@ -91,16 +91,19 @@ internal class WidgetRepository(
                     ?: WidgetSnapshot(fetchedAt = null, failure = FetchFailure.SOURCE_DISABLED, failedAt = now)
             }
         }
+        if (!isVrrEnabled()) return disabledSnapshot()
         return try {
-            when (config.kind) {
+            val result = when (config.kind) {
                 WidgetKind.STOP -> stop(config, now)
                 WidgetKind.ROUTE -> route(config, previous, now)
                 WidgetKind.SMART_ROUTE -> smartRoute(previous, now, flippedRouteId)
                 WidgetKind.ACTIVE -> active(previous, now)
             }
+            if (!isVrrEnabled()) disabledSnapshot() else result
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            if (!isVrrEnabled()) return disabledSnapshot()
             val failure = classify(error)
             offlineFallback(config, now, failure, flippedRouteId) ?: previous.copy(failure = failure, failedAt = now)
         }
@@ -152,7 +155,12 @@ internal class WidgetRepository(
 
     private suspend fun stop(config: WidgetConfig, now: Instant): WidgetSnapshot {
         val key = stopKey(config.targetId)
-        val departures = boards[key] ?: vrr.departures(Stop(config.targetId, config.targetName)).also { boards[key] = it }
+        val departures = boards[key] ?: vrr.departures(Stop(config.targetId, config.targetName)).also { loaded ->
+            if (!isVrrEnabled()) throw de.luca.mitfahrt.shared.transit.SourceDisabledException(
+                de.luca.mitfahrt.shared.transit.TransitSources.VRR_EFA_ID
+            )
+            boards[key] = loaded
+        }
         return WidgetSnapshot(
             fetchedAt = now,
             departures = departures.filter {

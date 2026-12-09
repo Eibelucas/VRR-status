@@ -7,6 +7,8 @@ import de.luca.mitfahrt.shared.WatchTile
 import de.luca.mitfahrt.shared.transit.ResolvedTimeState
 import de.luca.mitfahrt.shared.transit.SourceDisabledException
 import de.luca.mitfahrt.shared.transit.TransitSources
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -111,6 +113,39 @@ class WatchOfflineTest {
         assertEquals(reconnectAt, reconnected.sentAt)
         assertEquals(WatchDataState.LIVE, WatchFreshness.state(reconnected, reconnectAt.plusSeconds(10)))
         assertEquals(RideTimeDisplay("08:05", "Plan · keine Live-Zeit"), rideTimeDisplay(reconnected, reconnectAt.plusSeconds(10)))
+    }
+
+    @Test fun `in-flight DirectVrr is discarded on disable and v1 watches lose DepartureIdentity once synced`() = runBlocking {
+        var enabled = true
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val job = async {
+            runCatching {
+                DirectVrr.fetch(identity, vrrEnabled = true, isEnabled = { enabled }) {
+                    started.complete(Unit)
+                    gate.await()
+                    """{"stopEvents":[${event("new:80007: :H:m26", "4711", "2026-11-18T07:10:00Z", "2026-11-18T07:13:00Z")}]}"""
+                }
+            }
+        }
+        started.await()
+        enabled = false
+        gate.complete(Unit)
+        assertTrue(job.await().exceptionOrNull() is SourceDisabledException)
+
+        // Disconnected legacy watch library before sync still carries DepartureIdentity (documented boundary).
+        val legacyBeforeSync = mapOf(
+            "ride_stop_id" to identity.stopId,
+            "ride_line_id" to identity.lineId,
+            "ride_trip_code" to identity.tripCode,
+            "ride_planned" to identity.planned.toString()
+        )
+        assertNotNull(DepartureIdentity.from(legacyBeforeSync))
+
+        // Synced WatchLibrary when VRR is off removes ride_* identity keys, disabling DirectVrr even for v1 APKs.
+        val syncedAfterDisable = mapOf(TransitSources.SETTING_VRR_ENABLED to "false")
+        assertNull(DepartureIdentity.from(syncedAfterDisable))
+        assertFalse(DirectVrr.isAllowed(syncedAfterDisable))
     }
 
     @Test fun `watch switches only after the phone reports the new journey`() {

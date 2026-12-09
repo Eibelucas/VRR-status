@@ -68,6 +68,7 @@ fun WatchScreen(
     var confirmationJourney by remember { mutableStateOf("") }
     val journey = library.settings["journey_key"].orEmpty()
     val vrrEnabled = DirectVrr.isAllowed(library.settings)
+    val currentVrrEnabled by rememberUpdatedState(vrrEnabled)
     // Journey key at the moment a start was sent; the screen changes only once the phone reports the new ride.
     var pendingStart by remember { mutableStateOf<String?>(null) }
     var direct by remember { mutableStateOf<DirectDeparture?>(null) }
@@ -340,12 +341,19 @@ fun WatchScreen(
                                 FilledTonalButton(onClick = {
                                     directBusy = true; directMessage = null
                                     scope.launch {
-                                        val result = runCatching { DirectVrr.fetch(identity, vrrEnabled = vrrEnabled) }
-                                        direct = result.getOrNull()
-                                        directMessage = when {
-                                            result.isFailure -> "Uhr hat gerade kein Internet"
-                                            direct == null -> "VRR meldet diese Fahrt nicht eindeutig"
-                                            else -> null
+                                        val result = runCatching {
+                                            DirectVrr.fetch(identity, vrrEnabled = currentVrrEnabled, isEnabled = { currentVrrEnabled })
+                                        }
+                                        if (currentVrrEnabled) {
+                                            direct = result.getOrNull()
+                                            directMessage = when {
+                                                result.isFailure -> "Uhr hat gerade kein Internet"
+                                                direct == null -> "VRR meldet diese Fahrt nicht eindeutig"
+                                                else -> null
+                                            }
+                                        } else {
+                                            direct = null
+                                            directMessage = null
                                         }
                                         directBusy = false
                                     }

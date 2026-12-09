@@ -65,7 +65,7 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
                 runCatching {
                     val loaded = planner.load(listOf(quickRoute), now).departures[quickRoute.id].orEmpty()
                         .filter { !it.cancelled && it.effective.isAfter(now.minusSeconds(30)) }.take(4)
-                    if (loaded.isNotEmpty()) {
+                    if (settings.current().vrrEnabled() && loaded.isNotEmpty()) {
                         selected = "route/${quickRoute.id}"
                         choices = loaded
                         choicesAt = Instant.now()
@@ -206,13 +206,18 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
             return "VRR ist deaktiviert"
         }
         val route = app.routePlans.current().routes.firstOrNull { "route/${it.id}" == id && it.enabled }
-        choices = if (route != null) planner
+        val loadedChoices = if (route != null) planner
             .load(listOf(route), now).departures[route.id].orEmpty()
         else {
             val stop = app.savedStops.state.value.favorites.firstOrNull { "stop/${it.id}" == id }
                 ?: error("Auswahl nicht mehr gespeichert")
             app.vrr.departures(stop).filter { !it.cancelled && it.effective >= now }.take(8)
         }
+        if (!settings.current().vrrEnabled()) {
+            choices = emptyList(); choicesAt = Instant.EPOCH
+            return "VRR ist deaktiviert"
+        }
+        choices = loadedChoices
         choicesAt = Instant.now()
         return if (choices.isEmpty()) "Keine passende Abfahrt gefunden" else "Abfahrt auswählen"
     }
@@ -228,6 +233,7 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
         val departure = choices.firstOrNull { it.key == command.id && !it.cancelled } ?: error("Abfahrt nicht mehr verfügbar")
         val started = Instant.now()
         var ride = app.vrr.ride(departure).copy(boarded = false, trackingStartedAt = started)
+        require(settings.current().vrrEnabled()) { "VRR ist deaktiviert" }
         require(!ride.departure.cancelled) { "Fahrt fällt aus" }
         val route = app.routePlans.current().routes.firstOrNull { "route/${it.id}" == selected }
         if (route != null) {
@@ -264,6 +270,7 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
         try {
             val departure = if (route != null) planner.load(listOf(route), now).departures[route.id]?.firstOrNull()
                 else app.vrr.departures(stop!!).firstOrNull { !it.cancelled && it.effective >= Instant.now() }
+            if (!settings.current().vrrEnabled()) { tile = null; tileKey = ""; return }
             val fetched = Instant.now()
             tile = WatchTile(kind, resolved, route?.name ?: shortName(stop!!.name), departure?.line.orEmpty(),
                 departure?.destination?.let(::shortName).orEmpty(), departure?.liveEstimate(fetched) ?: departure?.planned,
