@@ -21,6 +21,8 @@ object TransitSources {
 
     const val SETTING_VRR_ENABLED = "source_vrr_enabled"
     const val SETTING_REGION_ID = "region_profile_id"
+    const val SETTING_VRS_TRIAS_ENDPOINT = "vrs_trias_endpoint"
+    const val SETTING_VRS_REQUESTOR_REF = "vrs_requestor_ref"
 
     fun vrrEfa(regionId: String = "mg"): SourceDescriptor = SourceDescriptor(
         id = VRR_EFA_ID,

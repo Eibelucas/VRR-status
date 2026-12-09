@@ -58,6 +58,20 @@ data class SettingDefinition(
                     .distinct().joinToString(",")
                 "report_fields" -> (text.split(',').map(String::trim).filter { it in listOf("line", "route", "date", "operator_times", "own_arrival", "sources") } + "sources")
                     .distinct().joinToString(",")
+                TransitSources.SETTING_VRS_TRIAS_ENDPOINT -> when {
+                    text.isEmpty() -> ""
+                    text.length <= 512 &&
+                        !text.any { it.isWhitespace() || it.isISOControl() } &&
+                        text.startsWith("https://", ignoreCase = true) &&
+                        text.length > 8 -> text
+                    else -> null
+                }
+                TransitSources.SETTING_VRS_REQUESTOR_REF -> when {
+                    text.isEmpty() -> ""
+                    text.length <= 128 &&
+                        !text.any { it.isWhitespace() || it.isISOControl() || it in "<>&\"'" } -> text
+                    else -> null
+                }
                 else -> if (key.startsWith("tpl_")) TextTemplates.clean(text, TextTemplates.slots.firstOrNull { it.key == key }?.maxLength ?: 120) else text
             }
         }
@@ -180,6 +194,22 @@ object SettingsCatalog {
             "live",
             BuiltInRegionProfiles.MOENCHENGLADBACH.id,
             *BuiltInRegionProfiles.all.map { it.id to it.displayName }.toTypedArray()
+        ),
+        t(
+            TransitSources.SETTING_VRS_TRIAS_ENDPOINT,
+            "VRS TRIAS-Endpunkt (optional)",
+            "live",
+            "",
+            advanced = true,
+            hint = "Nur nach eigener VRS-OpenService-Freigabe (api@vrs.de) als https://-URL eintragen. Bleibt leer für Testdaten/Offline."
+        ),
+        t(
+            TransitSources.SETTING_VRS_REQUESTOR_REF,
+            "VRS RequestorRef / Zugangskennung (optional)",
+            "live",
+            "",
+            advanced = true,
+            hint = "Persönliche Kennung aus der VRS-Nutzungsvereinbarung. Wird niemals im Repository hinterlegt."
         ),
         c("alert_target", "Vibration auf", "alerts", "both", "phone" to "Handy", "watch" to "Watch", "both" to "Beiden Geräten", "auto" to "Watch, wenn verbunden"),
         c("vibration_arrival", "Vibration: Bus kommt", "alerts", "double", "short" to "Kurz", "double" to "Zweimal", "long" to "Lang", "off" to "Aus", advanced = true),
@@ -445,3 +475,20 @@ fun AppSettings.toSourcePolicy(): SourcePolicy = regionProfile().toPolicy(
 
 /** True only if the active region profile and user settings include an enabled vehicle-position source. */
 fun AppSettings.liveMapAllowed(): Boolean = regionProfile().liveMapAllowed(toSourcePolicy())
+
+/** Local user configuration for the VRS OpenService TRIAS interface (no embedded keys). */
+data class VrsOpenServiceConfig(
+    val endpointUrl: String = "",
+    val requestorRef: String = ""
+) {
+    val isConfigured: Boolean
+        get() = endpointUrl.startsWith("https://", ignoreCase = true) &&
+            endpointUrl.length > 8 &&
+            requestorRef.isNotBlank()
+}
+
+/** Reads optional user-supplied VRS OpenService TRIAS credentials from [AppSettings]. */
+fun AppSettings.vrsOpenServiceConfig(): VrsOpenServiceConfig = VrsOpenServiceConfig(
+    endpointUrl = string(TransitSources.SETTING_VRS_TRIAS_ENDPOINT, "").trim(),
+    requestorRef = string(TransitSources.SETTING_VRS_REQUESTOR_REF, "").trim()
+)

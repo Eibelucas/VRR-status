@@ -81,6 +81,7 @@
     - *Lokales Caching / Speicherung:* Vertragliche Grenzen für Echtzeitdaten: **`OFFEN (zu prüfen)`**.
     - *Weiterverteilung / Spiegelung:* Weitergabe von Zugangsdaten/Daten an Dritte typischerweise untersagt → Vertragstext **`OFFEN (zu prüfen)`**.
     - *Limits / Attribution:* Definierte tägliche Abrufgrenze und Pflichtnennung laut Vereinbarung: **`OFFEN (zu prüfen)`**.
+  - *Adapter-Stand in Mitfahrt:* `VrsKoelnAdapter` implementiert das dokumentierte VDV-431-2-TRIAS-Format inklusive leerem Laufzeit-Konfigurationspunkt (`vrs_trias_endpoint` / `vrs_requestor_ref` ohne eingebettete Schlüssel). Ohne eingetragene Freigabedaten arbeitet Köln ausdrücklich mit markierten fiktiven Testdaten (`DataOriginStatus.FICTIONAL_NOT_LIVE`) und ohne Livekarte.
 
 ### 2.4 Düsseldorf: Rheinbahn & VRR
 

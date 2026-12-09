@@ -12,10 +12,12 @@ import de.luca.mitfahrt.data.ArrivalStore
 import de.luca.mitfahrt.data.LocalOfflineBoardAdapter
 import de.luca.mitfahrt.data.VrrClient
 import de.luca.mitfahrt.data.VrrStopBoardAdapter
+import de.luca.mitfahrt.data.VrsKoelnAdapter
 import de.luca.mitfahrt.data.regionProfile
 import de.luca.mitfahrt.data.stopKey
 import de.luca.mitfahrt.data.toSourcePolicy
 import de.luca.mitfahrt.data.vrrEnabled
+import de.luca.mitfahrt.data.vrsOpenServiceConfig
 import de.luca.mitfahrt.shared.transit.SourceKind
 import de.luca.mitfahrt.shared.transit.StopBoardQueryService
 import de.luca.mitfahrt.shared.transit.TransitSourceAdapter
@@ -61,13 +63,20 @@ class MitfahrtApplication : Application() {
     val companionNext = kotlinx.coroutines.flow.MutableStateFlow<de.luca.mitfahrt.data.Ride?>(null)
     val companion by lazy { de.luca.mitfahrt.data.JourneyCompanionStore(this) }
 
+    internal var stopBoardServiceOverride: ((de.luca.mitfahrt.data.AppSettings) -> StopBoardQueryService)? = null
+
     /** Builds the region-scoped stop-board query service for the active [AppSettings] profile. */
     fun stopBoardService(activeSettings: de.luca.mitfahrt.data.AppSettings = settingsStore.current()): StopBoardQueryService {
+        stopBoardServiceOverride?.let { return it(activeSettings) }
         val profile = activeSettings.regionProfile()
         val policy = activeSettings.toSourcePolicy()
+        val vrsConfig = activeSettings.vrsOpenServiceConfig()
         val adapters = buildList<TransitSourceAdapter> {
             profile.entryFor(TransitSources.VRR_EFA_ID)?.let { entry ->
                 add(VrrStopBoardAdapter(vrr, entry.descriptor))
+            }
+            profile.entryFor(TransitSources.VRS_REALTIME_ID)?.let { entry ->
+                add(VrsKoelnAdapter(entry.descriptor, vrsConfig))
             }
             profile.sources
                 .filter { it.descriptor.kind == SourceKind.LOCAL_SCHEDULE }
