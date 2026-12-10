@@ -233,6 +233,7 @@ class TransitAdaptersTest {
             .queryStopBoard(localStop.id, localStop.name, now)
 
         assertEquals(0, vrrCalls.get())
+        assertEquals(setOf(TransitSources.LOCAL_OFFLINE_TIMETABLE_ID), board.usedSourceIds)
         assertFalse(board.liveMapVisible)
         assertEquals(CapabilityAvailability.UNSUPPORTED_BY_REGION, board.liveCapability)
         assertEquals(1, board.departures.size)
@@ -253,7 +254,9 @@ class TransitAdaptersTest {
                 add(VrrStopBoardAdapter(vrr, entry.descriptor))
             }
             profile.sources
-                .filter { it.descriptor.kind == SourceKind.LOCAL_SCHEDULE }
+                // The fixture only owns saved offline boards, not a second imported GTFS feed.
+                .filter { it.descriptor.kind == SourceKind.LOCAL_SCHEDULE &&
+                    it.descriptor.id != TransitSources.LOCAL_GTFS_IMPORT_ID }
                 .forEach { entry ->
                     add(LocalOfflineBoardAdapter(boards, entry.descriptor) { listOf(mgStop, ddStop, localStop) })
                 }
