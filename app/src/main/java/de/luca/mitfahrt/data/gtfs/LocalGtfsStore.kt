@@ -26,7 +26,7 @@ import kotlin.math.abs
  * Operator-independent local GTFS importer and offline query index.
  *
  * All validation, ZIP bomb protection, path-safety checks, and stop-time bucketing happen inside an
- * isolated staging directory; active schedule data is replaced atomically only after full success.
+ * isolated staging directory. A previous index can be restored if activation is interrupted.
  */
 class LocalGtfsStore(
     private val rootDir: File,
@@ -36,15 +36,25 @@ class LocalGtfsStore(
     constructor(context: Context) : this(File(context.applicationContext.filesDir, "local_gtfs"))
 
     private val activeDir = File(rootDir, "active")
-    private val mutableMetadata = MutableStateFlow(readMetadataFromDisk())
+    private val previousDir = File(rootDir, "previous")
+    private val activeIndexLock = Any()
+    private data class StagedImport(val directory: File, val preview: GtfsImportPreview)
+    private var staged: StagedImport? = null
+    private val mutableMetadata = MutableStateFlow(restoreActiveIndex())
     val metadata: StateFlow<GtfsFeedMetadata?> = mutableMetadata.asStateFlow()
 
     fun currentMetadata(): GtfsFeedMetadata? = mutableMetadata.value
 
     @Synchronized
     fun clear() {
-        activeDir.deleteRecursively()
-        mutableMetadata.value = null
+        discardPreview()
+        // Remove the recovery copy before clearing so a later launch cannot restore deleted data.
+        synchronized(activeIndexLock) {
+            if (!previousDir.deleteRecursively() || !activeDir.deleteRecursively()) {
+                throw GtfsImportException("Der lokale Fahrplan konnte nicht vollständig entfernt werden.")
+            }
+            mutableMetadata.value = null
+        }
     }
 
     @Synchronized
@@ -52,10 +62,20 @@ class LocalGtfsStore(
         input: InputStream,
         fileName: String = "gtfs.zip",
         importedAt: Instant = clock()
-    ): GtfsFeedMetadata {
+    ): GtfsFeedMetadata = activatePreview(prepareZip(input, fileName, importedAt))
+
+    @Synchronized
+    fun prepareZip(
+        input: InputStream,
+        fileName: String = "gtfs.zip",
+        importedAt: Instant = clock()
+    ): GtfsImportPreview {
+        discardPreview()
         if (!rootDir.isDirectory && !rootDir.mkdirs()) {
             throw GtfsImportException("Lokales GTFS-Verzeichnis konnte nicht erstellt werden.")
         }
+        // A killed process may leave one unconfirmed import. It can never become active on restart.
+        rootDir.listFiles()?.filter { it.name.startsWith("staging-") }?.forEach { it.deleteRecursively() }
         val stagingDir = File(rootDir, "staging-${UUID.randomUUID()}")
         try {
             if (!stagingDir.mkdirs()) {
@@ -72,15 +92,36 @@ class LocalGtfsStore(
             val builtMetadata = buildIndex(rawDir, indexDir, fileName, importedAt)
             rawDir.deleteRecursively()
 
-            swapActiveIndex(indexDir)
-            mutableMetadata.value = builtMetadata
-            return builtMetadata
+            val stopExamples = File(indexDir, "stops.tsv").useLines { lines ->
+                lines.mapNotNull(::decodeStopLine).map { it.name }.distinct().take(6).toList()
+            }
+            return GtfsImportPreview(builtMetadata, stopExamples).also {
+                staged = StagedImport(stagingDir, it)
+            }
         } finally {
-            stagingDir.deleteRecursively()
+            if (staged?.directory != stagingDir) stagingDir.deleteRecursively()
         }
     }
 
-    fun searchStops(query: String, limit: Int = 30): List<GtfsStop> {
+    @Synchronized
+    fun activatePreview(preview: GtfsImportPreview): GtfsFeedMetadata {
+        val candidate = staged?.takeIf { it.preview === preview }
+            ?: throw GtfsImportException("Diese Vorschau ist nicht mehr verfügbar. Wähle die Datei neu aus.")
+        synchronized(activeIndexLock) {
+            swapActiveIndex(File(candidate.directory, "index"))
+            mutableMetadata.value = candidate.preview.metadata
+        }
+        discardPreview()
+        return candidate.preview.metadata
+    }
+
+    @Synchronized
+    fun discardPreview() {
+        staged?.directory?.deleteRecursively()
+        staged = null
+    }
+
+    fun searchStops(query: String, limit: Int = 30): List<GtfsStop> = synchronized(activeIndexLock) {
         val stopsFile = File(activeDir, "stops.tsv")
         if (!stopsFile.isFile) return emptyList()
         val terms = normalizeSearch(query).split(' ').filter(String::isNotBlank)
@@ -105,7 +146,7 @@ class LocalGtfsStore(
         now: Instant = clock(),
         horizon: Duration = Duration.ofHours(6),
         limit: Int = 25
-    ): List<GtfsScheduledDeparture> {
+    ): List<GtfsScheduledDeparture> = synchronized(activeIndexLock) {
         val meta = readMetadataFromDisk() ?: return emptyList()
         if (meta.isExpired(now) || meta.isNotYetValid(now)) return emptyList()
 
@@ -628,9 +669,19 @@ class LocalGtfsStore(
         )
     }
 
+    private fun restoreActiveIndex(): GtfsFeedMetadata? {
+        // If Android stopped us between the two renames, the confirmed old index still exists.
+        val active = readMetadataFromDisk()
+        if (active != null || activeDir.exists() || !previousDir.isDirectory) return active
+        return if (previousDir.renameTo(activeDir)) readMetadataFromDisk() else null
+    }
+
     private fun swapActiveIndex(newIndexDir: File) {
-        val previousDir = File(rootDir, "previous-${UUID.randomUUID()}")
+        restoreActiveIndex()
         val hadActive = activeDir.exists()
+        if (previousDir.exists() && (!hadActive || !previousDir.deleteRecursively())) {
+            throw GtfsImportException("Die Sicherung des alten Fahrplans ist noch nicht verfügbar.")
+        }
         if (hadActive && !activeDir.renameTo(previousDir)) {
             throw GtfsImportException("Vorhandener Fahrplan konnte nicht ersetzt werden.")
         }

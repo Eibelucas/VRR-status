@@ -174,7 +174,8 @@ data class ComplicationFace(val title: String, val value: String, val descriptio
 
 /**
  * Selects the authoritative [WatchRide] between the direct ride channel (`/mitfahrt/ride/v2` or `/v1`)
- * and the optional companion library copy, preferring the newer snapshot and richer v2 metadata on ties.
+ * and the optional companion library copy. On ties, use the direct v2 metadata together with the
+ * estimate from the optional channel: both were generated from the same captured phone state.
  */
 internal fun selectActiveWatchRide(ride: WatchRide?, library: WatchLibrary): WatchRide? {
     val libRide = if (library.sentAt != Instant.EPOCH) library.ride else null
@@ -183,7 +184,7 @@ internal fun selectActiveWatchRide(ride: WatchRide?, library: WatchLibrary): Wat
     return when {
         ride.sentAt.isAfter(libRide.sentAt) -> ride
         libRide.sentAt.isAfter(ride.sentAt) -> libRide
-        ride.hasV2Metadata() -> ride
+        ride.hasV2Metadata() -> ride.copy(positionEstimate = libRide.positionEstimate)
         libRide.hasV2Metadata() -> libRide
         else -> libRide
     }

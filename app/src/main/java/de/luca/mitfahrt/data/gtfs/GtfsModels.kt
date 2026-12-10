@@ -54,6 +54,9 @@ data class GtfsFeedMetadata(
         }
 }
 
+/** Checked but not activated. Examples are labels only, not a second copy of the timetable. */
+data class GtfsImportPreview(val metadata: GtfsFeedMetadata, val stopExamples: List<String>)
+
 data class GtfsStop(
     val stopId: String,
     val name: String,

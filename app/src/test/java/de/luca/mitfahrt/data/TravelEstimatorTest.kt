@@ -1,6 +1,11 @@
 package de.luca.mitfahrt.data
 
 import de.luca.mitfahrt.data.RouteFixtures.T0
+import de.luca.mitfahrt.shared.WatchCompanion
+import de.luca.mitfahrt.shared.WatchLibrary
+import de.luca.mitfahrt.shared.transit.SourcePolicy
+import de.luca.mitfahrt.shared.transit.TransitSources
+import de.luca.mitfahrt.watch.watchSnapshot
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -98,6 +103,23 @@ class TravelEstimatorTest {
         val result = TravelEstimator.estimate(state(boarded, gps = gps(2500.0, now)), now)!!
         assertEquals(boarded.exitTargetIndex(), result.nextStopIndex)
         assertEquals(result.seconds, result.nextStopSeconds)
+    }
+
+    @Test fun `choosing a bus retains the phones existing time on a watch snapshot`() {
+        val now = T0.plusSeconds(60)
+        val bus = RouteFixtures.bus("v7", 250.0, 0.0, now.minusSeconds(4))
+        val before = state(waiting, LiveBusState(vehicle = bus, routeOffset = 250.0))
+        val selected = before.copy(liveBus = before.liveBus.copy(selectedVehicleId = bus.id))
+        assertNull(before.watchSnapshot(now).positionEstimate)
+
+        val phone = waiting.positionEstimateForDisplay(now, true, SourcePolicy(), TravelEstimator.estimate(selected, now))!!
+        val library = WatchLibrary(now, ride = selected.watchSnapshot(now))
+        val watch = WatchCompanion.decode(WatchCompanion.encode(library)).ride!!
+        assertEquals(phone.seconds, watch.usablePositionEstimate(now)?.seconds)
+        assertEquals("bus", watch.usablePositionEstimate(now)?.basis)
+        assertNull(watch.usablePositionEstimate(now.plusSeconds(90)))
+        assertNull(selected.watchSnapshot(now, positionEstimateEnabled = false).positionEstimate)
+        assertNull(selected.watchSnapshot(now, policy = SourcePolicy(disabledSources = setOf(TransitSources.VRR_EFA_ID))).positionEstimate)
     }
 
 }

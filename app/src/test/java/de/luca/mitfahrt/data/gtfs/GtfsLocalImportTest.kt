@@ -25,6 +25,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -334,7 +335,12 @@ class GtfsLocalImportTest {
         awaitCondition { vm.search.value.regionId == BuiltInRegionProfiles.LOCAL_ONLY.id }
 
         vm.importGtfs(Uri.fromFile(zipFile))
+        awaitCondition { !vm.gtfsImportBusy.value && vm.gtfsImportPreview.value != null }
+        assertEquals(listOf("SAF-Musterhalt"), vm.gtfsImportPreview.value?.stopExamples)
+        assertNull(vm.localGtfs.value)
+        vm.confirmGtfsImport()
         awaitCondition { !vm.gtfsImportBusy.value && vm.localGtfs.value != null }
+        assertNull(vm.gtfsImportPreview.value)
         assertTrue(vm.gtfsImportMessage.value?.contains("Importiert:") == true)
 
         vm.query("Musterhalt")

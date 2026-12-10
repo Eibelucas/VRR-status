@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.luca.mitfahrt.data.*
 import de.luca.mitfahrt.data.gtfs.GtfsImportException
+import de.luca.mitfahrt.data.gtfs.GtfsImportPreview
 import de.luca.mitfahrt.reports.DelayEvidence
 import de.luca.mitfahrt.shared.transit.BuiltInRegionProfiles
 import de.luca.mitfahrt.shared.transit.ResolvedStopBoard
@@ -787,6 +788,8 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     val gtfsImportBusy = gtfsBusyState.asStateFlow()
     private val gtfsMessageState = MutableStateFlow<String?>(null)
     val gtfsImportMessage = gtfsMessageState.asStateFlow()
+    private val gtfsPreviewState = MutableStateFlow<GtfsImportPreview?>(null)
+    val gtfsImportPreview = gtfsPreviewState.asStateFlow()
 
     fun switchToLocalMode() {
         settingsStore.set(TransitSources.SETTING_REGION_ID, BuiltInRegionProfiles.LOCAL_ONLY.id)
@@ -794,7 +797,13 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLocalGtfs() {
         if (gtfsBusyState.value) return
-        app.localGtfs.clear()
+        try {
+            app.localGtfs.clear()
+        } catch (e: GtfsImportException) {
+            gtfsMessageState.value = e.message
+            return
+        }
+        gtfsPreviewState.value = null
         gtfsMessageState.value = "Importierter GTFS-Fahrplan wurde entfernt."
         if (settingsStore.current().regionProfile().id == BuiltInRegionProfiles.LOCAL_ONLY.id) {
             backToStops()
@@ -805,9 +814,11 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         if (gtfsBusyState.value) return
         gtfsBusyState.value = true
         gtfsMessageState.value = null
+        gtfsPreviewState.value = null
         viewModelScope.launch {
             try {
-                val meta = withContext(Dispatchers.IO) {
+                gtfsPreviewState.value = withContext(Dispatchers.IO) {
+                    app.localGtfs.discardPreview()
                     val fileName = runCatching {
                         app.contentResolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                             ?.use { cursor ->
@@ -818,8 +829,39 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
 
                     val stream = app.contentResolver.openInputStream(source)
                         ?: throw GtfsImportException("Die ausgewählte Datei konnte nicht geöffnet werden.")
-                    stream.use { app.localGtfs.importZip(it, fileName) }
+                    stream.use { app.localGtfs.prepareZip(it, fileName) }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: GtfsImportException) {
+                gtfsMessageState.value = "${e.message} Vorhandene Daten blieben unverändert."
+            } catch (_: Exception) {
+                gtfsMessageState.value = "GTFS-ZIP konnte nicht gelesen werden. Vorhandene Daten blieben unverändert."
+            } finally {
+                gtfsBusyState.value = false
+            }
+        }
+    }
+
+    fun discardGtfsPreview() {
+        if (gtfsBusyState.value) return
+        gtfsBusyState.value = true
+        gtfsPreviewState.value = null
+        viewModelScope.launch {
+            try { withContext(Dispatchers.IO) { app.localGtfs.discardPreview() } }
+            finally { gtfsBusyState.value = false }
+        }
+    }
+
+    fun confirmGtfsImport() {
+        if (gtfsBusyState.value) return
+        val candidate = gtfsPreviewState.value ?: return
+        gtfsBusyState.value = true
+        gtfsMessageState.value = null
+        viewModelScope.launch {
+            try {
+                val meta = withContext(Dispatchers.IO) { app.localGtfs.activatePreview(candidate) }
+                gtfsPreviewState.value = null
                 val dateFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy")
                 val rangeText = "${dateFmt.format(meta.validFrom)}–${dateFmt.format(meta.validTo)}"
                 val now = Instant.now()
@@ -841,7 +883,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: GtfsImportException) {
                 gtfsMessageState.value = "${e.message} Vorhandene Daten blieben unverändert."
             } catch (_: Exception) {
-                gtfsMessageState.value = "GTFS-ZIP konnte nicht gelesen werden. Vorhandene Daten blieben unverändert."
+                gtfsMessageState.value = "Der Fahrplan konnte nicht übernommen werden."
             } finally {
                 gtfsBusyState.value = false
             }

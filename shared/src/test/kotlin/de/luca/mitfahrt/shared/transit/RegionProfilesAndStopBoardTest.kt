@@ -3,11 +3,13 @@ package de.luca.mitfahrt.shared.transit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertSame
 import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.Continuation
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 
@@ -17,7 +19,7 @@ class RegionProfilesAndStopBoardTest {
     private val serviceDate: LocalDate = LocalDate.of(2026, 6, 15)
 
     @Test
-    fun moenchengladbach_allSourcesEnabled_resolvesLiveAndAllowsLiveMap() = runSuspend {
+    fun moenchengladbach_allSourcesEnabled_keepsDepartureTimesAndVehiclePositionsSeparate() = runSuspend {
         val mg = BuiltInRegionProfiles.MOENCHENGLADBACH
         val vrrDesc = mg.entryFor(TransitSources.VRR_EFA_ID)!!.descriptor
         val newDesc = mg.entryFor(TransitSources.NEW_VEHICLES_ID)!!.descriptor
@@ -92,15 +94,18 @@ class RegionProfilesAndStopBoardTest {
         assertEquals(CapabilityAvailability.AVAILABLE, board.liveCapability)
         assertEquals(1, vrrAdapter.departureCalls.get())
         assertEquals(1, newAdapter.departureCalls.get())
-        assertEquals(1, board.departures.size)
-
-        val entry = board.departures.single()
-        assertEquals(DataOriginStatus.LIVE_OPERATIONAL, entry.originStatus)
-        assertFalse(entry.isFictionalNotLive)
-        assertEquals(ResolvedTimeState.LIVE, entry.status.time.state)
-        assertEquals(now.plusSeconds(420), entry.status.time.liveAt)
-        assertEquals(FeatureVisibility.VISIBLE, entry.status.vehiclePosition.featureVisibility)
-        assertEquals("veh-test-77", entry.status.vehiclePosition.observation?.vehicleId)
+        assertEquals(2, board.departures.size)
+        val bySource = board.departures.associateBy { it.status.tripKey.sourceId }
+        val realTime = bySource.getValue(vrrDesc.id)
+        assertEquals(DataOriginStatus.LIVE_OPERATIONAL, realTime.originStatus)
+        assertFalse(realTime.isFictionalNotLive)
+        assertEquals(ResolvedTimeState.LIVE, realTime.status.time.state)
+        assertEquals(now.plusSeconds(420), realTime.status.time.liveAt)
+        assertEquals(null, realTime.status.vehiclePosition.observation)
+        val local = bySource.getValue(localDesc.id)
+        assertEquals(ResolvedTimeState.SCHEDULE_ONLY, local.status.time.state)
+        assertEquals(null, local.status.time.liveAt)
+        assertFalse(newDesc.id in bySource)
     }
 
     @Test
@@ -336,6 +341,76 @@ class RegionProfilesAndStopBoardTest {
         assertFalse(TransitSources.VRR_EFA_ID in board.usedSourceIds)
         assertEquals(0, mismatchedAdapter.departureCalls.get())
     }
+
+    @Test
+    fun identicalTripIdsFromIndependentFeedsKeepTheirOwnTimesAndCancellation() = runSuspend {
+        val mg = BuiltInRegionProfiles.MOENCHENGLADBACH
+        val vrr = mg.entryFor(TransitSources.VRR_EFA_ID)!!.descriptor
+        val local = mg.entryFor(TransitSources.LOCAL_OFFLINE_TIMETABLE_ID)!!.descriptor
+        val vrrRow = departureFrom(vrr)
+        val localRow = departureFrom(local).copy(originStatus = DataOriginStatus.SCHEDULE_ONLY)
+        val cancelled = vrrRow.copy(
+            cancellation = CancellationRecord(
+                CancellationScope.TRIP_CANCELLED,
+                provenance = DataProvenance(vrr, now, now)
+            )
+        )
+        val board = StopBoardQueryService(
+            mg,
+            listOf(CountingAdapter(vrr, departures = listOf(cancelled)), CountingAdapter(local, departures = listOf(localRow)))
+        ).queryStopBoard(vrrRow.stopId, now = now)
+
+        val bySource = board.departures.associateBy { it.status.tripKey.sourceId }
+        assertEquals(2, board.departures.size)
+        assertTrue(bySource.getValue(vrr.id).status.cancellation.cancelled)
+        assertFalse(bySource.getValue(local.id).status.cancellation.cancelled)
+        assertEquals(ResolvedTimeState.SCHEDULE_ONLY, bySource.getValue(local.id).status.time.state)
+    }
+
+    @Test
+    fun adapterCannotReturnAnotherRegionsStopsOrAnotherSourcesDeparture() = runSuspend {
+        val mg = BuiltInRegionProfiles.MOENCHENGLADBACH
+        val vrr = mg.entryFor(TransitSources.VRR_EFA_ID)!!.descriptor
+        val local = mg.entryFor(TransitSources.LOCAL_OFFLINE_TIMETABLE_ID)!!.descriptor
+        val own = departureFrom(local)
+        val spoofed = own.copy(schedule = departureFrom(vrr).schedule)
+        val stop = TransitStop(mg.id, local.id, own.stopId, own.stopName)
+        val service = StopBoardQueryService(
+            mg,
+            listOf(CountingAdapter(
+                descriptor = local,
+                stops = listOf(stop, stop.copy(regionId = "de-d"), stop.copy(sourceId = vrr.id)),
+                departures = listOf(own, own.copy(tripKey = own.tripKey.copy(regionId = "de-d")), departureFrom(vrr), spoofed)
+            ))
+        )
+        assertEquals(listOf(stop), service.searchStops("Test"))
+        val time = service.queryStopBoard(own.stopId, now = now).departures.single().status.time
+        assertEquals(local.id, time.plannedProvenance?.source?.id)
+    }
+
+    @Test
+    fun cancelledQueriesPropagateInsteadOfLookingLikeAnEmptyOrUnavailableBoard() = runSuspend {
+        val mg = BuiltInRegionProfiles.MOENCHENGLADBACH
+        val vrr = mg.entryFor(TransitSources.VRR_EFA_ID)!!.descriptor
+        val cancelled = CancellationException("Test request cancelled")
+        val adapter = object : TransitSourceAdapter {
+            override val descriptor = vrr
+            override suspend fun searchStops(query: String): List<TransitStop> = throw cancelled
+            override suspend fun stopDepartures(stopId: String, stopName: String, now: Instant): List<AdapterStopDeparture> = throw cancelled
+        }
+        val service = StopBoardQueryService(mg, listOf(adapter))
+        assertSame(cancelled, runCatching { service.searchStops("Test") }.exceptionOrNull())
+        assertSame(cancelled, runCatching { service.queryStopBoard("test", now = now) }.exceptionOrNull())
+    }
+
+    private fun departureFrom(source: SourceDescriptor) = AdapterStopDeparture(
+        tripKey = ScopedTripId(source.regionId, source.id, "015", "test-trip", serviceDate),
+        line = "015",
+        destination = "Test-Endstation",
+        stopId = "test-stop",
+        stopName = "Test-Haltestelle",
+        schedule = ScheduledStopTime(null, now.plusSeconds(180), null, DataProvenance(source, now, now))
+    )
 
     private class CountingAdapter(
         override val descriptor: SourceDescriptor,

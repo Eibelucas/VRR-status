@@ -736,7 +736,7 @@ internal fun RideHero(
         .resolveRideStatus(now, policy)
     val vrrDisabled = !ride.demo && !ride.departure.lineId.startsWith("offline:") &&
         TransitSources.VRR_EFA_ID in policy.disabledSources
-    val positionEstimate = if (vrrDisabled) null else TravelEstimator.fallback(ride, now, liveAllowed, estimate)
+    val positionEstimate = ride.positionEstimateForDisplay(now, liveAllowed, policy, estimate)
     val dataFresh = resolved?.time?.state == ResolvedTimeState.LIVE || ride.demo
     val waiting = !ride.boarded
     val boarding = ride.boardingTime()

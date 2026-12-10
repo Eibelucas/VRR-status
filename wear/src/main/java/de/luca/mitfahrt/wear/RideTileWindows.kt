@@ -15,7 +15,19 @@ private val watchClockFormatter: DateTimeFormatter =
 
 /** Minute boundaries and freshness expiry are known without waking the phone or a timer. */
 internal fun rideTileWindows(ride: WatchRide?, now: Instant): List<RideTileWindow> {
-    if (ride?.active != true || ride.stale(now)) return emptyList()
+    if (ride?.active != true) return emptyList()
+    ride.usablePositionEstimate(now)?.let { estimate ->
+        val expiry = minOf(estimate.expiresAt, ride.sentAt.plusSeconds(121))
+        return buildList {
+            add(RideTileWindow(now.toEpochMilli(), expiry.toEpochMilli()))
+            // The tile can drop the estimate and show the schedule even when the phone is disconnected.
+            ride.plannedTargetAt()?.let { planned ->
+                val planExpiry = minOf(ride.sentAt.plusSeconds(WatchFreshness.USABLE_MINUTES * 60), planned.plusSeconds(15 * 60))
+                if (planExpiry > expiry) add(RideTileWindow(expiry.toEpochMilli(), planExpiry.toEpochMilli()))
+            }
+        }
+    }
+    if (ride.stale(now)) return emptyList()
     val expiry = minOf(ride.sentAt.epochSecond + 121, requireNotNull(ride.fetchedAt).epochSecond + 121) * 1000
     val target = ride.liveTargetAt()?.toEpochMilli()
     val windows = mutableListOf<RideTileWindow>()
@@ -46,6 +58,10 @@ internal fun rideTimeDisplay(
     expired: Boolean = false
 ): RideTimeDisplay {
     if (ride.cancelled) return RideTimeDisplay("Fällt aus", "Andere Fahrt wählen")
+    if (!expired) ride.usablePositionEstimate(now)?.let { estimate ->
+        val source = if (estimate.basis == "bus") "Busposition" else "GPS"
+        return RideTimeDisplay("${estimate.minutes} Min", "Geschätzt · $source")
+    }
     val resolvedState = ride.resolvedTimeState()
     val liveTarget = ride.liveTargetAt()
     val plannedTarget = ride.plannedTargetAt()
