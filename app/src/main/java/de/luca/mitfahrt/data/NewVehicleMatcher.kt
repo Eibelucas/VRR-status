@@ -63,7 +63,11 @@ object NewVehicleMatcher {
         val key = stopKey(efaStopId)
         val efaTail = key.substringAfterLast(':').filter(Char::isDigit).trimStart('0')
         if (efaTail.length < 4) return false
-        return efaTail == rawDigits || efaTail.endsWith(rawDigits) || rawDigits.endsWith(efaTail)
+        // Numeric identity after removing the VRR DHID prefix ("200" + 5-digit station id);
+        // an arbitrary suffix match would merge unrelated stops (2307 vs 23078).
+        fun normalize(digits: String): String =
+            if (digits.length == 8 && digits.startsWith("200")) digits.drop(3) else digits
+        return normalize(efaTail) == normalize(rawDigits)
     }
 
     /** Only one current vehicle with an independently matching scheduled path is accepted. */

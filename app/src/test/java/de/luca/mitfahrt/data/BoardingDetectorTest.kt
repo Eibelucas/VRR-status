@@ -164,6 +164,18 @@ class BoardingDetectorTest {
         assertEquals(BoardingPhase.ON_BOARD, state.phase)
     }
 
+    @Test fun `three second gps cadence still yields vehicle speed through the anchor window`() {
+        // Fixes every 3 s: adjacent pairs never span the 4 s minimum speed window, so only the
+        // sliding-anchor movement calculation can see the driving speed.
+        val fixes = (0..20).map { i ->
+            val at = depart.plusSeconds(i * 3L)
+            PhoneFix(along(500.0 + 8.0 * (i * 3)), 12f, at)
+        }
+        val state = BoardingDetector.step(null, BoardingInput(waitingRide, reference, fixes, null, WifiSignal.NONE, fixes.last().at))
+        assertEquals(BoardingPhase.POSSIBLE_BOARDING, state.phase)
+        assertEquals("gps", state.basis)
+    }
+
     @Test fun `bus wifi alone never boards`() {
         var state: BoardingState? = null
         for (second in 0..300L step 10) state = BoardingDetector.step(state, BoardingInput(waitingRide, reference,

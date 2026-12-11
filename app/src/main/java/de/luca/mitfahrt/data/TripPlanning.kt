@@ -234,11 +234,12 @@ object TripTransfers {
         if (now != null && now.epochSecond - journey.fetchedAt.epochSecond !in -30..120) return emptyList()
         val transit = journey.legs.withIndex().filter { it.value.kind == LegKind.TRANSIT }
         return transit.zipWithNext().mapNotNull { (incoming, outgoing) ->
-            val arrival = incoming.value.destination.estimatedArrival ?: return@mapNotNull null
-            val departure = outgoing.value.origin.estimatedDeparture ?: return@mapNotNull null
+            // A cancelled connecting leg is missed even when it carries no forecast at all.
             if (outgoing.value.cancelled || outgoing.value.origin.cancelled) {
                 return@mapNotNull TransferAssessment(incoming.index, outgoing.index, Long.MIN_VALUE, TransferRisk.MISSED)
             }
+            val arrival = incoming.value.destination.estimatedArrival ?: return@mapNotNull null
+            val departure = outgoing.value.origin.estimatedDeparture ?: return@mapNotNull null
             val walk = journey.legs.subList(incoming.index + 1, outgoing.index).filter { it.kind == LegKind.WALK }.sumOf { it.durationSeconds }
             val slack = Duration.between(arrival, departure).seconds - walk
             TransferAssessment(incoming.index, outgoing.index, slack, when {

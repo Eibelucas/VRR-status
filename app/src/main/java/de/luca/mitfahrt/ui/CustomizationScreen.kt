@@ -385,7 +385,11 @@ private fun SettingEditor(definition: SettingDefinition, settings: AppSettings, 
                 LineColorsEditor(text) { text = it }
             } else if (definition.key == "trip_excluded_stops" && app != null) {
                 Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
-                    ExcludedTripStopsEditor(ExcludedTripStops.decode(text), app.vrr::plannerStops) { text = ExcludedTripStops.encode(it) }
+                    // VRR gate: never call VRR while the source is disabled by the user.
+                    val plannerStops: suspend (String) -> List<Stop> = { query ->
+                        if (settings.vrrEnabled()) app.vrr.plannerStops(query) else emptyList()
+                    }
+                    ExcludedTripStopsEditor(ExcludedTripStops.decode(text), plannerStops) { text = ExcludedTripStops.encode(it) }
                 }
             } else if (stationPicker || routePicker) {
                 if (namedChoices.isEmpty()) Text(if (routePicker) "Lege zuerst eine eigene Route an." else "Merke zuerst eine Haltestelle als Favorit.")

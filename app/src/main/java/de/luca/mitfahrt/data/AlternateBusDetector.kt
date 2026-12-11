@@ -52,6 +52,7 @@ object AlternateBusDetector {
     const val MAX_PAIR_GAP_SECONDS = 25.0
     const val BASE_DISTANCE_TOLERANCE_METERS = 45.0
     const val MIN_PAIR_SPAN_SECONDS = 12L
+    const val MIN_SPEED_WINDOW_SECONDS = 4.0
     const val REQUIRED_CONFIRMATIONS = 2
 
     fun step(
@@ -175,17 +176,27 @@ object AlternateBusDetector {
         if (spanSeconds < MIN_PAIR_SPAN_SECONDS) return false
         val netMeters = fixes.first().point.distanceTo(fixes.last().point)
         if (netMeters < MIN_NET_MOVEMENT_METERS) return false
+        // A 3 s GPS cadence never yields a single pair >= 4 s, so anchor each sample to the
+        // oldest fix that still spans the minimum speed window (sliding anchor window).
+        var anchor = 0
         var peak = 0.0
         for (i in 1 until fixes.size) {
-            val seconds = Duration.between(fixes[i - 1].at, fixes[i].at).toMillis() / 1000.0
-            if (seconds < 4.0) continue
-            val meters = fixes[i - 1].point.distanceTo(fixes[i].point)
-            val noise = (fixes[i - 1].accuracy + fixes[i].accuracy) * 0.5
+            while (anchor + 1 < i && pairSeconds(fixes[anchor + 1], fixes[i]) >= MIN_SPEED_WINDOW_SECONDS) {
+                anchor++
+            }
+            if (anchor >= i) continue
+            val seconds = pairSeconds(fixes[anchor], fixes[i])
+            if (seconds < MIN_SPEED_WINDOW_SECONDS) continue
+            val meters = fixes[anchor].point.distanceTo(fixes[i].point)
+            val noise = (fixes[anchor].accuracy + fixes[i].accuracy) * 0.5
             val speed = (meters - noise).coerceAtLeast(0.0) / seconds
             if (speed <= 30.0) peak = maxOf(peak, speed)
         }
         return peak >= MIN_VEHICLE_SPEED
     }
+
+    private fun pairSeconds(from: PhoneFix, to: PhoneFix): Double =
+        Duration.between(from.at, to.at).toMillis() / 1000.0
 
     private data class PairSample(
         val observation: VehicleObservation,

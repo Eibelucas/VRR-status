@@ -41,6 +41,12 @@ object PlaceGeocoder {
         )
     }
 
+    private fun safeString(obj: JSONObject, key: String): String {
+        val value = obj.opt(key) ?: return ""
+        if (value === JSONObject.NULL) return ""
+        return value.toString()
+    }
+
     internal fun parse(root: JSONObject, anchor: GeoPoint = DEFAULT_BIAS): List<TripPlace> {
         val features = root.optJSONArray("features") ?: return emptyList()
         val results = mutableListOf<TripPlace>()
@@ -53,24 +59,24 @@ object PlaceGeocoder {
             val lat = coords.optDouble(1, Double.NaN)
             val point = GeoPoint(lat, lon).takeIf(Geo::valid) ?: continue
 
-            val osmKey = props.optString("osm_key").lowercase(Locale.ROOT)
-            val osmValue = props.optString("osm_value").lowercase(Locale.ROOT)
-            val type = props.optString("type").lowercase(Locale.ROOT)
+            val osmKey = safeString(props, "osm_key").lowercase(Locale.ROOT)
+            val osmValue = safeString(props, "osm_value").lowercase(Locale.ROOT)
+            val type = safeString(props, "type").lowercase(Locale.ROOT)
 
             // Skip transit stops/platforms so official VRR StopFinder stops with exact stop IDs stay authoritative.
             if (osmKey == "public_transport" || osmValue in TRANSIT_VALUES) continue
             // Skip unnamed service roads/footways that clutter business searches.
             if (osmKey == "highway" && osmValue in NOISY_HIGHWAYS) continue
 
-            val rawName = props.optString("name").trim()
-            val street = props.optString("street").trim()
-            val house = props.optString("housenumber").trim()
-            val postcode = props.optString("postcode").trim()
-            val city = props.optString("city").trim()
-                .ifBlank { props.optString("town").trim() }
-                .ifBlank { props.optString("village").trim() }
-                .ifBlank { props.optString("county").trim() }
-            val district = props.optString("district").trim()
+            val rawName = safeString(props, "name").trim()
+            val street = safeString(props, "street").trim()
+            val house = safeString(props, "housenumber").trim()
+            val postcode = safeString(props, "postcode").trim()
+            val city = safeString(props, "city").trim()
+                .ifBlank { safeString(props, "town").trim() }
+                .ifBlank { safeString(props, "village").trim() }
+                .ifBlank { safeString(props, "county").trim() }
+            val district = safeString(props, "district").trim()
 
             val streetLine = listOf(street, house).filter(String::isNotBlank).joinToString(" ")
             val cityLine = listOf(postcode, city).filter(String::isNotBlank).joinToString(" ")
@@ -105,7 +111,7 @@ object PlaceGeocoder {
                 ).joinToString(" · ")
                 PlaceKind.LOCALITY -> listOfNotNull(
                     city.takeIf { it.isNotBlank() && !it.equals(title, true) },
-                    props.optString("state").trim().ifBlank { null }
+                    safeString(props, "state").trim().ifBlank { null }
                 ).joinToString(" · ")
                 else -> listOfNotNull(
                     streetLine.takeIf { it.isNotBlank() && !it.equals(title, true) },
@@ -282,6 +288,8 @@ object PlaceGeocoder {
                 out.toString(Charsets.UTF_8.name())
             }
             JSONObject(bytes)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             null
         } finally {

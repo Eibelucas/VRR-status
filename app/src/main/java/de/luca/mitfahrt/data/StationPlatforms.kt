@@ -66,8 +66,9 @@ object StationPlatformParser {
                 events.map { shortName(it.direction) }.filter { it.isNotBlank() }.distinct().take(4),
                 events.mapNotNull { it.at }.filter { !it.isBefore(now.minusSeconds(60)) }.minOrNull())
         }.sortedWith(compareBy<PlatformInfo> { it.kind }.thenBy { it.name.filter(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.name })
-        val name = root.optJSONArray("stopEvents")?.objects()?.firstNotNullOfOrNull { it.optJSONObject("location")?.optJSONObject("parent")?.str("name") }
-            ?: PlatformStations.known[station].orEmpty()
+        val name = root.optJSONArray("stopEvents")?.objects()?.firstNotNullOfOrNull {
+            it.optJSONObject("location")?.optJSONObject("parent")?.str("name")?.takeIf(String::isNotBlank)
+        } ?: PlatformStations.known[station].orEmpty()
         return StationPlatforms(station, name, platforms, now)
     }
 

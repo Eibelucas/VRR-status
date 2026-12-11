@@ -76,6 +76,26 @@ object GpsStopProgress {
         if (fix.accuracy > MAX_ACCURACY || !Geo.valid(fix.point)) return state
         state.confirmedAt?.let { if (!fix.at.isAfter(it)) return state }
 
+        // Switching between a verified shape and the stop chain changes the offset coordinate
+        // system. Re-anchor progress on the new line, otherwise the backward search rejects every
+        // following fix and the ride stays OFF_ROUTE forever.
+        if (state.exact != reference.exact) {
+            val converted = state.confirmedPoint?.let { point ->
+                reference.line.project(point, 0.0, reference.line.length)
+                    ?.takeIf { it.distance <= reference.lateralTolerance(fix.accuracy.toDouble()) }
+                    ?.offset
+            } ?: reference.offsetOf(state.passedIndex.coerceAtLeast(ride.boardingIndex))
+                ?: reference.offsetOf(ride.boardingIndex) ?: 0.0
+            state = state.copy(
+                offset = converted,
+                exact = reference.exact,
+                samples = emptyList(),
+                pendingOffset = null,
+                pendingAt = null,
+                targetDistance = null
+            )
+        }
+
         val offset = state.offset ?: 0.0
         val elapsed = state.confirmedAt?.let { Duration.between(it, fix.at).seconds.coerceIn(1, 3_600) } ?: 30L
         val window = 150.0 + MAX_SPEED * elapsed

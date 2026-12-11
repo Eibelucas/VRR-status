@@ -3,6 +3,7 @@ package de.luca.mitfahrt.data
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -61,7 +62,7 @@ class RideStore(context: Context, private val onRideUpdated: (Ride) -> Unit = {}
         }
     }.getOrNull()))
     val state = mutable.asStateFlow()
-    fun update(transform: (TrackingState) -> TrackingState) { mutable.value = transform(mutable.value) }
+    fun update(transform: (TrackingState) -> TrackingState) { mutable.update(transform) }
     @Synchronized
     fun setRide(ride: Ride?, preserveStatus: Boolean = false) {
         update { it.copy(ride = ride, lastRefreshFailed = if (preserveStatus) it.lastRefreshFailed else false,
@@ -113,11 +114,13 @@ class RideStore(context: Context, private val onRideUpdated: (Ride) -> Unit = {}
         return true
     }
 
+    @Synchronized
     fun clear() {
         prefs.edit().remove("active").apply()
-        mutable.value = TrackingState()
+        mutable.update { TrackingState() }
     }
 
+    @Synchronized
     fun applyPrivacy() {
         val current = last.value
         if (!settings.current().bool("history_enabled", true) || current?.let { expired(it, settings.current().int("history_days", 0)) } == true) {
@@ -141,6 +144,9 @@ object RideCodec {
             put("planned", d.planned.toString()); put("estimated", d.estimated?.toString())
             put("observedAt", d.observedAt?.toString())
             if (d.operator.isNotBlank()) put("operator", d.operator)
+            if (d.bookingRequired) put("bookingRequired", true)
+            if (d.pickupMode != de.luca.mitfahrt.shared.transit.PickupMode.REGULAR) put("pickupMode", d.pickupMode.name)
+            if (d.platformCount != 0) put("platformCount", d.platformCount)
             put("platform", d.platform); put("cancelled", d.cancelled); put("notices", JSONArray(d.notices))
             put("boardingIndex", ride.boardingIndex); put("fetchedAt", ride.fetchedAt.toString())
             put("demo", ride.demo); put("gpsPassedIndex", ride.gpsPassedIndex)
@@ -159,10 +165,14 @@ object RideCodec {
 
     fun decode(value: String): Ride {
         val obj = JSONObject(value)
+        val pickupMode = runCatching {
+            de.luca.mitfahrt.shared.transit.PickupMode.valueOf(obj.str("pickupMode"))
+        }.getOrDefault(de.luca.mitfahrt.shared.transit.PickupMode.REGULAR)
         val d = Departure(obj.str("lineId"), obj.str("line"), obj.str("destination"), obj.str("stopId"),
             obj.str("stopName"), obj.str("tripCode"), Instant.parse(obj.str("planned")), obj.instant("estimated"),
             obj.str("platform"), obj.optBoolean("cancelled"), obj.optJSONArray("notices")?.let { a ->
-                (0 until a.length()).map { a.getString(it) } }.orEmpty(), obj.instant("observedAt"), obj.str("operator"))
+                (0 until a.length()).map { a.getString(it) } }.orEmpty(), obj.instant("observedAt"), obj.str("operator"),
+            obj.optBoolean("bookingRequired", false), pickupMode, obj.optInt("platformCount", 0))
         val stops = obj.getJSONArray("stops").objects().map { stop ->
             RideStop(stop.str("id"), stop.str("name"), if (stop.has("lat") && stop.has("lon"))
                 GeoPoint(stop.getDouble("lat"), stop.getDouble("lon")) else null,

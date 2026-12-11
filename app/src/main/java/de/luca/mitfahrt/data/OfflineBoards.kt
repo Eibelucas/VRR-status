@@ -22,7 +22,8 @@ data class OfflineBoard(val day: LocalDate, val savedAt: Instant, val departures
                 destination = row.direction,
                 stopId = stop.id,
                 stopName = stop.name,
-                tripCode = "offline-${row.line}-${row.time.epochSecond}",
+                tripCode = "offline-${row.line}-${row.time.epochSecond}-${row.direction}-${row.platform}"
+                    .replace(Regex("[^A-Za-z0-9_-]"), "_"),
                 planned = row.time,
                 estimated = null,
                 platform = row.platform,
@@ -89,6 +90,11 @@ class OfflineBoards(context: Context) {
         val todayStr = today.toString()
         runCatching {
             dir.listFiles().orEmpty().forEach { file ->
+                // Interrupted atomic saves leave .tmp files behind; they are never valid boards.
+                if (file.name.endsWith(".tmp")) {
+                    file.delete()
+                    return@forEach
+                }
                 val datePart = file.nameWithoutExtension.substringAfterLast('_', "")
                 if (datePart.length == 10 && datePart < todayStr) file.delete()
             }
@@ -166,7 +172,13 @@ object OfflinePrefetcher {
                 if (!isVrrEnabled()) return
                 val existing = boards.get(stop, day)
                 if (existing != null && now.epochSecond - existing.savedAt.epochSecond < 12 * 3600) continue
-                val board = runCatching { vrr.offlineTimetable(stop, day) }.getOrNull() ?: continue
+                val board = try {
+                    vrr.offlineTimetable(stop, day)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    continue
+                }
                 if (!isVrrEnabled()) return
                 boards.save(stop, board)
                 fetchedAny = true

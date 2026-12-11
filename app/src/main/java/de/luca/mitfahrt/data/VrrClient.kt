@@ -1,5 +1,6 @@
 package de.luca.mitfahrt.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -41,25 +42,38 @@ class VrrClient(
         if (cleaned.isBlank()) return emptyList()
         val mgName = cleaned.replace(Regex("^Mönchengladbach[, ]*", RegexOption.IGNORE_CASE), "").trim()
         val anchor = bias?.takeIf(Geo::valid) ?: PlaceGeocoder.DEFAULT_BIAS
-        val (localStops, regionalStops) = coroutineScope {
+        val (localResult, regionalResult) = coroutineScope {
+            suspend fun fetch(block: suspend () -> List<Stop>): Result<List<Stop>> = try {
+                Result.success(block())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                Result.failure(failure)
+            }
             val mgJob = async {
-                runCatching {
+                fetch {
                     EfaParser.stops(requestRaw("XML_STOPFINDER_REQUEST", mapOf(
                         "locationServerActive" to "1", "type_sf" to "stop", "place_sf" to "Mönchengladbach", "name_sf" to mgName,
                         "anyObjFilter_sf" to "2", "reducedAnyPostcodeObjFilter_sf" to "64"
                     )))
-                }.getOrDefault(emptyList())
+                }
             }
             val wideJob = async {
-                runCatching {
+                fetch {
                     EfaParser.stops(requestRaw("XML_STOPFINDER_REQUEST", mapOf(
                         "locationServerActive" to "1", "type_sf" to "stop", "name_sf" to cleaned,
                         "anyObjFilter_sf" to "2", "anyMaxSizeHitList" to "20"
                     )))
-                }.getOrDefault(emptyList())
+                }
             }
             mgJob.await() to wideJob.await()
         }
+        // Both backends failing is an error, not an empty result set.
+        if (localResult.isFailure && regionalResult.isFailure) {
+            throw localResult.exceptionOrNull() ?: regionalResult.exceptionOrNull()!!
+        }
+        val localStops = localResult.getOrDefault(emptyList())
+        val regionalStops = regionalResult.getOrDefault(emptyList())
         requireEnabled()
         return (localStops + regionalStops)
             .distinctBy { stopKey(it.id) }
@@ -177,7 +191,7 @@ class VrrClient(
         val clean = number.trim().take(8)
         require(clean.isNotEmpty())
         // EFA searches Germany-wide; only NEW lines of Mönchengladbach are kept.
-        val padded = clean.toIntOrNull()?.let { "%03d".format(it) } ?: clean
+        val padded = clean.toIntOrNull()?.let { "%03d".format(java.util.Locale.ROOT, it) } ?: clean
         return NetworkParser.lines(requestRaw("XML_SERVINGLINES_REQUEST", mapOf(
             "mode" to "line", "lineName" to padded, "lineReqType" to "1", "mergeDir" to "0", "withoutTrains" to "1"
         ))).filter { it.number.equals(padded, true) || it.number.equals(clean, true) }
@@ -224,10 +238,22 @@ class VrrClient(
         }
         return coroutineScope {
             val vrrJob = async {
-                runCatching { TripParser.places(requestRaw("XML_STOPFINDER_REQUEST", TripRequest.placeSearch(text))) }
+                try {
+                    Result.success(TripParser.places(requestRaw("XML_STOPFINDER_REQUEST", TripRequest.placeSearch(text))))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    Result.failure(failure)
+                }
             }
             val geoJob = async {
-                runCatching { PlaceGeocoder.search(text, bias) }.getOrDefault(emptyList())
+                try {
+                    PlaceGeocoder.search(text, bias)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    emptyList()
+                }
             }
             val vrrResult = vrrJob.await()
             val geocoded = geoJob.await()
@@ -274,6 +300,22 @@ class VrrClient(
     }
 }
 
+private const val VRR_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+private fun readBoundedUtf8(conn: HttpURLConnection): String {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(16 * 1024)
+    conn.inputStream.use { input ->
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            require(out.size() + read <= VRR_MAX_RESPONSE_BYTES) { "VRR-Antwort ist zu groß." }
+            out.write(buffer, 0, read)
+        }
+    }
+    return out.toString(Charsets.UTF_8.name())
+}
+
 private suspend fun defaultVrrTransport(endpoint: String, parameters: Map<String, String>): JSONObject = withContext(Dispatchers.IO) {
     val params = mapOf("outputFormat" to "rapidJSON", "language" to "de", "coordOutputFormat" to "WGS84[dd.ddddd]") + parameters
     val query = params.entries.joinToString("&") { (key, value) ->
@@ -285,8 +327,11 @@ private suspend fun defaultVrrTransport(endpoint: String, parameters: Map<String
         conn.readTimeout = 18_000
         conn.setRequestProperty("Accept", "application/json")
         conn.setRequestProperty("User-Agent", "Mitfahrt-Android/${BuildConfig.VERSION_NAME}")
-        check(conn.responseCode == 200) { "VRR ist gerade nicht erreichbar (${conn.responseCode})." }
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        JSONObject(body)
+        val code = conn.responseCode
+        if (code != 200) {
+            runCatching { conn.errorStream?.close() }
+            throw IllegalStateException("VRR ist gerade nicht erreichbar ($code).")
+        }
+        JSONObject(readBoundedUtf8(conn))
     } finally { conn.disconnect() }
 }

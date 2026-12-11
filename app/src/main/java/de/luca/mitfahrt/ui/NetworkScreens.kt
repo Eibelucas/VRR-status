@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -25,7 +26,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.luca.mitfahrt.MitfahrtApplication
 import de.luca.mitfahrt.data.*
+import de.luca.mitfahrt.shared.transit.TransitSources
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.time.Instant
 
@@ -43,13 +46,21 @@ private fun ScreenHeader(title: String, onBack: () -> Unit) {
 internal fun StationPlatformsScreen(stopId: String, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as MitfahrtApplication
+    val settings by app.settingsStore.state.collectAsState()
+    val vrrAllowed = settings.vrrEnabled() && settings.regionProfile().entryFor(TransitSources.VRR_EFA_ID) != null
     var result by remember { mutableStateOf<StationPlatforms?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var request by remember { mutableIntStateOf(0) }
     var rail by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(stopId, request) {
+    LaunchedEffect(stopId, request, vrrAllowed) {
+        if (!vrrAllowed) {
+            result = null
+            error = "Live-Abfahrten sind für dieses Betriebsgebiet deaktiviert."
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         try { result = app.vrr.platforms(stopId); error = null
         } catch (e: CancellationException) { throw e
@@ -120,10 +131,23 @@ internal fun NetworkPlanScreen(onBack: () -> Unit, onStop: (Stop) -> Unit) {
     var geometry by remember { mutableStateOf<NetworkGeometry?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    fun run(block: suspend () -> Unit) = scope.launch {
-        busy = true; error = null
-        try { block() } catch (e: CancellationException) { throw e
-        } catch (_: Exception) { error = "VRR gerade nicht erreichbar." } finally { busy = false }
+    var job by remember { mutableStateOf<Job?>(null) }
+    fun vrrAllowed(): Boolean {
+        val settings = app.settingsStore.current()
+        return settings.vrrEnabled() && settings.regionProfile().entryFor(TransitSources.VRR_EFA_ID) != null
+    }
+    fun run(block: suspend () -> Unit) {
+        job?.cancel()
+        job = scope.launch {
+            if (!vrrAllowed()) {
+                busy = false
+                error = "VRR ist für dieses Betriebsgebiet deaktiviert."
+                return@launch
+            }
+            busy = true; error = null
+            try { block() } catch (e: CancellationException) { throw e
+            } catch (_: Exception) { error = "VRR gerade nicht erreichbar." } finally { busy = false }
+        }
     }
     fun search() = run {
         line = null; lineStops = emptyList(); geometry = null
@@ -139,10 +163,10 @@ internal fun NetworkPlanScreen(onBack: () -> Unit, onStop: (Stop) -> Unit) {
         lineStops = app.vrr.lineStops(selected.id)
         geometry = loader.geometry(selected, lineStops, Instant.now())
     }
-    BackHandler(enabled = line != null) { line = null; lineStops = emptyList(); geometry = null }
+    BackHandler(enabled = line != null) { job?.cancel(); line = null; lineStops = emptyList(); geometry = null }
     Surface(Modifier.fillMaxSize(), color = Ink) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-            ScreenHeader(line?.let { "Linie ${it.number}" } ?: "Liniennetz", onBack = { if (line != null) { line = null; lineStops = emptyList() } else onBack() })
+            ScreenHeader(line?.let { "Linie ${it.number}" } ?: "Liniennetz", onBack = { if (line != null) { job?.cancel(); line = null; lineStops = emptyList(); geometry = null } else onBack() })
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (line == null) item {
@@ -156,13 +180,13 @@ internal fun NetworkPlanScreen(onBack: () -> Unit, onStop: (Stop) -> Unit) {
                 error?.let { item { Text(it, color = Amber, fontSize = 14.sp) } }
                 val current = line
                 if (current == null) {
-                    items(stopsFound, key = { "s" + it.id }) { stop ->
+                    itemsIndexed(stopsFound, key = { index, stop -> "s${stop.id}#$index" }) { _, stop ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { run { lines = app.vrr.servingLines(stop.id); stopsFound = emptyList()
                             if (lines.isEmpty()) error = "An dieser Haltestelle fährt keine NEW-Linie." } }, verticalAlignment = Alignment.CenterVertically) {
                             Text(shortName(stop.name), fontSize = 16.sp, modifier = Modifier.weight(1f)); Icon(Icons.Outlined.ChevronRight, null, tint = Soft)
                         }
                     }
-                    items(lines, key = { "l" + it.id }) { entry ->
+                    itemsIndexed(lines, key = { index, entry -> "l${entry.id}#$index" }) { _, entry ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { open(entry) }.padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             LineSign(entry.number, large = true)
@@ -189,7 +213,7 @@ internal fun NetworkPlanScreen(onBack: () -> Unit, onStop: (Stop) -> Unit) {
                             else -> "Strecke einer früheren VRR-Fahrt mit gleicher Haltestellenfolge."
                         }, color = if (result.note != null) Amber else Soft, fontSize = 13.sp, lineHeight = 18.sp)
                     } }
-                    items(lineStops, key = { "ls" + it.id + lineStops.indexOf(it) }) { stop ->
+                    itemsIndexed(lineStops, key = { index, stop -> "ls${stop.id}#$index" }) { _, stop ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onStop(Stop(stop.id, stop.name, stop.point)) },
                             verticalAlignment = Alignment.CenterVertically) {
                             Text(shortName(stop.name), fontSize = 15.sp, modifier = Modifier.weight(1f))
