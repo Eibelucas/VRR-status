@@ -172,7 +172,7 @@ class JourneyReportStore(private val directory: File, private val options: () ->
             targetCreated = true
             snapshotCreated = true
             snapshotFile.writeText(report.encode())
-            check(save(report.copy(exports = report.exports + ReportExport(number, now, report.state == ReportState.RUNNING, name)))) {
+            check(save(report.copy(updatedAt = now, exports = report.exports + ReportExport(number, now, report.state == ReportState.RUNNING, name)))) {
                 "Der PDF-Stand konnte nicht gespeichert werden."
             }
         } catch (e: Exception) {
@@ -192,6 +192,9 @@ class JourneyReportStore(private val directory: File, private val options: () ->
         require(reports.isNotEmpty()) { "Keine Berichte vorhanden." }
         val now = clock()
         val folder = File(directory, "batch").apply { check(isDirectory || mkdirs()) { "Sammelbericht konnte nicht gespeichert werden." } }
+        // Stale batch PDFs (>24h) are removed before writing a new one so they never pile up.
+        val staleBefore = now.epochSecond - 86_400L
+        folder.listFiles().orEmpty().filter { it.isFile && it.lastModified() / 1000L < staleBefore }.forEach { runCatching { it.delete() } }
         val stamp = JourneyReport.day(now).replace('.', '-') + "-" + now.epochSecond
         val target = File(folder, "Sammelbericht-$stamp.pdf")
         val temporary = File(folder, "${target.name}.tmp")
@@ -219,7 +222,12 @@ class JourneyReportStore(private val directory: File, private val options: () ->
         return done
     }
 
-    @Synchronized fun clear(): Boolean = mutable.value.map { delete(it.id) }.all { it }
+    @Synchronized fun clear(): Boolean {
+        val reportsDone = mutable.value.map { delete(it.id) }.all { it }
+        val batch = File(directory, "batch")
+        val batchDone = !batch.exists() || batch.deleteRecursively()
+        return reportsDone && batchDone
+    }
 
     /** Uses the existing report retention setting; a running report is never pruned. */
     @Synchronized fun prune() {

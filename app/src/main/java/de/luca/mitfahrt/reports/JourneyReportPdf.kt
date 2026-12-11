@@ -31,9 +31,9 @@ object JourneyReportPdf {
         private var page: PdfDocument.Page? = null
         override fun start(number: Int): android.graphics.Canvas =
             document.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, number).create()).also { page = it }.canvas
-        override fun finish() { page?.let(document::finishPage); page = null }
+        override fun finish() { page?.let { runCatching { document.finishPage(it) } }; page = null }
         fun write() = target.outputStream().use(document::writeTo)
-        override fun close() = document.close()
+        override fun close() { page?.let { runCatching { document.finishPage(it) } }; page = null; document.close() }
     }
 
     /** Writes the PDF and returns the number of pages. */
@@ -110,7 +110,8 @@ object JourneyReportPdf {
             blocks.forEachIndexed { index, block ->
                 when (block) {
                     is ReportBlock.Title -> {
-                        style(10f, true, berry); canvas!!.drawText("MITFAHRT", LEFT, y, paint); y += 12f
+                        need(24f)
+                        style(10f, true, berry); canvas!!.drawText("MITFAHRT", LEFT, y + 10f, paint); y += 14f
                         y += column(block.text, LEFT, RIGHT - LEFT, 24f, bold = true) + 2f
                         y += column(block.subtitle, LEFT, RIGHT - LEFT, 13f, color = muted) + 12f
                     }
@@ -123,10 +124,13 @@ object JourneyReportPdf {
                     is ReportBlock.Paragraph -> paragraph(block.text, 11f, bold = block.strong)
                     is ReportBlock.Small -> paragraph(block.text, 8.5f, color = muted, gap = 3f)
                     is ReportBlock.Field -> {
-                        val height = column(block.value, LEFT + 110f, RIGHT - LEFT - 110f, 11f, draw = false)
+                        val valueHeight = column(block.value, LEFT + 110f, RIGHT - LEFT - 110f, 11f, bold = true, draw = false)
+                        val labelHeight = column(block.label, LEFT, 104f, 9f, draw = false)
+                        val height = maxOf(labelHeight, valueHeight)
                         need(height + 4f)
                         column(block.label, LEFT, 104f, 9f, color = muted)
-                        y += column(block.value, LEFT + 110f, RIGHT - LEFT - 110f, 11f, bold = true) + 4f
+                        column(block.value, LEFT + 110f, RIGHT - LEFT - 110f, 11f, bold = true)
+                        y += height + 4f
                     }
                     is ReportBlock.Event -> {
                         val textHeight = column(block.text, LEFT + 52f, 290f, 10.5f, draw = false)
@@ -153,8 +157,10 @@ object JourneyReportPdf {
                     }
                     is ReportBlock.StopRow -> {
                         val nameHeight = column(block.name, LEFT, nameWidth, 10.5f, draw = false)
+                        val plannedHeight = column(block.planned, timeX, 66f, 10.5f, draw = false)
+                        val forecastHeight = column(block.forecast, forecastX, 80f, 10.5f, bold = block.forecast != "–", draw = false)
                         val noteHeight = if (block.note.isBlank()) 0f else column(block.note, noteX, RIGHT - noteX, 9f, draw = false)
-                        val height = maxOf(nameHeight, noteHeight)
+                        val height = maxOf(nameHeight, plannedHeight, forecastHeight, noteHeight)
                         need(height + 3f)
                         column(block.name, LEFT, nameWidth, 10.5f)
                         column(block.planned, timeX, 66f, 10.5f)

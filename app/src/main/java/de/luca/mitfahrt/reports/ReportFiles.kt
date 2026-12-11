@@ -94,13 +94,13 @@ class ReportFiles(private val context: Context) {
 
     private fun render(e: DelayEvidence, target: File, options: ReportCustomization) {
         val document = PdfDocument()
+        var page: PdfDocument.Page? = null
         try {
             var number = 0
-            var page: PdfDocument.Page? = null
             var y = 0f
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
             fun newPage() {
-                page?.let(document::finishPage)
+                page?.let { runCatching { document.finishPage(it) } }
                 page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, ++number).create())
                 y = 52f
             }
@@ -181,8 +181,13 @@ class ReportFiles(private val context: Context) {
             text("Privat erstellter Bericht anhand von VRR-Fahrtdaten. Keine offizielle Bescheinigung des Verkehrsunternehmens. Die Prognose ist keine bestätigte tatsächliche Ankunfts- oder Abfahrtszeit.", 9f)
             y += 8
             text("Bericht-ID: ${e.id}", 8f)
-            document.finishPage(page!!)
+            page?.let { runCatching { document.finishPage(it) } }
+            page = null
             target.outputStream().use(document::writeTo)
-        } finally { document.close() }
+        } finally {
+            page?.let { runCatching { document.finishPage(it) } }
+            page = null
+            document.close()
+        }
     }
 }

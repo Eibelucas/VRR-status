@@ -17,16 +17,18 @@ data class ReportCustomization(
 ) {
     fun shows(section: String) = section in sections
     fun includes(field: String) = field in fields
+    private fun cleanPrefix(): String = filename.trim()
+        .replace(Regex("[^\\p{L}\\p{N} _.-]"), "_")
+        .replace(Regex("\\.{2,}"), "_")
+        .trim(' ', '.').take(60).ifBlank { "Mitfahrt" }
     fun exportName(evidence: DelayEvidence): String {
-        val prefix = filename.trim().replace(Regex("[^\\p{L}\\p{N} _.-]"), "_")
-            .trim(' ', '.').take(60).ifBlank { "Mitfahrt" }
+        val prefix = cleanPrefix()
         val day = evidence.createdAt.atZone(ZoneId.of("Europe/Berlin"))
             .format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))
         return "$prefix-$day-${evidence.id.take(8)}.pdf"
     }
     fun exportName(report: JourneyReport, number: Int): String {
-        val prefix = filename.trim().replace(Regex("[^\\p{L}\\p{N} _.-]"), "_")
-            .trim(' ', '.').take(60).ifBlank { "Mitfahrt" }
+        val prefix = cleanPrefix()
         val day = report.serviceDay.atZone(ZoneId.of("Europe/Berlin")).format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
         return "$prefix-Fahrtbericht-$day-${report.id.take(8)}-$number.pdf"
     }

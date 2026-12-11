@@ -91,7 +91,11 @@ class ArchiveAndBackupTest {
         File(targetJourneys, a.id).apply { mkdirs() }.let { File(it, "a-1.pdf").writeText("%PDF-1.4 local") }
         val result = BackupMerge.reports(contents, target)
         assertEquals(0, result.reports); assertEquals(1, result.skipped)
-        assertEquals(newer, JourneyReport.decode(File(targetJourneys, "${a.id}.json").readText()))
+        // The newer report itself is kept, but its non-colliding incoming export is merged in.
+        val persisted = JourneyReport.decode(File(targetJourneys, "${a.id}.json").readText())
+        assertEquals(newer.updatedAt, persisted.updatedAt); assertEquals(newer.state, persisted.state)
+        assertEquals(listOf(1), persisted.exports.map { it.number })
+        assertEquals("a-1.pdf", persisted.exports.single().fileName)
         assertEquals("existing PDF is never overwritten", "%PDF-1.4 local", File(targetJourneys, "${a.id}/a-1.pdf").readText())
         assertTrue(File(targetJourneys, "${a.id}/export-1.json").isFile)
         assertEquals(1, result.legacy); assertTrue(File(target, "Mitfahrt-${legacy.id}.pdf").isFile)

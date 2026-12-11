@@ -3,6 +3,32 @@ package de.luca.mitfahrt.reports
 import de.luca.mitfahrt.data.shortName
 import java.time.Instant
 
+/**
+ * Paired planned/forecast times of one kind only: arrival-to-arrival or departure-to-departure.
+ * The preferred kind wins as soon as either side of it exists; the other kind is used only when
+ * the preferred kind is entirely absent. Mixing a planned arrival with a forecast departure
+ * (or vice versa) would count stop dwell time as delay, so it never happens here.
+ */
+internal fun ReportStop.pairedTimes(preferDeparture: Boolean): Pair<Instant?, Instant?> {
+    val departure = plannedDeparture to forecastDeparture
+    val arrival = plannedArrival to forecastArrival
+    val preferred = if (preferDeparture) departure else arrival
+    val other = if (preferDeparture) arrival else departure
+    return if (preferred.first != null || preferred.second != null) preferred else other
+}
+
+/** Delay in seconds for [pairedTimes], or null when either side is missing. */
+internal fun ReportStop.pairedDelaySeconds(preferDeparture: Boolean): Long? {
+    val (planned, forecast) = pairedTimes(preferDeparture)
+    return if (planned == null || forecast == null) null else forecast.epochSecond - planned.epochSecond
+}
+
+/** Every legitimately paired delay of this stop (arrival pair and/or departure pair). */
+internal fun ReportStop.pairedDelaySecondsList(): List<Long> = listOfNotNull(
+    if (plannedArrival != null && forecastArrival != null) forecastArrival.epochSecond - plannedArrival.epochSecond else null,
+    if (plannedDeparture != null && forecastDeparture != null) forecastDeparture.epochSecond - plannedDeparture.epochSecond else null
+)
+
 /** Layout-neutral content of a report. The screen and the PDF draw the same blocks. */
 sealed interface ReportBlock {
     data class Title(val text: String, val subtitle: String) : ReportBlock
@@ -49,12 +75,13 @@ object JourneyReportText {
         lines += route
         if (transit.size > 1) lines += "Umstieg: " + transit.dropLast(1).joinToString(", ") { shortName(it.destination?.name.orEmpty()) } + "."
         first?.origin?.let { stop ->
-            val planned = clock(stop.plannedDeparture)
-            val forecast = clock(stop.forecastDeparture ?: stop.forecastArrival)
+            val (plannedInstant, forecastInstant) = stop.pairedTimes(preferDeparture = true)
+            val planned = clock(plannedInstant)
+            val forecast = clock(forecastInstant)
             lines += when {
                 planned == null -> "Abfahrt am Einstieg: Fahrplanzeit $UNAVAILABLE."
                 forecast == null -> "Abfahrt am Einstieg laut Fahrplan $planned. Eine VRR-Prognose lag nicht vor."
-                else -> "Abfahrt am Einstieg laut Fahrplan $planned, VRR-Prognose $forecast (${delta(stop.plannedDeparture, stop.forecastDeparture ?: stop.forecastArrival)})."
+                else -> "Abfahrt am Einstieg laut Fahrplan $planned, VRR-Prognose $forecast (${delta(plannedInstant, forecastInstant)})."
             }
         }
         val cancelled = report.events(ReportEventType.CANCELLED)
@@ -72,12 +99,13 @@ object JourneyReportText {
             else -> lines += "Einstieg: $MISSING."
         }
         if (report.state != ReportState.ABORTED) last?.destination?.let { stop ->
-            val planned = clock(stop.plannedArrival ?: stop.plannedDeparture)
-            val forecast = clock(stop.forecastArrival ?: stop.forecastDeparture)
+            val (plannedInstant, forecastInstant) = stop.pairedTimes(preferDeparture = false)
+            val planned = clock(plannedInstant)
+            val forecast = clock(forecastInstant)
             lines += when {
                 planned == null -> "Ankunft am Ziel: Fahrplanzeit $UNAVAILABLE."
                 forecast == null -> "Ankunft am Ziel laut Fahrplan $planned. Eine VRR-Prognose lag nicht vor."
-                else -> "Ankunft am Ziel laut Fahrplan $planned, VRR-Prognose $forecast (${delta(stop.plannedArrival ?: stop.plannedDeparture, stop.forecastArrival ?: stop.forecastDeparture)})."
+                else -> "Ankunft am Ziel laut Fahrplan $planned, VRR-Prognose $forecast (${delta(plannedInstant, forecastInstant)})."
             }
         }
         report.events(ReportEventType.TRANSFER_RISK).lastOrNull()?.let { lines += it.text + " (${it.source.label})." }
@@ -91,11 +119,7 @@ object JourneyReportText {
     fun headline(report: JourneyReport): String {
         if (report.events.any { it.type == ReportEventType.CANCELLED }) return "Ausfall gemeldet"
         if (report.state == ReportState.ABORTED) return "Gewartet, kein Einstieg erfasst"
-        val worst = report.transit.flatMap { leg -> leg.stops.mapNotNull { stop ->
-            val planned = stop.plannedArrival ?: stop.plannedDeparture
-            val forecast = stop.forecastArrival ?: stop.forecastDeparture
-            if (planned == null || forecast == null) null else forecast.epochSecond - planned.epochSecond
-        } }.maxOrNull()
+        val worst = report.transit.flatMap { leg -> leg.stops.flatMap { it.pairedDelaySecondsList() } }.maxOrNull()
         return when {
             worst == null -> "Nur Fahrplandaten, keine Prognose"
             worst >= 60 -> "Bis +${worst / 60} Min laut VRR-Prognose"
@@ -150,8 +174,9 @@ object JourneyReportText {
             all.forEachIndexed { index, stop ->
                 val first = index == 0
                 val last = index == all.lastIndex
-                val planned = if (first) clock(stop.plannedDeparture ?: stop.plannedArrival) else clock(stop.plannedArrival ?: stop.plannedDeparture)
-                val forecast = if (first) clock(stop.forecastDeparture ?: stop.forecastArrival) else clock(stop.forecastArrival ?: stop.forecastDeparture)
+                val (plannedInstant, forecastInstant) = stop.pairedTimes(preferDeparture = first)
+                val planned = clock(plannedInstant)
+                val forecast = clock(forecastInstant)
                 blocks += ReportBlock.StopRow(shortName(stop.name) + if (stop.platform.isNotBlank() && first) " · ${stop.platform}" else "",
                     planned ?: "–", forecast ?: "–",
                     listOfNotNull("Einstieg".takeIf { first }, "Ausstieg".takeIf { last && !first }, "Halt entfällt".takeIf { stop.cancelled }).joinToString(", "))
@@ -187,13 +212,14 @@ object JourneyReportText {
         val lineStr = if (transit.isNotEmpty()) transit.joinToString(", ") { "Linie ${it.line}" } else "ÖPNV"
         appendLine("${JourneyReport.day(report.serviceDay)} · $lineStr (${shortName(report.originName)} -> ${shortName(report.destinationName)})")
         val firstOrigin = first?.origin
-        val planned = clock(firstOrigin?.plannedDeparture)
-        val forecast = clock(firstOrigin?.forecastDeparture ?: firstOrigin?.forecastArrival)
+        val (plannedInstant, forecastInstant) = firstOrigin?.pairedTimes(preferDeparture = true) ?: (null to null)
+        val planned = clock(plannedInstant)
+        val forecast = clock(forecastInstant)
         val cancelled = report.events(ReportEventType.CANCELLED).isNotEmpty() || transit.any { it.cancelled }
         when {
             cancelled -> appendLine("Status: Ausfall gemeldet (laut VRR-Live-Daten).")
             planned != null && forecast != null -> {
-                val diff = delta(firstOrigin?.plannedDeparture, firstOrigin?.forecastDeparture ?: firstOrigin?.forecastArrival)
+                val diff = delta(plannedInstant, forecastInstant)
                 appendLine("Einstieg: Plan $planned Uhr, VRR-Prognose $forecast Uhr ($diff).")
             }
             else -> appendLine("Status: ${headline(report)}.")
@@ -208,7 +234,7 @@ object JourneyReportText {
     /** Local punctuality stats over saved journey reports (purely on-device, never transmitted). */
     fun punctuality(reports: List<JourneyReport>, windowDays: Int = 30, now: Instant = Instant.now()): PunctualitySummary {
         val cutoff = now.minusSeconds(windowDays.coerceIn(1, 365) * 86_400L)
-        val recent = reports.filter { it.updatedAt >= cutoff || it.serviceDay >= cutoff }
+        val recent = reports.filter { it.serviceDay >= cutoff }
         var delayed3 = 0
         var delayed5 = 0
         var cancelled = 0
@@ -219,13 +245,7 @@ object JourneyReportText {
                 cancelled++
                 return@forEach
             }
-            val worstSec = report.transit.flatMap { leg ->
-                leg.stops.mapNotNull { stop ->
-                    val p = stop.plannedArrival ?: stop.plannedDeparture
-                    val f = stop.forecastArrival ?: stop.forecastDeparture
-                    if (p == null || f == null) null else f.epochSecond - p.epochSecond
-                }
-            }.maxOrNull()
+            val worstSec = report.transit.flatMap { leg -> leg.stops.flatMap { it.pairedDelaySecondsList() } }.maxOrNull()
             if (worstSec != null) {
                 val mins = (worstSec / 60).toInt()
                 delays += mins.coerceAtLeast(0)
@@ -256,7 +276,8 @@ object JourneyReportText {
         blocks += ReportBlock.Field("Ausfälle gemeldet", "${stats.cancelled}")
         stats.medianDelayMinutes?.let { blocks += ReportBlock.Field("Typische Abweichung (Median)", "+$it Min") }
         blocks += ReportBlock.Heading("Einzelfahrten")
-        reports.sortedByDescending { it.serviceDay }.forEach { report ->
+        val listedCutoff = generatedAt.minusSeconds(365L * 86_400L)
+        reports.filter { it.serviceDay >= listedCutoff }.sortedByDescending { it.serviceDay }.forEach { report ->
             blocks += ReportBlock.LegHeader(
                 "${JourneyReport.day(report.serviceDay)} · ${report.title}",
                 listOfNotNull(

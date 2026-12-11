@@ -50,14 +50,22 @@ object PunctualityStats {
         "${shortName(entry.boardingName)} → ${shortName(entry.targetName)}")
 
     fun routes(entries: List<ArchivedJourney>): List<PunctualityRoute> = entries.map(::route)
-        .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
+        .groupBy { it.key }
+        .entries.sortedByDescending { (_, group) -> group.size }
+        .map { (_, group) -> group.groupingBy { it.label }.eachCount().maxByOrNull { it.value }!!.key.let { label ->
+            PunctualityRoute(group.first().key, label)
+        } }
 
     fun compute(entries: List<ArchivedJourney>, marks: List<ArrivalMark>, from: LocalDate?, to: LocalDate, route: String?): PunctualityResult {
         val chosen = entries.filter { (from == null || !it.day.isBefore(from)) && !it.day.isAfter(to) && (route == null || route(it).key == route) }
         val forecast = chosen.mapNotNull { entry ->
             val exit = entry.ride.exitTargetStop() ?: entry.ride.terminal
-            val planned = exit.arrival ?: exit.departure
-            val estimate = exit.estimatedArrival ?: exit.estimatedDeparture
+            // Arrival-to-arrival first, departure-to-departure only as a pair; never mix kinds
+            // (that would count stop dwell time as delay).
+            val pair = if (exit.arrival != null || exit.estimatedArrival != null) exit.arrival to exit.estimatedArrival
+                else exit.departure to exit.estimatedDeparture
+            val planned = pair.first
+            val estimate = pair.second
             if (planned == null || estimate == null) null else Duration.between(planned, estimate).seconds
         }
         val own = chosen.mapNotNull { entry ->

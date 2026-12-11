@@ -768,7 +768,8 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
                     temporary.delete()
                 }
             }
-            backupState.value = "Gesichert: ${counts["rides"]} Fahrten, ${counts["reports"]} Berichte, ${counts["exports"]} PDFs"
+            backupState.value = "Gesichert: ${counts["rides"]} Fahrten, ${counts["reports"]} Berichte, ${counts["exports"]} PDFs" +
+                if ((counts["legacy"] ?: 0) > 0) ", ${counts["legacy"]} ältere Belege" else ""
         } catch (e: CancellationException) { throw e
         } catch (e: de.luca.mitfahrt.data.backup.BackupException) { backupState.value = e.message
         } catch (_: Exception) { backupState.value = "Die Sicherung konnte nicht geschrieben werden." }
