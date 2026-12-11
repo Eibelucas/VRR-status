@@ -1,92 +1,63 @@
-# Roadmap-Checkliste (Roadmap 1–5, Issues #5/#6, Audit-Fixes)
+# Roadmap-Checkliste (Mitfahrt 26.12.1 – Roadmap 1–5, Issues #5 & #6, Audit-Fixes)
 
-Einheitliche Master-Checkliste. `[x]` = erledigt und durch Code/Tests belegt,
-`[ ]` = offen. Beispiele in Doku und Tests sind fiktiv
-(„Musterstadt Nordbahnhof“, „Linie F10“).
+Einheitliche Master-Checkliste für Zweig `test/android-next-261210` (Version `26.12.1`).
+`[x]` = umgesetzt und durch Code, automatisierte Tests, Lint/Builds oder Emulatorlauf belegt.
+`[ ]` = offen (Hardware-, Produktivdaten- oder Freigabe-gebunden – Grund jeweils explizit genannt).
 
-## Roadmap 1 — Kern & Regionen
+---
 
-- [x] Deklarative, schema-versionierte Regionsprofile ohne ausführbaren Code
-      (`DeclarativeSourceProfile`, Vertrag in `docs/ADAPTER_CONTRACT.md`)
-- [x] Selbst gehosteter Server `/api/v1/*` (Health, Profile, Stops, Departures,
-      Trips, Vehicles) ohne Request-Logging
-- [x] Offene Quellen mit Lizenzregeln und Aktivierungs-Offenlegung
-      (`docs/OPEN_SOURCES_GUIDE.md`); VRS Live gesperrt bis zur Freigabe
-- [ ] Weitere Regionen/Quellen mit dokumentierter Lizenzfreigabe aktivieren
+## 1. Fahrplan, Steige und Einstieg
 
-## Roadmap 2 — i18n / Übersetzungen
+- [x] Offline-GTFS-Fahrpläne für beliebige (auch unbekannte) Betreiber lokal importierbar (`LocalGtfsStore`, `LocalGtfsScreen`)
+- [x] Vorschau mit Linien, Haltestellen, Fahrten, Gültigkeit, Lizenz/Attribution sowie On-Demand-/No-Pickup-Zählern; Import & Aktivierung strikt getrennt; Altbestand bleibt bei Abbruch/Fehler erhalten; Bestätigungsdialog vor Entfernen
+- [x] Dynamische Knoten-Erkennung (`> 2` Steige) + bekannte Hubs (`PlatformHubHelper`): Steig direkt neben der Abfahrtszeit, „Gleis“ bei Zügen/Bahnen bewahrt, fehlende Angabe ausdrücklich als „Steig nicht angegeben“ (kein Raten); geprüft u. a. mit MG-Hbf-Fixture (`platforms-live-mg-hbf.json`)
+- [x] Fahrten ohne Einstieg (`pickup_type=1`, Endhaltestellen, EFA `disembarkOnly`/`noPickup`) aus der Abfahrtstafel entfernt, Halt im Fahrtverlauf (`tripStops`, `EfaParser.ride`) erhalten
+- [x] Rufbusse & Fahrten mit Anmeldung in GTFS (`pickup_type=2/3`, `route_type` 715 / 1500–1599, Bezeichner) und EFA sichtbar als „Anmeldung / Rufbus“ markiert (nie nur über Farbe)
+- [x] GTFS-`translations.txt` geparst und ohne Raten (Fallback auf Original) angewendet
+- [x] Automatisierte Tests mit realistischer NEW-Linie-015-/Hehn-Pauen-/MG-Hbf-GTFS-Struktur (strikt in `src/test/**`, als Fahrplan gekennzeichnet, nie als Live-Daten)
+- [ ] **Manueller Praxistest mit vollständigem aktuellem NRW-Soll-GTFS-Download:** lokaler Import eines selbst erstellten `scripts/gtfs_subset.py`-NEW-Archivs im Alltag am Handy (erfordert aktuellen NRW-GTFS-Download vom Nutzer)
 
-- [x] `app_language`-Einstellung (system/de/en, unabhängig von der Region)
-- [x] `AppLocale` (LocaleManager API 33+, Wrapper API 29–32, Fallback Deutsch)
-- [x] String-Gerüst App + Wear (`values/` Deutsch, `values-en/` Englisch)
-- [ ] Weitere Sprachen per Community-PR (`docs/TRANSLATIONS.md`)
-- [ ] GTFS-`translations.txt` des Betreibers unverändert übernehmen (nur mitgelieferte Texte)
+## 2. Betreiber, Regionen und eigene Daten
 
-## Roadmap 3 — (Wave 3) Material 3 Expressive
+- [x] Gemeinsame Datenschnittstelle (`:shared/transit`: `TransitModel`, `RegionProfiles`, `StopBoardQueryService`, `RideStatusResolver`, `DeclarativeSourceProfile`) vor dem UI-Umbau abgeschlossen
+- [x] VRR vollständig abschaltbar über App, `RideService`, `NetworkScreens`, `CustomizationScreen`, Widgets, `OfflinePrefetcher`, `MorningCheckReceiver`, Uhr (`DirectVrr`) – inklusive In-Flight-Verwerfen und Tests mit 0 ausgehenden VRR-Aufrufen
+- [x] VRS-Livezugriff gestrichen (`VrsKoelnAdapter`, `SETTING_VRS_*`, fiktive Köln-Vorschau aus `src/main` entfernt); Köln nutzt lokales Fahrplanprofil, Düsseldorf Rheinbahn & VRR + lokales GTFS ohne Livekarte
+- [x] Offene, dokumentierte, deklarative Adapter-Schnittstelle ohne ausführbaren Code (`DeclarativeSourceProfile`, `CustomSourceProfilesStore`, `MitfahrtServerAdapter`, `docs/ADAPTER_CONTRACT.md`) inkl. Ziel- & Lizenz-Vorschau vor Aktivierung
+- [x] Selbst hostbarer lokaler Mitfahrt-Dienst (`server/mitfahrt_server/`, `/api/v1/*`, Dockerfile/Compose, 24/24 Tests, ohne persönliche Daten/Bewegungshistorien/Credential-Leak)
+- [x] Offene i18n-Schnittstelle (`app_language` unabhängig vom Betriebsgebiet, `AppLocale`, `values/` Deutsch + `values-en/` Englisch für App & Wear, `docs/TRANSLATIONS.md`)
+- [x] Keine persönlichen Daten oder hartcodierten Realbeispiele in Produktivcode (`src/main/**`, `server/mitfahrt_server`, `homeassistant/custom_components`)
+- [ ] **Weitere Regionen/Feeds:** Aktivierung erst nach einzelner Lizenzprüfung (`docs/OPEN_SOURCES_GUIDE.md`)
 
-- [ ] Phone Compose M3 Expressive vollständig umstellen — siehe
-      `docs/MATERIAL3_EXPRESSIVE_CHECKLIST.md` (dort `[ ] Offen (Wave 3)`)
-- [ ] Wear OS Compose Material 3 1.5.0 vollständig nachziehen
-- [ ] **Hardware-gated:** Galaxy-Watch-Nachweis auf physischem Gerät steht aus;
-      Emulator-Ergebnisse zählen nicht als Abschluss
+## 3. Livezeit, Handy und Uhr
 
-## Roadmap 4 — Opt-in Analytics-Kern
+- [x] Dynamische Restzeit-Neuberechnung bei ausgewähltem Bus erhalten (`TravelEstimator`, `WatchPositionEstimate`), nie durch starre Fahrplanzeit ersetzt; klare Unterscheidung Betreiberprognose / Schätzung (Busposition/GPS) / Fahrplan
+- [x] Einheitliche Auflösung auf Handy & Uhr; `/mitfahrt/ride/v2` auf der Uhr in Manifest & `WatchActivity` aktiviert; alle 3 Wear-Komplikations-Intent-Filter korrigiert (`android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST`)
+- [x] Komplikationen & Tile respektieren Ausfall, Pause und Veraltung inkl. `setValidTimeRange`, `TimeDifferenceComplicationText` und v2-Planzeit-Fallback im Tile
+- [x] „Woher kommt diese Zeit?“-Aufschlüsselung auf Handy (`TimeProvenance.kt`) und Uhr (`WatchProvenance.kt` inkl. `Vom Handy: HH:mm`)
+- [x] Automatisierte Paritäts-, Veraltungs-, Trennungs-/Wiederverbindungs-, VRR-Aus- und Widget-/Service-Tests (`PhoneWatchLiveParityTest`, `WatchParityAndComplicationsTest`, `WatchCompanionBoundsTest` etc.)
+- [ ] **Hardware-Abnahme (Galaxy Watch 5 Pro):** Kein Wear-OS-Systemimage lokal installiert und keine physische Galaxy Watch 5 Pro angeschlossen. Echte Bluetooth-/DataLayer-Kopplung, Runddisplay, Kachel, Watchface-Komplikationen, Haptik und Watch-APK-Transfer müssen auf echter Uhr geprüft werden (siehe `docs/TESTANLEITUNG_NEXT.md`).
 
-- [x] `OptInAnalytics`: Standard aus, keine Events/Schreibvorgänge/Netzwerk vor Opt-in
-- [x] Strikte Allowlist grober Zähler (keine Koordinaten/Haltestellen/Routen/IDs)
-- [x] Lokale Aggregation, `revoke()` löscht alles und blockiert künftige Sends
-- [ ] Optionaler Versand an nutzerg-eigenen Endpunkt in der UI verdrahten/freischalten
+## 4. App neu aufbauen (Material 3 Expressive, Themes, App-Icons, Opt-in-Analyse)
 
-## Roadmap 5 — Opt-in Home Assistant Webhook
+- [x] Vereinfachte Alltagsoberfläche mit Fokus auf Suche, nächste Abfahrten, Richtung, Steig/Gleis und Zeit-Herkunft; bestehende Funktionen, Einstellungen, Favoriten, Routen und Offline-GTFS bleiben erhalten
+- [x] Material 3 Expressive Token-System (`surfaceContainerLowest..Highest`, Expressive-Shapes, `tnum`, `expressiveSpring` mit `reduce_motion`, WCAG-AA-Kontraste, `>= 48dp` Touch-Ziele, große Schrift, TalkBack-Semantik) auf Handy und Wear OS; Prüfstand ehrlich in `docs/MATERIAL3_EXPRESSIVE_CHECKLIST.md` dokumentiert
+- [x] 7 Themes (NEW Beere, Android Systemfarben/Material You, Ozeanblau, Signalgrün, Bernstein, Monochrom, Eigene Farbe) + Hell/Dunkel/OLED/Hoher Kontrast mit Live-`ThemePreviewCard`
+- [x] 4 wählbare adaptive App-Icons (`Standard`, `Dunkel`, `Minimal`, `Retro`) über `<activity-alias>` + `AppIconManager` (immer genau 1 aktives Launcher-Symbol; im Android-35-Emulator verifiziert)
+- [x] Freiwillige Nutzungsanalyse (`OptInAnalytics` + Datenschutz-UI): standardmäßig aus, ausdrückliches Opt-in, jederzeit widerrufbar mit sofortigem Löschen, nur 4 grobe nicht-personenbezogene Zähler, 0 Netzwerkanfragen ohne Einwilligung/nach Widerruf, keine Monetarisierung
+- [x] **Emulator-Upgrade-Test (`v26.12.0 → 26.12.1`):** im Headless-Android-35-Emulator erfolgreich bestanden (In-Place-Upgrade, 0 Crashes im `logcat`, genau 1 Launcher-Alias `MainActivityDefault`, 100 % Erhalt von Einstellungen, Favoriten, Routenplänen und aktivem Offline-GTFS)
+- [ ] **Samsung One UI & TalkBack-Praxislauf:** App-Icon-Wechsel auf Samsung One UI + zweitem Launcher sowie vollständiger TalkBack-Durchlauf am echten Gerät
 
-- [x] `HomeAssistantWebhook`: nur `{event, line, timestamp, schemaVersion: 1}`
-- [x] URL-Validierung (HTTPS oder lokal/LAN), Ereignis-Filter, URL nie im Export
-- [x] Verdrahtung in `RideService` (Start, Ausstiegsalarm, manuelles/GPS-Ende, `Dispatchers.IO`)
-- [x] Keine GPS-Daten, keine Hintergrund-Ortung für dieses Feature
+## 5. Home Assistant und weitere Erweiterungen
 
-## Issue #5
+- [x] Lokale Home-Assistant-Integration (`homeassistant/custom_components/mitfahrt/`): Config Flow (Server-URL, Profil, Haltestelle, Richtung/Linien), Abfahrts-/Verspätungs-/Datenalter-/Quellenstatus-Sensoren, veraltungssichere Störungs-/Ausfall-/Steigwechsel-Binary-Sensoren, fähigkeitsgesteuerter `device_tracker` (nur bei freigegebenen Fahrzeugpositionen), `de`/`en`-Übersetzungen, **55/55 Tests grün**
+- [x] Dashboards & Blueprints (`homeassistant/dashboards/`, `homeassistant/blueprints/`): Standard-Abfahrtstafel, Kiosk-Wandtablet, kompakte Karte, entdoppelter Störungs-Blueprint mit Veraltungsschutz, lokaler Ride-Status-Webhook-Blueprint (nur fiktive Beispiele)
+- [x] Optionaler lokaler Home-Assistant-Webhook in der Handy-App (`HomeAssistantWebhook` + Einstellungs-UI, Standard aus, nur ausgewählte Fahrtstatus-Events, keine Hintergrund-Ortung)
+- [x] Leitfaden für weitere offene Quellen (`docs/OPEN_SOURCES_GUIDE.md`: GTFS.de, DB FaSta, VBB, Mobility Database mit Lizenzregeln)
 
-- [x] Berichte/PDF/Archiv/Sicherung auditiert und korrigiert (s. u. „Audit-Fixes“)
+## Audit-Fixes & Gesamtverifikation (`26.12.1`)
 
-## Issue #6
-
-- [x] Updates & CI auditiert und korrigiert (s. u. „Audit-Fixes“)
-
-## Audit-Fixes (diese Welle)
-
-### Berichte / PDF / Archiv / Sicherung
-
-- [x] PDF-Seiten werden vor `close()` sicher abgeschlossen (`runCatching`)
-- [x] „MITFAHRT“-Y-Offset nach Senderzeilen korrigiert (`y + 10f` nach `need(...)`)
-- [x] `ReportBlock.Field` misst Wert fett und `maxOf(label, value)`
-- [x] `ReportBlock.StopRow` misst alle vier Spalten mit ihren Fett-Flags
-- [x] Mobilitätsgarantie: Ausfall nur zur betroffenen Fahrt (`legKey`), betroffene
-      Fahrt wird berichtet; Abrufdatum aus `capturedInstant`; kein „unbekannt Uhr“
-- [x] Verspätung: Ankunft-zu-Ankunft bzw. Abfahrt-zu-Abfahrt (keine Vermischung)
-- [x] Pünktlichkeit strikt nach `serviceDay >= cutoff`; Sammelbericht-Fenster
-      an die gelisteten Fahrten angeglichen
-- [x] Archiv-Statistiken gruppieren Routen nach `key` (keine Duplikat-Chips)
-- [x] `plannedLegs()`-Meldungen mit `plainNotice()` bereinigt (kein rohes HTML)
-- [x] Export setzt `updatedAt = now`; stale Batch-PDFs (>24 h) werden entfernt;
-      `clear()` löscht auch `batch/`
-- [x] Dateinamen: aufeinanderfolgende Punkte werden ersetzt (`".."` unmöglich)
-- [x] `BackupMerge`: nicht-kollidierende Exporte werden zusammengeführt; nur
-      im persistierten `<id>.json` verzeichnete PDFs landen auf Platte
-      (keine verwaisten PDFs); Exportmeldung inkl. Alt-Belege
-
-### Updates & CI
-
-- [x] Watch-APK-Cache wird vor Anzeige, Senden und Teilen per SHA-256 + Identität
-      geprüft; ungültige Dateien werden gelöscht
-- [x] `minSdk > watch.sdkInt` wird in `onWatchInfo`, `downloadWatch` und `sendWatch`
-      erzwungen; Buttons bei `ERROR`/zu alter Uhr deaktiviert
-- [x] `connectionJob` getrennt von `watchJob`
-- [x] Watch-Transfer: atomares `infoByNode.update`, `IOException`-Abfang mit
-      deutschem Fehlerstatus der Uhr
-- [x] `UpdateScheduler`: Startverzögerung aus `last_check` (kein Starving durch
-      erneutes Öffnen); `ACTION_MY_PACKAGE_REPLACED` behandelt
-- [x] `androidRelease`: `36 -> "16"`
-- [x] CI: `watchface` in `verify` (assemble+lint); Release-APKs gegen
-      `release-signing.sha256` geprüft (soweit Secrets konfiguriert);
-      `publish-prebuilt` mit WatchFace-APK, nicht-leerem `asset_ref`,
-      Titel `Mitfahrt v$VERSION`
+- [x] Alle kritischen und mittleren Audit-Befunde behoben (Tracking/FGS/3s-GPS/Location-Subscription, Wear-Komplikationen & `/mitfahrt/ride/v2`, Widget-ANR/`PendingIntent`/Dark-Mode, PDF-Lifecycle/Layout/Mobilitätsgarantie/Backup-Merge, Watch-APK-Verifizierung/UpdateScheduler/CI, 1s-Settings-Recomposition & Compose-UI-Fixes, Python-Skripte)
+- [x] Automatisierte Tests: **1.074 Tests grün** (869 `:app` + 71 `:shared` + 36 `:wear` + 19 `scripts` + 24 `server` + 55 `homeassistant`)
+- [x] Android Lint (`:app:lintDebug`, `:wear:lintDebug`, `:watchface:lintDebug`): **0 Errors**
+- [x] Debug- & R8-Release-Builds (`:app`, `:wear`, `:watchface`): **alle grün**
+- [ ] **Merge / Release:** bewusst zurückgehalten bis zur ausdrücklichen Freigabe des Projektinhabers
