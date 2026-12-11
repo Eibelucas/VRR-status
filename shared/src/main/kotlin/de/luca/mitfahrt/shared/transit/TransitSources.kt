@@ -14,18 +14,14 @@ object TransitSources {
     const val LOCAL_GTFS_IMPORT_ID = "local-gtfs-import"
     const val LOCAL_GTFS_KOELN_ID = "local-gtfs-koeln"
     const val LOCAL_GTFS_DUESSELDORF_ID = "local-gtfs-duesseldorf"
-    const val VRS_REALTIME_ID = "vrs-realtime"
-    const val KVB_INFRASTRUCTURE_ID = "kvb-infrastructure"
     const val RHEINBAHN_OPERATOR_ID = "rheinbahn-operator"
     const val DEVICE_LOCATION_ID = "device-location"
     const val DEMO_ID = "demo"
 
     const val SETTING_VRR_ENABLED = "source_vrr_enabled"
     const val SETTING_REGION_ID = "region_profile_id"
-    const val SETTING_VRS_TRIAS_ENDPOINT = "vrs_trias_endpoint"
-    const val SETTING_VRS_REQUESTOR_REF = "vrs_requestor_ref"
 
-    fun vrrEfa(regionId: String = "mg"): SourceDescriptor = SourceDescriptor(
+    fun vrrEfa(regionId: String = "de-mg"): SourceDescriptor = SourceDescriptor(
         id = VRR_EFA_ID,
         displayName = "VRR live",
         regionId = regionId,
@@ -39,7 +35,7 @@ object TransitSources {
         )
     )
 
-    fun newVehicles(regionId: String = "mg"): SourceDescriptor = SourceDescriptor(
+    fun newVehicles(regionId: String = "de-mg"): SourceDescriptor = SourceDescriptor(
         id = NEW_VEHICLES_ID,
         displayName = "NEW-Fahrzeugdaten",
         regionId = regionId,
@@ -48,9 +44,22 @@ object TransitSources {
         capabilities = setOf(SourceCapability.VEHICLE_POSITIONS)
     )
 
-    fun localOfflineTimetable(regionId: String = "mg"): SourceDescriptor = SourceDescriptor(
+    fun localOfflineTimetable(regionId: String = "de-mg"): SourceDescriptor = SourceDescriptor(
         id = LOCAL_OFFLINE_TIMETABLE_ID,
         displayName = "Lokaler Fahrplan",
+        regionId = regionId,
+        operatorId = null,
+        kind = SourceKind.LOCAL_SCHEDULE,
+        capabilities = setOf(SourceCapability.STOPS_AND_SCHEDULE)
+    )
+
+    fun localGtfs(
+        sourceId: String = LOCAL_GTFS_IMPORT_ID,
+        regionId: String = "local-only",
+        displayName: String = "Lokaler GTFS-Fahrplan"
+    ): SourceDescriptor = SourceDescriptor(
+        id = sourceId,
+        displayName = displayName,
         regionId = regionId,
         operatorId = null,
         kind = SourceKind.LOCAL_SCHEDULE,
@@ -60,16 +69,9 @@ object TransitSources {
     fun localGtfsImport(
         regionId: String = "local-only",
         displayName: String = "Lokaler GTFS-Fahrplan"
-    ): SourceDescriptor = SourceDescriptor(
-        id = LOCAL_GTFS_IMPORT_ID,
-        displayName = displayName,
-        regionId = regionId,
-        operatorId = null,
-        kind = SourceKind.LOCAL_SCHEDULE,
-        capabilities = setOf(SourceCapability.STOPS_AND_SCHEDULE)
-    )
+    ): SourceDescriptor = localGtfs(LOCAL_GTFS_IMPORT_ID, regionId, displayName)
 
-    fun deviceLocation(regionId: String = "mg"): SourceDescriptor = SourceDescriptor(
+    fun deviceLocation(regionId: String = "de-mg"): SourceDescriptor = SourceDescriptor(
         id = DEVICE_LOCATION_ID,
         displayName = "Handy-Standort",
         regionId = regionId,

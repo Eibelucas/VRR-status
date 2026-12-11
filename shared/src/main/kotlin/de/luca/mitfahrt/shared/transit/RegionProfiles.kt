@@ -91,52 +91,21 @@ object BuiltInRegionProfiles {
 
     val KOELN = RegionProfile(
         id = "de-k",
-        displayName = "Köln (KVB & VRS)",
+        displayName = "Köln (lokaler Fahrplan)",
         cityLabel = "Köln",
         sources = listOf(
             SourceProfileEntry(
-                descriptor = SourceDescriptor(
-                    id = TransitSources.VRS_REALTIME_ID,
-                    displayName = "VRS Soll/Ist (Testdaten)",
+                descriptor = TransitSources.localGtfs(
+                    sourceId = TransitSources.LOCAL_GTFS_KOELN_ID,
                     regionId = "de-k",
-                    operatorId = null,
-                    kind = SourceKind.FEDERATION_REALTIME,
-                    capabilities = setOf(
-                        SourceCapability.STOPS_AND_SCHEDULE,
-                        SourceCapability.PREDICTIONS,
-                        SourceCapability.CANCELLATIONS
-                    )
-                ),
-                connectionMode = ProfileConnectionMode.FICTIONAL_PREVIEW_NOT_LIVE,
-                notes = "VRS noch nicht produktiv angebunden; keine Fahrzeugpositionen."
-            ),
-            SourceProfileEntry(
-                descriptor = SourceDescriptor(
-                    id = TransitSources.KVB_INFRASTRUCTURE_ID,
-                    displayName = "KVB Hinweise (Nutzungsrechte offen)",
-                    regionId = "de-k",
-                    operatorId = "kvb",
-                    kind = SourceKind.OPERATOR_REALTIME,
-                    capabilities = emptySet()
-                ),
-                connectionMode = ProfileConnectionMode.FICTIONAL_PREVIEW_NOT_LIVE,
-                notes = "KVB-Livefeed und Nutzungsrechte offen."
-            ),
-            SourceProfileEntry(
-                descriptor = SourceDescriptor(
-                    id = TransitSources.LOCAL_GTFS_KOELN_ID,
-                    displayName = "Lokaler Fahrplan Köln (GTFS/Offline)",
-                    regionId = "de-k",
-                    operatorId = null,
-                    kind = SourceKind.LOCAL_SCHEDULE,
-                    capabilities = setOf(SourceCapability.STOPS_AND_SCHEDULE)
+                    displayName = "Lokaler Fahrplan Köln (GTFS/Offline)"
                 ),
                 connectionMode = ProfileConnectionMode.LOCAL_SCHEDULE_ONLY,
-                notes = "Lokale Fahrplandaten ohne VRR-Rückfall."
+                notes = "Nur importierter lokaler GTFS-Fahrplan ohne Live-Prognose; keine Fahrzeugpositionen."
             )
         ),
-        predictionPriority = listOf(TransitSources.VRS_REALTIME_ID),
-        schedulePriority = listOf(TransitSources.VRS_REALTIME_ID, TransitSources.LOCAL_GTFS_KOELN_ID),
+        predictionPriority = emptyList(),
+        schedulePriority = listOf(TransitSources.LOCAL_GTFS_KOELN_ID),
         vehiclePositionPriority = emptyList()
     )
 

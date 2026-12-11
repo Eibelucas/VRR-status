@@ -58,20 +58,6 @@ data class SettingDefinition(
                     .distinct().joinToString(",")
                 "report_fields" -> (text.split(',').map(String::trim).filter { it in listOf("line", "route", "date", "operator_times", "own_arrival", "sources") } + "sources")
                     .distinct().joinToString(",")
-                TransitSources.SETTING_VRS_TRIAS_ENDPOINT -> when {
-                    text.isEmpty() -> ""
-                    text.length <= 512 &&
-                        !text.any { it.isWhitespace() || it.isISOControl() } &&
-                        text.startsWith("https://", ignoreCase = true) &&
-                        text.length > 8 -> text
-                    else -> null
-                }
-                TransitSources.SETTING_VRS_REQUESTOR_REF -> when {
-                    text.isEmpty() -> ""
-                    text.length <= 128 &&
-                        !text.any { it.isWhitespace() || it.isISOControl() || it in "<>&\"'" } -> text
-                    else -> null
-                }
                 else -> if (key.startsWith("tpl_")) TextTemplates.clean(text, TextTemplates.slots.firstOrNull { it.key == key }?.maxLength ?: 120) else text
             }
         }
@@ -115,7 +101,7 @@ object SettingsCatalog {
         c("trip_walk_speed", "Gehgeschwindigkeit", "trip", "normal", "slow" to "Langsam", "normal" to "Normal", "fast" to "Schnell"),
         n("trip_walking_speed", "Eigene Gehgeschwindigkeit in cm/s", "trip", 0, 0..220, true, "0 verwendet die Stufe oben. Eigene Werte ab 50 cm/s."),
         n("trip_transfer_buffer", "Extra Zeit beim Umsteigen", "trip", 0, 0..20, hint = "Minuten zusätzlich zum Fußweg."),
-        t("trip_preferred_lines", "Wunschlinien", "trip", hint = "Zum Beispiel 017, 025 oder RE8."),
+        t("trip_preferred_lines", "Wunschlinien", "trip", hint = "Liniennummern durch Kommas getrennt eintragen."),
         t("trip_excluded_stops", "Haltestellen bei der Suche meiden", "trip"),
         t("line_route_colors", "Eigene Linienfarben", "appearance"),
         c("trip_max_walk", "Fußweg zur Haltestelle höchstens", "trip", "default", "default" to "Wie VRR", "5" to "5 Min", "10" to "10 Min", "15" to "15 Min", "20" to "20 Min", "30" to "30 Min"),
@@ -144,7 +130,7 @@ object SettingsCatalog {
         c("delay_display", "Verspätung anzeigen", "live", "minutes", "minutes" to "+ Minuten", "times" to "Plan & Prognose"),
         b("live_only", "Abfahrten ohne Live-Zeit ausblenden", "live", false),
         b("show_cancelled", "Ausgefallene Fahrten anzeigen", "live", true),
-        t("line_allow", "Erlaubte Linien", "live", hint = "Linien durch Kommas trennen, z. B. 007, 017."),
+        t("line_allow", "Erlaubte Linien", "live", hint = "Liniennummern durch Kommas trennen."),
         t("line_block", "Ausgeblendete Linien", "live", hint = "Linien durch Kommas trennen."),
         c("transport_filter", "Verkehrsmittel", "live", "all", "all" to "Alle", "bus" to "Bus", "rail" to "Bahn"),
         c("data_detail", "Quellenanzeige", "live", "compact", "compact" to "Kompakt", "full" to "Ausführlich", advanced = true),
@@ -194,22 +180,6 @@ object SettingsCatalog {
             "live",
             BuiltInRegionProfiles.MOENCHENGLADBACH.id,
             *BuiltInRegionProfiles.all.map { it.id to it.displayName }.toTypedArray()
-        ),
-        t(
-            TransitSources.SETTING_VRS_TRIAS_ENDPOINT,
-            "VRS TRIAS-Endpunkt (optional)",
-            "live",
-            "",
-            advanced = true,
-            hint = "Nur nach eigener VRS-OpenService-Freigabe (api@vrs.de) als https://-URL eintragen. Bleibt leer für Testdaten/Offline."
-        ),
-        t(
-            TransitSources.SETTING_VRS_REQUESTOR_REF,
-            "VRS RequestorRef / Zugangskennung (optional)",
-            "live",
-            "",
-            advanced = true,
-            hint = "Persönliche Kennung aus der VRS-Nutzungsvereinbarung. Wird niemals im Repository hinterlegt."
         ),
         c("alert_target", "Vibration auf", "alerts", "both", "phone" to "Handy", "watch" to "Watch", "both" to "Beiden Geräten", "auto" to "Watch, wenn verbunden"),
         c("vibration_arrival", "Vibration: Bus kommt", "alerts", "double", "short" to "Kurz", "double" to "Zweimal", "long" to "Lang", "off" to "Aus", advanced = true),
@@ -426,7 +396,11 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
     }
     fun exportSettings(includePersonal: Boolean = false): String {
         val old = read()
-        val excluded = if (includePersonal) emptySet() else setOf("report_name", "report_class", "report_note")
+        // Legacy credential keys are always stripped, even if an older install still carries them.
+        val credentialKeys = setOf("vrs_requestor_ref", "vrs_trias_endpoint")
+        val excluded = credentialKeys + if (includePersonal) emptySet() else setOf(
+            "report_name", "report_class", "report_note"
+        )
         return AppSettingsCodec.encode(rawBase() - excluded, old.profiles.map { it.copy(values = it.values - excluded) },
             "base", emptyList(), old.advanced)
     }
@@ -475,20 +449,3 @@ fun AppSettings.toSourcePolicy(): SourcePolicy = regionProfile().toPolicy(
 
 /** True only if the active region profile and user settings include an enabled vehicle-position source. */
 fun AppSettings.liveMapAllowed(): Boolean = regionProfile().liveMapAllowed(toSourcePolicy())
-
-/** Local user configuration for the VRS OpenService TRIAS interface (no embedded keys). */
-data class VrsOpenServiceConfig(
-    val endpointUrl: String = "",
-    val requestorRef: String = ""
-) {
-    val isConfigured: Boolean
-        get() = endpointUrl.startsWith("https://", ignoreCase = true) &&
-            endpointUrl.length > 8 &&
-            requestorRef.isNotBlank()
-}
-
-/** Reads optional user-supplied VRS OpenService TRIAS credentials from [AppSettings]. */
-fun AppSettings.vrsOpenServiceConfig(): VrsOpenServiceConfig = VrsOpenServiceConfig(
-    endpointUrl = string(TransitSources.SETTING_VRS_TRIAS_ENDPOINT, "").trim(),
-    requestorRef = string(TransitSources.SETTING_VRS_REQUESTOR_REF, "").trim()
-)

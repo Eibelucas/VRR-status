@@ -179,41 +179,40 @@ class RegionProfilesAndStopBoardTest {
     }
 
     @Test
-    fun koeln_kvbAndVrs_usesFictionalPreviewMarksNotLiveAndHidesLiveMapWithoutVrrFallback() = runSuspend {
+    fun koeln_isLocalGtfsOnly_ignoresVrrAndUnregisteredSourcesWithoutFallback() = runSuspend {
         val koeln = BuiltInRegionProfiles.KOELN
-        val vrsDesc = koeln.entryFor(TransitSources.VRS_REALTIME_ID)!!.descriptor
+        val localDesc = koeln.entryFor(TransitSources.LOCAL_GTFS_KOELN_ID)!!.descriptor
         val mgVrrAdapter = CountingAdapter(descriptor = TransitSources.vrrEfa(BuiltInRegionProfiles.MOENCHENGLADBACH.id))
         val vrrKoelnImpostor = CountingAdapter(descriptor = TransitSources.vrrEfa(koeln.id))
 
-        val vrsFictional = CountingAdapter(
-            descriptor = vrsDesc,
+        val localAdapter = CountingAdapter(
+            descriptor = localDesc,
             departures = listOf(
                 AdapterStopDeparture(
-                    tripKey = ScopedTripId(koeln.id, vrsDesc.id, "T18", "trip-k-1", serviceDate),
+                    tripKey = ScopedTripId(koeln.id, localDesc.id, "T18", "trip-k-1", serviceDate),
                     line = "T18",
                     destination = "Test-Dom Köln",
                     stopId = "test:k:200",
                     stopName = "Test-Bahnhof Köln",
                     platform = "B",
-                    schedule = ScheduledStopTime(null, now.plusSeconds(300), "B", DataProvenance(vrsDesc, now, now)),
-                    prediction = StopPrediction(StopEventKind.DEPARTURE, now.plusSeconds(360), "B", provenance = DataProvenance(vrsDesc, now, now)),
-                    originStatus = DataOriginStatus.FICTIONAL_NOT_LIVE
+                    schedule = ScheduledStopTime(null, now.plusSeconds(300), "B", DataProvenance(localDesc, now, now)),
+                    originStatus = DataOriginStatus.SCHEDULE_ONLY
                 )
             )
         )
 
-        val service = StopBoardQueryService(koeln, listOf(vrsFictional, mgVrrAdapter, vrrKoelnImpostor))
+        val service = StopBoardQueryService(koeln, listOf(localAdapter, mgVrrAdapter, vrrKoelnImpostor))
         val board = service.queryStopBoard("test:k:200", "Test-Bahnhof Köln", now)
 
         assertEquals(0, mgVrrAdapter.departureCalls.get())
         assertEquals(0, vrrKoelnImpostor.departureCalls.get())
+        assertEquals(1, localAdapter.departureCalls.get())
         assertFalse(board.liveMapVisible)
-        assertEquals(CapabilityAvailability.AVAILABLE, board.liveCapability)
+        assertEquals(CapabilityAvailability.UNSUPPORTED_BY_REGION, board.liveCapability)
         assertEquals(1, board.departures.size)
 
         val entry = board.departures.single()
-        assertTrue(entry.isFictionalNotLive)
-        assertEquals(DataOriginStatus.FICTIONAL_NOT_LIVE, entry.originStatus)
+        assertEquals(DataOriginStatus.SCHEDULE_ONLY, entry.originStatus)
         assertEquals(FeatureVisibility.HIDDEN_UNSUPPORTED, entry.status.vehiclePosition.featureVisibility)
     }
 

@@ -11,7 +11,6 @@ import de.luca.mitfahrt.data.OfflineDeparture
 import de.luca.mitfahrt.data.Stop
 import de.luca.mitfahrt.data.VrrClient
 import de.luca.mitfahrt.data.VrrStopBoardAdapter
-import de.luca.mitfahrt.data.VrsKoelnAdapter
 import de.luca.mitfahrt.data.gtfs.GtfsLocalAdapter
 import de.luca.mitfahrt.data.liveMapAllowed
 import de.luca.mitfahrt.data.regionProfile
@@ -62,7 +61,33 @@ class RideViewModelRegionTest {
     }
 
     @Test
-    fun `switching region to koeln clears previous search, uses koeln service, hides live map, and blocks choose preview`() {
+    fun `switching region to koeln uses local timetable only, hides live map, and performs zero VRR calls`() {
+        val koelnStop = Stop("de:05315:test-dom", "Test-Köln Dom/Hbf")
+        // Köln is served by the locally imported GTFS timetable (schedule-only, no live calls).
+        app.localGtfs.clear()
+        val berlin = OfflineBoards.zone
+        val baseDay = now.atZone(berlin).toLocalDate()
+        val serviceDay = baseDay
+        fun gtfsClock(totalMinutes: Int): String =
+            "%02d:%02d:00".format(totalMinutes / 60, totalMinutes % 60)
+        val depMinutes = now.atZone(berlin).toLocalTime().let { it.hour * 60 + it.minute } + 9
+        val depTime = gtfsClock(depMinutes)
+        val endTime = gtfsClock(depMinutes + 5)
+        fun gtfsDate(day: java.time.LocalDate) = "%04d%02d%02d".format(day.year, day.monthValue, day.dayOfMonth)
+        val baos = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(baos).use { zip ->
+            mapOf(
+                "stops.txt" to "stop_id,stop_name,platform_code\nde:05315:test-dom,Test-Köln Dom/Hbf,3\nde:05315:test-end,Test-Endpunkt,\n",
+                "routes.txt" to "route_id,route_short_name,route_type\nR18,18,0\n",
+                "calendar_dates.txt" to "service_id,date,exception_type\nSVC,${gtfsDate(serviceDay)},1\nSVC,${gtfsDate(serviceDay.plusDays(1))},1\n",
+                "trips.txt" to "route_id,service_id,trip_id,trip_headsign\nR18,SVC,KT1,Test-Thielenbruch\n",
+                "stop_times.txt" to "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nKT1,$depTime,$depTime,de:05315:test-dom,1\nKT1,$endTime,$endTime,de:05315:test-end,2\n"
+            ).forEach { (name, text) ->
+                zip.putNextEntry(java.util.zip.ZipEntry(name)); zip.write(text.toByteArray(Charsets.UTF_8)); zip.closeEntry()
+            }
+        }
+        app.localGtfs.importZip(baos.toByteArray().inputStream(), "koeln-test.zip", now.minusSeconds(600))
+
         val vrrCalls = AtomicInteger(0)
         val countingVrr = VrrClient(
             isEnabled = { true },
@@ -72,7 +97,7 @@ class RideViewModelRegionTest {
             }
         )
         app.stopBoardServiceOverride = { settings ->
-            buildTestService(settings, countingVrr, app.offlineBoards, emptyList())
+            buildTestService(settings, countingVrr, app.offlineBoards, listOf(koelnStop))
         }
 
         val vm = RideViewModel(app)
@@ -86,24 +111,21 @@ class RideViewModelRegionTest {
         vm.search()
         awaitCondition { !vm.search.value.loading && vm.search.value.searched }
 
-        val domStop = vm.search.value.stops.firstOrNull { it.stopIdOrId == "de:05315:test-dom" }
-        assertNotNull("Expected Köln preview stop in search results", domStop)
+        assertEquals(listOf(koelnStop.id), vm.search.value.stops.map { it.id })
         assertEquals(0, vrrCalls.get())
 
-        vm.selectStop(domStop!!, recordVisit = false)
+        vm.selectStop(koelnStop, recordVisit = false)
         awaitCondition { !vm.search.value.loading && vm.search.value.resolvedBoard != null }
 
         val state = vm.search.value
         assertEquals(BuiltInRegionProfiles.KOELN.id, state.regionId)
         assertNotNull(state.resolvedBoard)
         assertFalse(state.resolvedBoard!!.liveMapVisible)
-        assertTrue(state.resolvedBoard!!.departures.all { it.isFictionalNotLive })
-        assertTrue(state.boardNotice?.contains("Testdaten") == true)
-        assertEquals(0, vrrCalls.get())
-
-        // Tapping a fictional preview departure must explain why accompanying isn't live without calling VRR.
-        vm.choose(state.departures.first())
-        assertTrue(vm.actionMessage.value?.contains("Testdaten") == true)
+        assertEquals(1, state.resolvedBoard!!.departures.size)
+        assertEquals(
+            ResolvedTimeState.SCHEDULE_ONLY,
+            state.resolvedBoard!!.departures.single().status.time.state
+        )
         assertEquals(0, vrrCalls.get())
     }
 
@@ -198,7 +220,7 @@ class RideViewModelRegionTest {
     }
 
     @Test
-    fun `default application stopBoardService in koeln emits zero fictional departures and zero VRR or VRS calls`() = kotlinx.coroutines.runBlocking {
+    fun `default application stopBoardService in koeln emits zero fictional departures and zero VRR calls`() = kotlinx.coroutines.runBlocking {
         app.stopBoardServiceOverride = null
         val koelnSettings = AppSettings(
             mapOf(
@@ -227,14 +249,16 @@ class RideViewModelRegionTest {
             profile.entryFor(TransitSources.VRR_EFA_ID)?.let { entry ->
                 add(VrrStopBoardAdapter(vrr, entry.descriptor))
             }
-            profile.entryFor(TransitSources.VRS_REALTIME_ID)?.let { entry ->
-                add(VrsKoelnAdapter(entry.descriptor))
-            }
             profile.sources
                 .filter { it.descriptor.kind == SourceKind.LOCAL_SCHEDULE }
                 .forEach { entry ->
-                    if (entry.descriptor.id == TransitSources.LOCAL_GTFS_IMPORT_ID) {
-                        add(GtfsLocalAdapter(app.localGtfs, entry.descriptor.regionId))
+                    if (entry.descriptor.id in setOf(
+                            TransitSources.LOCAL_GTFS_IMPORT_ID,
+                            TransitSources.LOCAL_GTFS_KOELN_ID,
+                            TransitSources.LOCAL_GTFS_DUESSELDORF_ID
+                        )
+                    ) {
+                        add(GtfsLocalAdapter(app.localGtfs, entry.descriptor.regionId, entry.descriptor))
                     } else {
                         add(LocalOfflineBoardAdapter(boards, entry.descriptor) { localStops })
                     }

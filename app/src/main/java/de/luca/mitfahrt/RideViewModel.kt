@@ -306,14 +306,11 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             if (message != null) { actionState.value = message; app.archive.clearError() }
         } }
         var lastRegionId = settingsStore.current().regionProfile().id
-        var lastVrsConfig = settingsStore.current().vrsOpenServiceConfig()
         viewModelScope.launch {
             settingsStore.state.collect { config ->
                 val currentRegionId = config.regionProfile().id
-                val currentVrsConfig = config.vrsOpenServiceConfig()
-                if (currentRegionId != lastRegionId || currentVrsConfig != lastVrsConfig) {
+                if (currentRegionId != lastRegionId) {
                     lastRegionId = currentRegionId
-                    lastVrsConfig = currentVrsConfig
                     queryJob?.cancel(); job?.cancel()
                     nearbyJob?.cancel(); boardsJob?.cancel(); plannedJob?.cancel()
                     alternativeJob?.cancel(); companionNextJob?.cancel()
@@ -1079,11 +1076,11 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         if (departure.cancelled) return
         val active = settingsStore.current()
         val hasFictionalBoard = mutable.value.resolvedBoard?.departures?.any { it.isFictionalNotLive } == true
-        if (hasFictionalBoard || departure.lineId.startsWith("vrs-test:")) {
+        if (hasFictionalBoard) {
             actionState.value = "Testdaten (nicht live) können nicht als echte Fahrt begleitet werden."
             return
         }
-        if (!regionUsesVrr(active) || !active.vrrEnabled() || departure.lineId.startsWith("offline:") || departure.lineId.startsWith("vrs:")) {
+        if (!regionUsesVrr(active) || !active.vrrEnabled() || departure.lineId.startsWith("offline:")) {
             actionState.value = "Fahrtbegleitung ist für diese Datenquelle noch nicht verfügbar."
             return
         }
@@ -1242,16 +1239,12 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         val dateFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy")
         val gtfsMeta = if (regionId == BuiltInRegionProfiles.LOCAL_ONLY.id) app.localGtfs.currentMetadata() else null
         return when {
-            TransitSources.VRS_REALTIME_ID in board.unavailableSourceIds && board.departures.isNotEmpty() ->
-                "VRS-Echtzeit gerade nicht erreichbar – Anzeige nutzt lokalen Fahrplan."
             TransitSources.VRR_EFA_ID in board.unavailableSourceIds && board.departures.isNotEmpty() ->
                 "VRR gerade nicht erreichbar – Anzeige nutzt lokalen Fahrplan."
             board.departures.any { it.isFictionalNotLive } ->
                 "Testdaten – nicht live."
             regionId == BuiltInRegionProfiles.LOCAL_ONLY.id && gtfsMeta != null && board.departures.isNotEmpty() ->
                 "${gtfsMeta.sourceDisplayName} · gültig ${dateFmt.format(gtfsMeta.validFrom)}–${dateFmt.format(gtfsMeta.validTo)} · nur Planzeiten, keine Netzanfragen."
-            regionId == BuiltInRegionProfiles.KOELN.id && !board.liveMapVisible && board.departures.isNotEmpty() ->
-                "Köln: Keine Live-Fahrzeugpositionen verfügbar – Livekarte ausgeblendet."
             else -> null
         }
     }
@@ -1262,8 +1255,6 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         val gtfsMeta = if (profile.id == BuiltInRegionProfiles.LOCAL_ONLY.id) app.localGtfs.currentMetadata() else null
         val now = board.evaluatedAt
         return when {
-            profile.id == BuiltInRegionProfiles.KOELN.id && TransitSources.VRS_REALTIME_ID in board.unavailableSourceIds ->
-                "VRS ist gerade nicht erreichbar und es ist kein lokaler Fahrplan gespeichert."
             regionUsesVrr(settings) && !settings.vrrEnabled() ->
                 "VRR ist deaktiviert. Kein lokaler Fahrplan vorhanden."
             profile.id == BuiltInRegionProfiles.LOCAL_ONLY.id && gtfsMeta != null && gtfsMeta.isExpired(now) ->

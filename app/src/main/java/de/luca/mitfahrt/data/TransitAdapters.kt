@@ -105,7 +105,10 @@ class VrrStopBoardAdapter(
                 null
             },
             vehicleObservation = null,
-            originStatus = DataOriginStatus.LIVE_OPERATIONAL
+            originStatus = DataOriginStatus.LIVE_OPERATIONAL,
+            bookingRequired = bookingRequired || pickupMode.bookingRequired,
+            pickupMode = pickupMode,
+            platformCount = platformCount
         )
     }
 }
@@ -146,13 +149,25 @@ class LocalOfflineBoardAdapter(
         now: Instant
     ): List<AdapterStopDeparture> {
         val day = now.atZone(OfflineBoards.zone).toLocalDate()
-        val board = offlineBoards.getById(stopId, day) ?: return emptyList()
+        // Overnight lookahead: tomorrow's board covers early-morning departures of the next
+        // service day; `asDepartures` drops rows before `now`, so merging is safe.
+        val boards = listOfNotNull(
+            offlineBoards.getById(stopId, day),
+            offlineBoards.getById(stopId, day.plusDays(1))
+        )
+        if (boards.isEmpty()) return emptyList()
+        val board = boards.first()
         val provenance = DataProvenance(
             source = descriptor,
             observedAt = board.savedAt,
             fetchedAt = now
         )
-        return board.asDepartures(Stop(stopId, stopName), now).map { dep ->
+        val platformCount = boards.flatMap { it.departures }
+            .map { it.platform }.filter(String::isNotBlank).toSet().size
+        val departures = boards.flatMap { it.asDepartures(Stop(stopId, stopName), now) }
+            .distinctBy { it.key }
+            .sortedBy { it.planned }
+        return departures.map { dep ->
             val cleanPlatform = dep.platform.takeIf(String::isNotBlank)
             AdapterStopDeparture(
                 tripKey = ScopedTripId(
@@ -176,7 +191,8 @@ class LocalOfflineBoardAdapter(
                 prediction = null,
                 cancellation = null,
                 vehicleObservation = null,
-                originStatus = DataOriginStatus.SCHEDULE_ONLY
+                originStatus = DataOriginStatus.SCHEDULE_ONLY,
+                platformCount = platformCount
             )
         }
     }

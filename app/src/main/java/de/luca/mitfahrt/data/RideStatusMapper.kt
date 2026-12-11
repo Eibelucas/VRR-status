@@ -144,7 +144,9 @@ fun TrackingState.resolveRideStatus(
                                 kind = PredictionKind.EXTRAPOLATED_DELAY,
                                 provenance = DataProvenance(
                                     source = predictionSource,
-                                    observedAt = currentRide.departure.observedAt ?: currentRide.fetchedAt,
+                                    // An undated delay is an extrapolation from the timetable, never a
+                                    // fresh live observation; EPOCH keeps it out of the LIVE path.
+                                    observedAt = currentRide.departure.observedAt ?: Instant.EPOCH,
                                     fetchedAt = currentRide.fetchedAt
                                 )
                             )

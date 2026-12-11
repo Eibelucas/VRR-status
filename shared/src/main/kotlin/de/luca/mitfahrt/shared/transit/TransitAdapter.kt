@@ -34,7 +34,12 @@ data class AdapterStopDeparture(
     val prediction: StopPrediction? = null,
     val cancellation: CancellationRecord? = null,
     val vehicleObservation: VehicleObservation? = null,
-    val originStatus: DataOriginStatus = DataOriginStatus.LIVE_OPERATIONAL
+    val originStatus: DataOriginStatus = DataOriginStatus.LIVE_OPERATIONAL,
+    /** True only when the source explicitly requires a booking/call before boarding. */
+    val bookingRequired: Boolean = false,
+    val pickupMode: PickupMode = PickupMode.REGULAR,
+    /** Number of distinct platforms known for the stop or its parent station (0 = unknown). */
+    val platformCount: Int = 0
 )
 
 /**

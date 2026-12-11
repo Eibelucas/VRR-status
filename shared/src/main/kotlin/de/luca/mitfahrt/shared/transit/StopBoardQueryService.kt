@@ -7,10 +7,18 @@ import kotlin.coroutines.cancellation.CancellationException
 data class ResolvedStopBoardEntry(
     val status: ResolvedRideStatus,
     val platform: String? = null,
-    val originStatus: DataOriginStatus
+    val originStatus: DataOriginStatus,
+    val bookingRequired: Boolean = false,
+    val pickupMode: PickupMode = PickupMode.REGULAR,
+    /** Number of distinct platforms known for the stop (0 = unknown, never guessed). */
+    val platformCount: Int = 0
 ) {
     val isFictionalNotLive: Boolean
         get() = originStatus == DataOriginStatus.FICTIONAL_NOT_LIVE
+
+    /** More than two platforms is a hub where a platform must be shown next to the time. */
+    val isMultiPlatformHub: Boolean
+        get() = platformCount > 2
 }
 
 /** Shared resolved stop board combining regional adapters via [RideStatusResolver]. */
@@ -200,7 +208,11 @@ class StopBoardQueryService(
             ResolvedStopBoardEntry(
                 status = resolved,
                 platform = platform,
-                originStatus = originStatus
+                originStatus = originStatus,
+                bookingRequired = bucket.any { it.bookingRequired },
+                pickupMode = bucket.map { it.pickupMode }.firstOrNull { it != PickupMode.REGULAR }
+                    ?: PickupMode.REGULAR,
+                platformCount = bucket.maxOfOrNull { it.platformCount } ?: 0
             )
         }.sortedBy { entry ->
             entry.status.time.displayAt ?: entry.status.time.plannedAt ?: Instant.MAX
@@ -218,13 +230,18 @@ class StopBoardQueryService(
         effectivePolicy: SourcePolicy,
         runtimeStates: Map<String, SourceState>
     ): CapabilityAvailability {
-        val predictionSources = descriptors.filter { SourceCapability.PREDICTIONS in it.capabilities }
+        // Only adapters that are actually declared as a live adapter and registered in the profile
+        // may make a region look live-capable. Fictional previews and unregistered descriptors never do.
+        val predictionSources = descriptors.filter { descriptor ->
+            SourceCapability.PREDICTIONS in descriptor.capabilities &&
+                profile.entryFor(descriptor.id)?.connectionMode == ProfileConnectionMode.LIVE_ADAPTER
+        }
         if (predictionSources.isEmpty()) return CapabilityAvailability.UNSUPPORTED_BY_REGION
         val states = predictionSources.map { effectivePolicy.effectiveState(it.id, runtimeStates) }
         return when {
             SourceState.ENABLED in states -> CapabilityAvailability.AVAILABLE
-            SourceState.DISABLED in states -> CapabilityAvailability.DISABLED_BY_USER
             SourceState.UNAVAILABLE in states -> CapabilityAvailability.TEMPORARILY_UNAVAILABLE
+            SourceState.DISABLED in states -> CapabilityAvailability.DISABLED_BY_USER
             else -> CapabilityAvailability.UNSUPPORTED_BY_REGION
         }
     }
