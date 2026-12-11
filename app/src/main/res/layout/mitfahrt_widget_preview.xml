@@ -70,6 +70,7 @@
                 android:contentDescription="@string/mitfahrt_widget_refresh"
                 android:padding="8dp"
                 android:scaleType="fitCenter"
+                android:tint="@color/mitfahrt_widget_muted"
                 android:src="@drawable/mitfahrt_widget_ic_refresh" />
         </LinearLayout>
 
@@ -124,7 +125,7 @@
                     android:paddingEnd="6dp"
                     android:paddingBottom="2dp"
                     android:textColor="@color/mitfahrt_widget_on_accent"
-                    android:text="017"
+                    android:text="Linie A"
                     android:textSize="13sp" />
             </FrameLayout>
 
@@ -141,7 +142,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:textColor="@color/mitfahrt_widget_text"
-                    android:text="Hauptbahnhof"
+                    android:text="Ziel"
                     android:textSize="14sp" />
 
                 <TextView
@@ -213,7 +214,7 @@
                     android:paddingEnd="6dp"
                     android:paddingBottom="2dp"
                     android:textColor="@color/mitfahrt_widget_on_accent"
-                    android:text="023"
+                    android:text="Linie B"
                     android:textSize="13sp" />
             </FrameLayout>
 
@@ -230,7 +231,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:textColor="@color/mitfahrt_widget_text"
-                    android:text="Rheydt Hbf"
+                    android:text="Haltestelle"
                     android:textSize="14sp" />
 
                 <TextView
@@ -255,7 +256,7 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
-                    android:text="14:32"
+                    android:text="Uhrzeit"
                     android:textColor="@color/mitfahrt_widget_text"
                     android:textSize="15sp" />
 

@@ -67,11 +67,11 @@ class WidgetStore(context: Context) {
     }
 
     fun revision(widgetId: Int): String = prefs.getString("$widgetId.revision", "legacy").orEmpty() +
-        "/" + (config(widgetId)?.let(::content) ?: "missing")
+        "/" + (config(widgetId)?.let { content(it, widgetId) } ?: "missing")
 
     fun snapshot(widgetId: Int): WidgetSnapshot = synchronized(guard) {
         val config = config(widgetId) ?: return@synchronized WidgetSnapshot()
-        val content = content(config)
+        val content = content(config, widgetId)
         if (config.kind == WidgetKind.ACTIVE) return@synchronized activeSnapshots[widgetId]?.takeIf { it.first == content }?.second ?: WidgetSnapshot()
         if (prefs.getString("$widgetId.snapshot_content", "") != content) return@synchronized WidgetSnapshot()
         prefs.getString("$widgetId.snapshot", null)?.let(WidgetSnapshotCodec::decode) ?: WidgetSnapshot()
@@ -79,7 +79,7 @@ class WidgetStore(context: Context) {
 
     fun saveSnapshotIfCurrent(widgetId: Int, expected: WidgetConfig, revision: String, snapshot: WidgetSnapshot): Boolean = synchronized(guard) {
         if (this.revision(widgetId) != revision || config(widgetId) != expected) return@synchronized false
-        val content = content(expected)
+        val content = content(expected, widgetId)
         if (expected.kind == WidgetKind.ACTIVE) {
             activeSnapshots[widgetId] = content to snapshot
             // Personal tracked rides never become a second persistent history in widget preferences.
@@ -122,6 +122,10 @@ class WidgetStore(context: Context) {
         prefs.getString("$widgetId.flip_route", null)?.takeIf { it.isNotBlank() }
     }
 
+    fun flipUntil(widgetId: Int, now: Instant = Instant.now()): Long? = synchronized(guard) {
+        prefs.getLong("$widgetId.flip_until", 0L).takeIf { it > now.epochSecond }
+    }
+
     fun setSmartFlip(widgetId: Int, routeId: String?, expiresAt: Instant?) = synchronized(guard) {
         prefs.edit().apply {
             if (routeId.isNullOrBlank() || expiresAt == null) {
@@ -142,11 +146,12 @@ class WidgetStore(context: Context) {
         val activeSnapshots = mutableMapOf<Int, Pair<String, WidgetSnapshot>>()
     }
 
-    private fun content(config: WidgetConfig): String {
+    private fun content(config: WidgetConfig, widgetId: Int = -1): String {
         val application = app as? MitfahrtApplication
         val detail = when (config.kind) {
             WidgetKind.ROUTE -> application?.routePlans?.current()?.routes?.firstOrNull { it.id == config.targetId }?.toString() ?: "missing"
-            WidgetKind.SMART_ROUTE -> application?.routePlans?.current()?.routes?.joinToString("|") { "${it.id}:${it.enabled}:${it.name}" }.orEmpty()
+            WidgetKind.SMART_ROUTE -> application?.routePlans?.current()?.routes?.joinToString("|") { it.toString() }.orEmpty() +
+                "/flip=" + (if (widgetId > 0) smartFlip(widgetId, Instant.now()).orEmpty() else "")
             WidgetKind.ACTIVE -> application?.store?.state?.value?.ride?.departure?.key.orEmpty()
             WidgetKind.STOP -> ""
         }

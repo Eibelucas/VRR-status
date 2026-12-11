@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -58,6 +59,7 @@ internal object WidgetRenderer {
                 requestCode(widgetId, SLOT_MAP),
                 Intent(context, MitfahrtWidgetProvider::class.java)
                     .setAction(MitfahrtWidgets.ACTION_FLIP_SMART_ROUTE)
+                    .setData(Uri.parse("mitfahrt://widget/mitfahrt/$widgetId/$SLOT_MAP"))
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -166,7 +168,7 @@ internal object WidgetRenderer {
 
     private fun pending(context: Context, widgetId: Int, slot: Int, action: WidgetAction): PendingIntent {
         val intent = when (action) {
-            is WidgetAction.Open -> WidgetIntents.mainActivity(context, action)
+            is WidgetAction.Open -> WidgetIntents.mainActivity(context, action, widgetId, slot)
             WidgetAction.Configure -> WidgetIntents.configuration(context, widgetId)
         }
         return PendingIntent.getActivity(context, requestCode(widgetId, slot), intent,
@@ -176,6 +178,7 @@ internal object WidgetRenderer {
     private fun refresh(context: Context, widgetId: Int): PendingIntent =
         PendingIntent.getBroadcast(context, requestCode(widgetId, SLOT_REFRESH),
             Intent(context, MitfahrtWidgetProvider::class.java).setAction(MitfahrtWidgets.ACTION_REFRESH)
+                .setData(Uri.parse("mitfahrt://widget/mitfahrt/$widgetId/$SLOT_REFRESH"))
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(widgetId)),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 

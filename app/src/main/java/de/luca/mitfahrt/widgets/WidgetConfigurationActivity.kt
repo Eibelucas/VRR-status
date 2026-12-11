@@ -305,8 +305,8 @@ private fun Preview(config: WidgetConfig) {
         ) {
             Text(config.targetName.takeIf { it.isNotBlank() }?.let(::shortName) ?: config.kind.label,
                 color = Color(palette.text), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            PreviewRow(palette, "017", "Beispielziel", "14:28", "Prognose · Stand 14:24", live = true)
-            if (config.info != InfoLevel.MINIMAL) PreviewRow(palette, "023", "Beispielziel", "14:32", "Plan", live = false)
+            PreviewRow(palette, "Linie A", "Ziel", "Uhrzeit", "Prognose", live = true)
+            if (config.info != InfoLevel.MINIMAL) PreviewRow(palette, "Linie B", "Haltestelle", "Uhrzeit", "Plan", live = false)
         }
     }
 }

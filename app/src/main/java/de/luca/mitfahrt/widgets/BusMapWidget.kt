@@ -7,7 +7,9 @@ import android.appwidget.AppWidgetProvider
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.net.Uri
 import android.content.res.Configuration
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
@@ -28,7 +30,9 @@ import de.luca.mitfahrt.BuildConfig
 import de.luca.mitfahrt.MitfahrtApplication
 import de.luca.mitfahrt.R
 import de.luca.mitfahrt.data.*
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
@@ -172,6 +176,7 @@ internal class OsmCachedTileReader(
  */
 internal object WidgetTilePrefetcher {
     private const val MAX_TILES_PER_BATCH = 16
+    private const val MAX_TILE_BYTES = 512 * 1024
     private const val MAX_CACHE_FILES = 220
     private const val RETRY_COOLDOWN_MS = 30_000L
     private val recentAttempts = ConcurrentHashMap<TileCoord, Long>()
@@ -215,6 +220,12 @@ internal object WidgetTilePrefetcher {
             .take(MAX_TILES_PER_BATCH)
         if (toFetch.isEmpty()) return
         toFetch.forEach { recentAttempts[it] = now }
+        if (recentAttempts.size > 512) {
+            recentAttempts.entries.filter { now - it.value >= RETRY_COOLDOWN_MS }.map { it.key }
+                .forEach { recentAttempts.remove(it) }
+            if (recentAttempts.size > 512)
+                recentAttempts.keys.take(recentAttempts.size - 256).forEach { recentAttempts.remove(it) }
+        }
 
         executor.execute {
             val dir = OsmCachedTileReader.widgetTileDir(app).apply { mkdirs() }
@@ -233,14 +244,18 @@ internal object WidgetTilePrefetcher {
                     }
                     try {
                         if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching false
-                        val bytes = conn.inputStream.use { it.readBytes() }
+                        val bytes = conn.inputStream.use { readCapped(it, MAX_TILE_BYTES) } ?: return@runCatching false
                         if (bytes.size < 64) return@runCatching false
                         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                         if (opts.outWidth <= 0 || opts.outHeight <= 0) return@runCatching false
                         val tmp = File(dir, "${coord.zoom}_${coord.x}_${coord.y}.tmp")
-                        tmp.writeBytes(bytes)
-                        tmp.renameTo(target)
+                        val stored = runCatching {
+                            tmp.writeBytes(bytes)
+                            tmp.renameTo(target)
+                        }.getOrDefault(false)
+                        if (!stored) tmp.delete()
+                        stored
                     } finally {
                         conn.disconnect()
                     }
@@ -250,6 +265,20 @@ internal object WidgetTilePrefetcher {
             pruneCache(dir)
             if (downloaded > 0) onLoaded()
         }
+    }
+
+    private fun readCapped(input: InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
     }
 
     private fun pruneCache(dir: File) {
@@ -804,27 +833,31 @@ object RouteSketch {
 class BusMapWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            BusMapWidget.ACTION_EXPIRE -> BusMapWidget.update(context, force = true)
+            BusMapWidget.ACTION_EXPIRE -> BusMapWidget.updateAsync(context, force = true, pending = goAsync())
             BusMapWidget.ACTION_TOGGLE_MODE -> {
                 val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-                if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                    BusMapWidget.toggleMode(context, id)
+                BusMapWidget.updateAsync(context, force = true, pending = goAsync()) {
+                    if (id != AppWidgetManager.INVALID_APPWIDGET_ID) BusMapWidget.toggleMode(context, id)
                 }
-                BusMapWidget.update(context, force = true)
             }
             else -> super.onReceive(context, intent)
         }
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) =
-        BusMapWidget.update(context, force = true)
+        BusMapWidget.updateAsync(context, force = true, pending = goAsync())
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle?) =
-        BusMapWidget.update(context, force = true)
+        BusMapWidget.updateAsync(context, force = true, pending = goAsync())
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         appWidgetIds.forEach { BusMapWidget.clearMode(context, it) }
         super.onDeleted(context, appWidgetIds)
+    }
+
+    override fun onDisabled(context: Context) {
+        BusMapWidget.cancelExpiry(context)
+        super.onDisabled(context)
     }
 }
 
@@ -835,6 +868,38 @@ object BusMapWidget {
 
     private var lastKey: String? = null
     private var lastRender = 0L
+
+    private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "mitfahrt-busmap-widget").apply { isDaemon = true }
+    }
+
+    /** Renders off the broadcast/main thread; [pending] keeps the broadcast alive meanwhile. */
+    fun updateAsync(context: Context, force: Boolean = false,
+                    pending: BroadcastReceiver.PendingResult? = null, before: (() -> Unit)? = null) {
+        val app = context.applicationContext
+        ioExecutor.execute {
+            try {
+                before?.invoke()
+                update(app, force = force)
+            } finally {
+                pending?.finish()
+            }
+        }
+    }
+
+    fun cancelExpiry(context: Context) {
+        val app = context.applicationContext
+        val alarms = app.getSystemService(AlarmManager::class.java) ?: return
+        alarms.cancel(expiryPendingIntent(app))
+    }
+
+    private fun expiryPendingIntent(app: Context): PendingIntent = PendingIntent.getBroadcast(
+        app,
+        0,
+        Intent(app, BusMapWidgetProvider::class.java).setAction(ACTION_EXPIRE)
+            .setData(Uri.parse("mitfahrt://widget/busmap/0/expire")),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
     fun mode(context: Context, widgetId: Int): MapWidgetMode {
         val raw = context.applicationContext
@@ -883,7 +948,7 @@ object BusMapWidget {
         if (ids.isEmpty()) return
         val state = runCatching { (app as MitfahrtApplication).store.state.value }.getOrNull() ?: TrackingState()
         val now = Instant.now()
-        val key = state.ride?.let { "${it.departure.key}/${it.boarded}/${it.gpsPassedIndex}/${state.liveBus.vehicle?.observedAt}/${state.routeShape != null}" }
+        val key = state.ride?.let { "${it.departure.key}/${it.boarded}/${it.gpsPassedIndex}/${it.targetStopIndex}/${state.running}/${state.liveBus.vehicle?.observedAt}/${state.gpsProgress?.confirmedAt}/${state.routeShape != null}" }
         val elapsed = SystemClock.elapsedRealtime()
         synchronized(this) {
             if (!force && key == lastKey && elapsed - lastRender < 10_000) return
@@ -901,16 +966,15 @@ object BusMapWidget {
         if (missingTiles.isNotEmpty()) {
             WidgetTilePrefetcher.prefetch(app, missingTiles) { update(app, force = true) }
         }
-        val model = RouteSketch.model(state, now)
+        val gpsEnabled = runCatching {
+            (app as? MitfahrtApplication)?.settingsStore?.current()
+                ?.let { it.bool("gps_next_stop", true) && it.string("location_mode") != "off" }
+        }.getOrNull() ?: true
+        val model = RouteSketch.model(state, now, gpsEnabled)
         val at = model?.measuredAt
         val expires = at?.plusSeconds(if (model.positionIsGps) 46 else 91)?.takeIf { it.isAfter(now) }
         val alarms = app.getSystemService(AlarmManager::class.java)
-        val expiry = PendingIntent.getBroadcast(
-            app,
-            0,
-            Intent(app, BusMapWidgetProvider::class.java).setAction(ACTION_EXPIRE),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val expiry = expiryPendingIntent(app)
         if (expires == null) alarms?.cancel(expiry) else alarms?.set(AlarmManager.RTC, expires.toEpochMilli(), expiry)
     }
 
@@ -1035,6 +1099,7 @@ object BusMapWidget {
             )
             val toggleIntent = Intent(app, BusMapWidgetProvider::class.java)
                 .setAction(ACTION_TOGGLE_MODE)
+                .setData(Uri.parse("mitfahrt://widget/busmap/$widgetId/23"))
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
             val togglePending = PendingIntent.getBroadcast(
                 app,
@@ -1053,8 +1118,8 @@ object BusMapWidget {
             val result = OsmCachedTileReader.forContext(app).use { reader ->
                 RouteSketch.renderDetailed(
                     model = mapModel,
-                    width = (widthDp * scale).toInt(),
-                    height = (heightDp * scale).toInt(),
+                    width = (widthDp * scale).toInt().coerceAtMost(720),
+                    height = (heightDp * scale).toInt().coerceAtMost(720),
                     dark = dark,
                     tileReader = reader,
                     cornerRadiusPx = 24f * scale,
@@ -1085,7 +1150,7 @@ object BusMapWidget {
         } else {
             WidgetAction.Open(WidgetKind.ACTIVE, null, "map")
         }
-        val mainIntent = WidgetIntents.mainActivity(app, openAction)
+        val mainIntent = WidgetIntents.mainActivity(app, openAction, widgetId, 11)
         val mainPending = PendingIntent.getActivity(
             app,
             widgetId * 31 + 11,

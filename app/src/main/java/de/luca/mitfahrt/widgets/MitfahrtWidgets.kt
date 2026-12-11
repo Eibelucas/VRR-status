@@ -28,7 +28,7 @@ object MitfahrtWidgets {
     const val ACTION_RENDER = "de.luca.mitfahrt.widgets.action.RENDER"
     const val ACTION_FLIP_SMART_ROUTE = "de.luca.mitfahrt.widgets.action.FLIP_SMART_ROUTE"
 
-    private const val BATCH_TIMEOUT_MS = 20_000L
+    private const val BATCH_TIMEOUT_MS = 7_500L
     private const val PERIODIC_MIN_AGE_SECONDS = 60L
     private const val MANUAL_MIN_GAP_SECONDS = 10L
     private const val TRACKING_RENDER_GAP_MS = 15_000L
@@ -46,19 +46,33 @@ object MitfahrtWidgets {
     /** Flips a SMART_ROUTE widget for 30 minutes to its alternate or next enabled route. */
     fun flipSmartRoute(context: Context, widgetId: Int, pending: BroadcastReceiver.PendingResult?) {
         val app = context.applicationContext
-        val store = WidgetStore(app)
-        val config = store.config(widgetId)
-        if (config?.kind != WidgetKind.SMART_ROUTE) {
-            pending?.finish()
-            return
+        scope.launch {
+            var handedOff = false
+            try {
+                val store = WidgetStore(app)
+                val config = store.config(widgetId)
+                if (config?.kind != WidgetKind.SMART_ROUTE) return@launch
+                val now = Instant.now()
+                val repo = WidgetRepository(app)
+                val next = repo.nextSmartFlipRoute(now, store.smartFlip(widgetId, now))
+                if (next != null) {
+                    store.setSmartFlip(widgetId, next.id, now.plusSeconds(1800))
+                }
+                handedOff = true
+                refreshAsync(app, intArrayOf(widgetId), userInitiated = true, pending = pending)
+            } finally {
+                if (!handedOff) pending?.finish()
+            }
         }
-        val now = Instant.now()
-        val repo = WidgetRepository(app)
-        val next = repo.nextSmartFlipRoute(now, store.smartFlip(widgetId, now))
-        if (next != null) {
-            store.setSmartFlip(widgetId, next.id, now.plusSeconds(1800))
+    }
+
+    /** Renders stored data on the IO scope so broadcast threads never touch disk. */
+    fun renderAsync(context: Context, ids: IntArray, pending: BroadcastReceiver.PendingResult? = null) {
+        val app = context.applicationContext
+        val copy = ids.copyOf()
+        scope.launch {
+            try { render(app, copy) } finally { pending?.finish() }
         }
-        refreshAsync(app, intArrayOf(widgetId), userInitiated = true, pending = pending)
     }
 
     /** Renders from stored data only; safe to call often and from any thread. */
@@ -180,16 +194,20 @@ object MitfahrtWidgets {
         val state = runCatching { (app as MitfahrtApplication).store.state.value }.getOrNull()
         val key = state?.ride?.let { "${it.departure.key}/${it.boarded}/${it.targetStopIndex}/${state.running}/${state.lastRefreshFailed}" }
         val elapsed = SystemClock.elapsedRealtime()
+        val keyChanged: Boolean
         synchronized(this) {
             if (key == lastTrackingKey && elapsed - lastTrackingRender < TRACKING_RENDER_GAP_MS) return
-            if (key != lastTrackingKey) WidgetStore(app).clearActiveSnapshots()
+            keyChanged = key != lastTrackingKey
             lastTrackingKey = key
             lastTrackingRender = elapsed
         }
-        runCatching {
-            val store = WidgetStore(app)
-            val active = ids(app).filter { store.config(it)?.kind == WidgetKind.ACTIVE }
-            if (active.isNotEmpty()) render(app, active.toIntArray())
+        scope.launch {
+            if (keyChanged) WidgetStore(app).clearActiveSnapshots()
+            runCatching {
+                val store = WidgetStore(app)
+                val active = ids(app).filter { store.config(it)?.kind == WidgetKind.ACTIVE }
+                if (active.isNotEmpty()) render(app, active.toIntArray())
+            }
         }
     }
 
@@ -207,8 +225,12 @@ object MitfahrtWidgets {
         val intent = PendingIntent.getBroadcast(context, 0,
             Intent(context, MitfahrtWidgetProvider::class.java).setAction(ACTION_RENDER),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val flipNext = ids(context).toList().mapNotNull { id ->
+            runCatching { store.flipUntil(id) }.getOrNull()?.let { Instant.ofEpochSecond(it) }
+        }.filter { it.isAfter(now) && it.epochSecond - now.epochSecond <= MAX_RENDER_DELAY_SECONDS }.minOrNull()
+        val effectiveNext = listOfNotNull(next, flipNext).minOrNull()
         // Inexact and non-waking: a sleeping phone shows no widget, it renders on wake-up.
-        if (next == null) alarms.cancel(intent) else alarms.set(AlarmManager.RTC, next.toEpochMilli(), intent)
+        if (effectiveNext == null) alarms.cancel(intent) else alarms.set(AlarmManager.RTC, effectiveNext.toEpochMilli(), intent)
     }
 
     internal fun cancelScheduled(context: Context) {

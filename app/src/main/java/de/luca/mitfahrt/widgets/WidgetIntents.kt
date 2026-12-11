@@ -3,6 +3,7 @@ package de.luca.mitfahrt.widgets
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import de.luca.mitfahrt.MainActivity
 
 /** Extras MainActivity reads. Opening only navigates; it never starts, stops or saves a ride. */
@@ -23,8 +24,11 @@ object WidgetIntents {
         }
     }
 
-    fun mainActivity(context: Context, action: WidgetAction.Open): Intent =
+    fun mainActivity(context: Context, action: WidgetAction.Open, widgetId: Int = 0, slot: Int = 0): Intent =
         Intent(context, MainActivity::class.java).apply {
+            // Unique data URI: PendingIntent equality ignores extras, so BusMapWidget and
+            // MitfahrtWidgetProvider would otherwise collide on equal request codes.
+            data = Uri.parse("mitfahrt://widget/${action.kind.key}/$widgetId/$slot")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             extras(action).forEach { (key, value) ->
                 when (value) {
@@ -36,6 +40,7 @@ object WidgetIntents {
 
     fun configuration(context: Context, widgetId: Int): Intent =
         Intent(context, WidgetConfigurationActivity::class.java).apply {
+            data = Uri.parse("mitfahrt://widget/configure/$widgetId/0")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
         }

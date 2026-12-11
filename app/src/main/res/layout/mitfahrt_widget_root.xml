@@ -77,6 +77,7 @@
                 android:contentDescription="@string/mitfahrt_widget_refresh"
                 android:padding="8dp"
                 android:scaleType="fitCenter"
+                android:tint="@color/mitfahrt_widget_muted"
                 android:src="@drawable/mitfahrt_widget_ic_refresh" />
         </LinearLayout>
 
