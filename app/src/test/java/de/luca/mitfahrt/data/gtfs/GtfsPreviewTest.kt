@@ -99,13 +99,40 @@ class GtfsPreviewTest {
         assertEquals("13", departure.platform)
     }
 
-    private fun feed(name: String, headsign: String = "Testziel", stopHeadsign: String = "") = ByteArrayOutputStream().also { bytes ->
+    @Test fun `preview shows sorted route labels and counts distinct route IDs`() {
+        val store = LocalGtfsStore(folder.newFolder(), clock = { now })
+        val preview = store.prepareZip(feed("Hehn Pauen", routes = "r1,015\nr2,2\nr3,015\nr4,SB1\n"))
+        assertEquals(4, preview.metadata.routeCount)
+        assertEquals(listOf("2", "015", "SB1"), preview.routeExamples)
+        assertNull(store.currentMetadata())
+    }
+
+    @Test fun `warn when replacing a current schedule with one not usable today`() {
+        val store = LocalGtfsStore(folder.newFolder(), clock = { now })
+        val current = store.importZip(feed("Hehn Pauen"))
+        val future = store.prepareZip(feed("Neuer Halt", validity = "20261211,20261212"))
+        assertTrue(future.wouldReplaceUsableSchedule(current, now))
+        assertFalse(future.wouldReplaceUsableSchedule(null, now))
+        assertEquals(current, store.currentMetadata())
+        val expired = store.prepareZip(feed("Alter Halt", validity = "20261208,20261209"))
+        assertTrue(expired.wouldReplaceUsableSchedule(current, now))
+        val currentReplacement = store.prepareZip(feed("Ersatz Halt"))
+        assertFalse(currentReplacement.wouldReplaceUsableSchedule(current, now))
+    }
+
+    private fun feed(
+        name: String,
+        headsign: String = "Testziel",
+        stopHeadsign: String = "",
+        routes: String = "r1,015\n",
+        validity: String = "20261210,20261211"
+    ) = ByteArrayOutputStream().also { bytes ->
         ZipOutputStream(bytes).use { zip ->
             mapOf(
                 "agency.txt" to "agency_name,agency_timezone\nTestbetrieb,Europe/Berlin\n",
-                "feed_info.txt" to "feed_publisher_name,feed_start_date,feed_end_date\nTestquelle,20261210,20261211\n",
+                "feed_info.txt" to "feed_publisher_name,feed_start_date,feed_end_date\nTestquelle,$validity\n",
                 "stops.txt" to "stop_id,stop_name,platform_code\nstop1,$name,13\nterminal,Mönchengladbach Hbf,\n",
-                "routes.txt" to "route_id,route_short_name\nr1,015\n",
+                "routes.txt" to "route_id,route_short_name\n$routes",
                 "trips.txt" to "route_id,service_id,trip_id,trip_headsign,trip_short_name\nr1,s1,t1,$headsign,4711\n",
                 "stop_times.txt" to "trip_id,departure_time,stop_id,stop_sequence,stop_headsign\n" +
                     "t1,13:20:00,terminal,10,\nt1,13:05:00,stop1,2,$stopHeadsign\n",

@@ -51,3 +51,28 @@ Für einen Test mit echten Soll-Daten eignet sich die NEW-Linie 015 aus
 des Verkehrsverbunds Rhein-Ruhr AöR. Bei Hehn Pauen und am Mönchengladbacher
 Hauptbahnhof die Ziele beider Richtungen und unveränderte Planzeiten prüfen.
 Das prüft keine Live-Daten, temporären Steige oder Umleitungen.
+
+## Nur NEW aus einem großen NRW-Fahrplan übernehmen
+
+Das NRW-Gesamtarchiv vom Dezember 2026 überschreitet entpackt das Importlimit
+der App. Auf einem eigenen Rechner oder Server lässt sich vor dem Import ein
+kleineres ZIP für NEW Mönchengladbach erstellen, ohne Serverzugang der App
+oder eine Änderung ihrer Sicherheitsgrenzen:
+
+```sh
+python3 scripts/gtfs_subset.py NRW.zip NEW.zip --agency-id new-80
+```
+
+Mehrmals `--route-id` angeben, um weiter nach den exakten Linien-IDs aus
+`routes.txt` zu filtern. Für Linie 015 lautet die ID im genannten Archiv
+`de:vrr:015:NEW-80-15`. Die Ausgabe enthält nur den statischen Fahrplan samt
+Verkehrstagen und Haltestellen. Keine Echtzeit, kein Anschlussrouting; beim
+Weitergeben die Quellen- und Lizenzangaben des Originalfeeds mitgeben.
+
+## Inhalt und Gültigkeit vor dem Wechsel prüfen
+
+In der Vorschau stehen Linien, Haltestellen und Fahrten samt Beispielen. Prüfe
+den ersten und letzten Gültigkeitstag. Beim Wechsel von einem aktuell gültigen
+zu einem noch nicht gültigen oder abgelaufenen Plan warnt die App vor dem Verlust
+der bisherigen Abfahrten und beschriftet die Bestätigung mit „Trotzdem ersetzen“.
+Abbrechen lässt den bisherigen Fahrplan unverändert.

@@ -337,6 +337,7 @@ class GtfsLocalImportTest {
         vm.importGtfs(Uri.fromFile(zipFile))
         awaitCondition { !vm.gtfsImportBusy.value && vm.gtfsImportPreview.value != null }
         assertEquals(listOf("SAF-Musterhalt"), vm.gtfsImportPreview.value?.stopExamples)
+        assertEquals(listOf("L99"), vm.gtfsImportPreview.value?.routeExamples)
         assertNull(vm.localGtfs.value)
         vm.confirmGtfsImport()
         awaitCondition { !vm.gtfsImportBusy.value && vm.localGtfs.value != null }

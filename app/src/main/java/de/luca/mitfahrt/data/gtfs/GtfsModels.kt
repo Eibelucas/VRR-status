@@ -55,7 +55,15 @@ data class GtfsFeedMetadata(
 }
 
 /** Checked but not activated. Examples are labels only, not a second copy of the timetable. */
-data class GtfsImportPreview(val metadata: GtfsFeedMetadata, val stopExamples: List<String>)
+data class GtfsImportPreview(
+    val metadata: GtfsFeedMetadata,
+    val stopExamples: List<String>,
+    val routeExamples: List<String> = emptyList()
+) {
+    fun wouldReplaceUsableSchedule(active: GtfsFeedMetadata?, now: Instant): Boolean =
+        active != null && !active.isNotYetValid(now) && !active.isExpired(now) &&
+            (metadata.isNotYetValid(now) || metadata.isExpired(now))
+}
 
 data class GtfsStop(
     val stopId: String,

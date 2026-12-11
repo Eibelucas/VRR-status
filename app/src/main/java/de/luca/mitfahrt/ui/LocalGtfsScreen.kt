@@ -93,6 +93,7 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
 
         preview?.let { candidate ->
             val feed = candidate.metadata
+            val replacesUsableSchedule = candidate.wouldReplaceUsableSchedule(metadata, now)
             val dateRange = "${gtfsScreenDateFormatter.format(feed.validFrom)} – ${gtfsScreenDateFormatter.format(feed.validTo)}"
             AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -106,18 +107,38 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
                     val future = feed.isNotYetValid(now)
                     Text("Gültig: $dateRange", color = if (expired || future) Amber else Lime, fontSize = 13.sp)
                     if (expired || future) {
-                        Text(if (expired) "Abgelaufen. Zeigt aktuell keine Abfahrten." else "Zeigt erst ab Gültigkeitsbeginn Abfahrten.",
-                            color = Amber, fontSize = 13.sp)
+                        Text(
+                            if (expired) "Abgelaufen. Zeigt aktuell keine Abfahrten."
+                            else "Zeigt erst ab ${gtfsScreenDateFormatter.format(feed.validFrom)} Abfahrten.",
+                            color = Amber,
+                            fontSize = 13.sp
+                        )
                     }
-                    Text("${feed.stopCount} Haltestellen · ${feed.routeCount} Linien", fontSize = 13.sp)
+                    Text("${feed.routeCount} Linien · ${feed.stopCount} Haltestellen · ${feed.tripCount} Fahrten", fontSize = 13.sp)
+                    if (candidate.routeExamples.isNotEmpty()) {
+                        Text("Linienbeispiele: ${candidate.routeExamples.joinToString(", ")}", color = Soft, fontSize = 13.sp)
+                    }
                     if (candidate.stopExamples.isNotEmpty()) {
-                        Text("Zum Beispiel: ${candidate.stopExamples.joinToString(", ")}", color = Soft, fontSize = 13.sp)
+                        Text("Haltestellenbeispiele: ${candidate.stopExamples.joinToString(", ")}", color = Soft, fontSize = 13.sp)
                     }
                     if (feed.licenseInfo.isNotBlank()) Text("Lizenz / Hinweis: ${feed.licenseInfo}", color = Soft, fontSize = 12.sp)
                     Text(if (metadata != null) "Der bisherige Fahrplan bleibt bis zur Bestätigung aktiv." else "Noch nicht übernommen.",
                         color = Soft, fontSize = 13.sp)
+                    if (replacesUsableSchedule) {
+                        Text(
+                            "Wenn du jetzt ersetzt, sind die bisherigen Abfahrten im lokalen Fahrplan nicht mehr verfügbar.",
+                            color = Amber,
+                            fontSize = 13.sp
+                        )
+                    }
                     Button(onClick = vm::confirmGtfsImport, enabled = !busy, shape = ControlShape, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (metadata != null) "Fahrplan ersetzen" else "Fahrplan übernehmen")
+                        Text(
+                            when {
+                                replacesUsableSchedule -> "Trotzdem ersetzen"
+                                metadata != null -> "Fahrplan ersetzen"
+                                else -> "Fahrplan übernehmen"
+                            }
+                        )
                     }
                     OutlinedButton(onClick = vm::discardGtfsPreview, enabled = !busy, shape = ControlShape, modifier = Modifier.fillMaxWidth()) {
                         Text("Abbrechen")

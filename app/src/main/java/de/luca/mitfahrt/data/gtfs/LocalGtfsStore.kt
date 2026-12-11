@@ -89,13 +89,13 @@ class LocalGtfsStore(
             zipFile.delete()
 
             val indexDir = File(stagingDir, "index").apply { mkdirs() }
-            val builtMetadata = buildIndex(rawDir, indexDir, fileName, importedAt)
+            val (builtMetadata, routeExamples) = buildIndex(rawDir, indexDir, fileName, importedAt)
             rawDir.deleteRecursively()
 
             val stopExamples = File(indexDir, "stops.tsv").useLines { lines ->
                 lines.mapNotNull(::decodeStopLine).map { it.name }.distinct().take(6).toList()
             }
-            return GtfsImportPreview(builtMetadata, stopExamples).also {
+            return GtfsImportPreview(builtMetadata, stopExamples, routeExamples).also {
                 staged = StagedImport(stagingDir, it)
             }
         } finally {
@@ -309,12 +309,14 @@ class LocalGtfsStore(
         }
     }
 
+    private data class BuiltIndex(val metadata: GtfsFeedMetadata, val routeExamples: List<String>)
+
     private fun buildIndex(
         rawDir: File,
         indexDir: File,
         fileName: String,
         importedAt: Instant
-    ): GtfsFeedMetadata {
+    ): BuiltIndex {
         val stopsFile = File(rawDir, "stops.txt")
         val routesFile = File(rawDir, "routes.txt")
         val tripsFile = File(rawDir, "trips.txt")
@@ -385,7 +387,14 @@ class LocalGtfsStore(
             stopTimeCount = stopTimeCount
         )
         writeMetadataJson(File(indexDir, "metadata.json"), meta)
-        return meta
+        val routeExamples = routes.values.asSequence()
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(compareBy<String>({ it.toIntOrNull() ?: Int.MAX_VALUE }, { it.lowercase(Locale.ROOT) }, { it }))
+            .take(6)
+            .map { it.take(50) }
+            .toList()
+        return BuiltIndex(meta, routeExamples)
     }
 
     private fun parseAgency(file: File): Pair<String, String> {
