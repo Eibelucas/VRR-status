@@ -2,7 +2,6 @@ package de.luca.mitfahrt.tracking
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
 import android.content.*
 import android.content.pm.PackageManager
@@ -269,7 +268,8 @@ class RideService : Service(), LocationListener {
                 startForeground(RideNotifications.ID, notifications.build(store.state.value), type)
                 foregroundType = type
                 return true
-            } catch (_: ForegroundServiceStartNotAllowedException) {
+            } catch (_: IllegalStateException) {
+                // Covers ForegroundServiceStartNotAllowedException (API 31+) without referencing API-31-only class on API 29/30.
                 break
             } catch (_: SecurityException) {
                 // LOCATION denied (e.g. backgrounded without ACCESS_BACKGROUND_LOCATION):

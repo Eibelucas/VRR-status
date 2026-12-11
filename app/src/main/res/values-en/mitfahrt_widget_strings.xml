@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mitfahrt_widget_label">Mitfahrt</string>
+    <string name="mitfahrt_widget_description">Departures for a stop, a saved route, or your active ride</string>
+    <string name="mitfahrt_widget_loading">Loading…</string>
+    <string name="mitfahrt_widget_refresh">Refresh</string>
+    <string name="mitfahrt_widget_open_map">Open live map</string>
+    <string name="mitfahrt_widget_preview_title">Stop</string>
+    <string name="mitfahrt_widget_preview_status">No data yet</string>
+    <string name="mitfahrt_map_widget_label">Mitfahrt Bus Map</string>
+    <string name="mitfahrt_map_widget_description">Map of your active ride or saved route</string>
+    <string name="mitfahrt_map_widget_empty">No active ride · Tap for bus map</string>
+    <string name="mitfahrt_map_widget_zoom_in">Zoom in map</string>
+    <string name="mitfahrt_map_widget_zoom_out">Zoom out map</string>
+    <string name="mitfahrt_map_widget_reset">Reset view</string>
+    <string name="mitfahrt_map_widget_pan_up">Pan map north</string>
+    <string name="mitfahrt_map_widget_pan_down">Pan map south</string>
+    <string name="mitfahrt_map_widget_pan_left">Pan map west</string>
+    <string name="mitfahrt_map_widget_pan_right">Pan map east</string>
+    <string name="mitfahrt_map_widget_prev_route">Previous saved route</string>
+    <string name="mitfahrt_map_widget_next_route">Next saved route</string>
+    <string name="mitfahrt_favorite_stops_label">Mitfahrt Favorites</string>
+    <string name="mitfahrt_favorite_stops_title">Favorite stops</string>
+    <string name="mitfahrt_favorite_stops_description">Open saved stops and their departure boards</string>
+    <string name="mitfahrt_favorite_stops_empty">Save stops</string>
+</resources>
