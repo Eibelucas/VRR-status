@@ -17,6 +17,7 @@ import de.luca.mitfahrt.shared.WatchRide
 import de.luca.mitfahrt.shared.WatchUpdateProtocol
 import com.google.android.gms.wearable.Wearable
 import java.io.File
+import java.util.concurrent.Executors
 import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,14 +44,18 @@ class WatchStore(context: Context) {
     val commandFeedback = MutableStateFlow<String?>(null)
     val refreshing = MutableStateFlow(false)
     val commandBusy = MutableStateFlow(false)
+    private val mapIoExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "mitfahrt-watchface-map-io").apply { isDaemon = true }
+    }
 
     @Synchronized fun receiveLibrary(bytes: ByteArray?) {
         val snapshot = runCatching { bytes?.let(WatchCompanion::decode) }.getOrNull() ?: return
         if (libraryState.value.sentAt > snapshot.sentAt) return
-        prefs.edit().putString("library", Base64.encodeToString(bytes, Base64.NO_WRAP)).apply()
-        libraryState.value = snapshot
+        val editor = prefs.edit().putString("library", Base64.encodeToString(bytes, Base64.NO_WRAP))
         snapshot.settings.filterKeys { it.startsWith("vibration_") || it.startsWith("quiet_") || it == "alert_target" }
-            .forEach { (key, value) -> prefs.edit().putString(key, value).apply() }
+            .forEach { (key, value) -> editor.putString(key, value) }
+        editor.apply()
+        libraryState.value = snapshot
         RideTileUpdates.request(tileContext, force = true)
         RideComplicationUpdates.request(tileContext)
     }
@@ -59,12 +64,14 @@ class WatchStore(context: Context) {
         val raw = bytes ?: return
         val snapshot = runCatching { WatchFaceMapProtocol.decode(raw) }.getOrNull() ?: return
         if (watchFaceMapState.value?.sentAt?.isAfter(snapshot.sentAt) == true) return
-        runCatching {
-            val tmp = File(tileContext.filesDir, "watchface-map.bin.tmp")
-            tmp.writeBytes(raw)
-            if (!tmp.renameTo(watchFaceMapFile)) {
-                watchFaceMapFile.writeBytes(raw)
-                tmp.delete()
+        mapIoExecutor.execute {
+            runCatching {
+                val tmp = File(tileContext.filesDir, "watchface-map.bin.tmp")
+                tmp.writeBytes(raw)
+                if (!tmp.renameTo(watchFaceMapFile)) {
+                    watchFaceMapFile.writeBytes(raw)
+                    tmp.delete()
+                }
             }
         }
         watchFaceMapState.value = snapshot
@@ -92,8 +99,16 @@ internal fun shouldAcceptRideSnapshot(previous: WatchRide?, incoming: WatchRide)
 }
 
 class WatchDataService : WearableListenerService() {
+    private val channelExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "mitfahrt-watch-channel").apply { isDaemon = true }
+    }
+
     override fun onChannelOpened(channel: ChannelClient.Channel) {
-        if (channel.path == WatchUpdateProtocol.WATCH_APK_CHANNEL_PATH) WatchUpdateReceiver.receive(this, channel)
+        // APK transfers block for a long time; never stall the WearableListenerService thread.
+        if (channel.path == WatchUpdateProtocol.WATCH_APK_CHANNEL_PATH) {
+            val appContext = applicationContext
+            channelExecutor.execute { WatchUpdateReceiver.receive(appContext, channel) }
+        }
     }
 
     override fun onMessageReceived(event: com.google.android.gms.wearable.MessageEvent) {

@@ -9,6 +9,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import java.time.Instant
 import de.luca.mitfahrt.MitfahrtApplication
@@ -22,10 +24,13 @@ import de.luca.mitfahrt.shared.WatchCompanion
 class WatchPublisher(context: Context, private val store: RideStore) {
     private val contextRef = context.applicationContext
     private val client = Wearable.getDataClient(context.applicationContext)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val publishMutex = Mutex()
     private val companion by lazy { WatchCompanionPublisher(contextRef as MitfahrtApplication) }
     private val watchFaceMap by lazy { WatchFaceMapPublisher(contextRef) { requestPublish(forceMap = true) } }
-    private val settings by lazy { AppSettingsStore(contextRef) }
+    private val settings by lazy {
+        (contextRef as? MitfahrtApplication)?.settingsStore ?: AppSettingsStore(contextRef)
+    }
     @Volatile private var connectedAt = Instant.EPOCH
     @Volatile private var connected = false
     private var lastRideKey: String? = null
@@ -67,7 +72,7 @@ class WatchPublisher(context: Context, private val store: RideStore) {
 
     fun requestPublish(forceMap: Boolean = false) { scope.launch { publish(forceMap = forceMap, urgent = true) } }
 
-    fun arrivalAlert(id: String, boardingAt: Instant) {
+    fun arrivalAlert(id: String, boardingAt: Instant, kind: String? = null) {
         val bytes = de.luca.mitfahrt.shared.ArrivalAlert.encode(id, Instant.now(), boardingAt)
         scope.launch {
             try {
@@ -75,14 +80,16 @@ class WatchPublisher(context: Context, private val store: RideStore) {
                 connected = nodes.isNotEmpty(); connectedAt = Instant.now()
                 val config = settings.current()
                 val options = RuntimeAlertOptions.from(config)
-                val kind = when {
-                    id.startsWith("cancelled/") -> "cancelled"
-                    id.startsWith("delay/") -> "delay"
+                val effectiveKind = kind ?: when {
+                    id.startsWith("cancelled/") || id.startsWith("transfer_cancel/") -> "cancelled"
+                    id.startsWith("delay/") || id.startsWith("platform/") ||
+                        id.startsWith("transfer_missed/") || id.startsWith("transfer_tight/") ||
+                        id.startsWith("transfer_platform/") -> "delay"
                     id.startsWith("walking/") -> "walking"
                     id.startsWith("exit/") || id.startsWith("exit_countdown/") -> "exit"
                     else -> "arrival"
                 }
-                if (!options.watch(connected) || !options.allowed(kind, Instant.now())) return@launch
+                if (!options.watch(connected) || !options.allowed(effectiveKind, Instant.now())) return@launch
                 for (node in nodes) try {
                     Wearable.getMessageClient(contextRef).sendMessage(node.id, de.luca.mitfahrt.shared.ArrivalAlert.PATH, bytes).await()
                 } catch (cancelled: CancellationException) { throw cancelled
@@ -98,7 +105,7 @@ class WatchPublisher(context: Context, private val store: RideStore) {
         gpsEnabled = config.bool("gps_next_stop", true)
     )
 
-    private suspend fun publish(forceMap: Boolean = false, urgent: Boolean = true) {
+    private suspend fun publish(forceMap: Boolean = false, urgent: Boolean = true) = publishMutex.withLock {
         try {
             val now = Instant.now()
             if (now.epochSecond - connectedAt.epochSecond >= 30) {
@@ -123,8 +130,11 @@ class WatchPublisher(context: Context, private val store: RideStore) {
                 lastRideSentAt = now
             }
             val gpsEnabled = currentSettings.bool("gps_next_stop", true) && currentSettings.string("location_mode") != "off"
-            watchFaceMap.publish(tracking, gpsEnabled = gpsEnabled, force = forceMap)
-            companion.publish(tracking, currentSettings, snapshot, forceUrgent = urgent && (rideChanged || forceMap))
+            runCatching { watchFaceMap.publish(tracking, gpsEnabled = gpsEnabled, force = forceMap) }
+                .onFailure { if (it is CancellationException) throw it }
+            runCatching {
+                companion.publish(tracking, currentSettings, snapshot, forceUrgent = urgent && (rideChanged || forceMap))
+            }.onFailure { if (it is CancellationException) throw it }
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (_: Exception) { /* Optional companion must never interrupt the phone journey. */ }
     }

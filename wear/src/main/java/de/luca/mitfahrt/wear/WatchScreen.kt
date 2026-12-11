@@ -83,7 +83,7 @@ fun WatchScreen(
     }
     LaunchedEffect(journey, commandFeedback, commandBusy) {
         val sent = pendingStart ?: return@LaunchedEffect
-        when (WatchStartFlow.resolve(sent, journey, commandFeedback != null && !commandBusy)) {
+        when (WatchStartFlow.resolve(sent, journey, commandFeedback != null && !commandBusy, commandFeedback)) {
             WatchStartFlow.Result.DONE -> { pendingStart = null; view = "active" }
             WatchStartFlow.Result.FAILED -> pendingStart = null
             WatchStartFlow.Result.WAITING -> Unit

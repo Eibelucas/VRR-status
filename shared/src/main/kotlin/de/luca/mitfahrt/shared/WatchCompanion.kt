@@ -34,19 +34,51 @@ object WatchCompanion {
         "map_mode", "next_leg", "missed_passed", "missed_full", "switch_alternate", "dismiss_alternate"
     )
 
-    fun encode(value: WatchLibrary): ByteArray = write { out ->
+    private data class EncodeLimits(val entries: Int, val departures: Int, val targets: Int,
+        val settings: Int, val textLength: Int, val includeTile: Boolean = true)
+
+    /**
+     * Never throws for oversized content: progressively trims lists, settings and field
+     * lengths until the payload fits [MAX_BYTES]. Ride metadata stays first in settings.
+     */
+    fun encode(value: WatchLibrary): ByteArray {
+        val attempts = listOf(
+            EncodeLimits(60, 12, 150, 64, 768),
+            EncodeLimits(30, 8, 80, 32, 384),
+            EncodeLimits(12, 4, 40, 16, 192),
+            EncodeLimits(4, 2, 12, 8, 96),
+            EncodeLimits(0, 0, 0, 4, 64, includeTile = false)
+        )
+        var lastFailure: IllegalArgumentException? = null
+        for (limits in attempts) {
+            try {
+                return write { out -> encodeInto(out, value, limits) }
+            } catch (failure: IllegalArgumentException) {
+                lastFailure = failure
+            }
+        }
+        // Final safety net: an empty library always fits and keeps the channel decodable.
+        return write { out -> encodeInto(out, value.copy(entries = emptyList(), departures = emptyList(),
+            targets = emptyList(), settings = value.settings.filterKeys { it in rideMetadata },
+            message = "", tile = null), attempts.last()) }
+            .also { check(it.size <= MAX_BYTES) { "Watch companion payload exceeds limit" } }
+            ?: throw lastFailure ?: IllegalStateException("Watch companion encode failed")
+    }
+
+    private fun encodeInto(out: DataOutputStream, value: WatchLibrary, limits: EncodeLimits) {
+        fun text(value: String) = out.writeUTF(value.take(limits.textLength))
         out.writeLong(value.sentAt.toEpochMilli())
-        out.writeInt(value.entries.take(60).size)
-        value.entries.take(60).forEach { out.text(it.kind); out.text(it.id); out.text(it.title); out.text(it.detail) }
-        out.text(value.selected)
-        out.writeInt(value.departures.take(12).size)
-        value.departures.take(12).forEach {
-            out.text(it.id); out.text(it.line); out.text(it.destination)
+        out.writeInt(value.entries.take(limits.entries).size)
+        value.entries.take(limits.entries).forEach { text(it.kind); text(it.id); text(it.title); text(it.detail) }
+        text(value.selected)
+        out.writeInt(value.departures.take(limits.departures).size)
+        value.departures.take(limits.departures).forEach {
+            text(it.id); text(it.line); text(it.destination)
             out.writeBoolean(it.at != null); it.at?.let { at -> out.writeLong(at.toEpochMilli()) }
             out.writeBoolean(it.live); out.writeBoolean(it.cancelled)
         }
-        out.writeInt(value.targets.take(150).size)
-        value.targets.take(150).forEach { out.writeInt(it.index); out.text(it.name) }
+        out.writeInt(value.targets.take(limits.targets).size)
+        value.targets.take(limits.targets).forEach { out.writeInt(it.index); text(it.name) }
         // Optional metadata on the existing channel: older watches keep decoding the same ride.
         val settings = buildMap {
             value.ride?.let { ride ->
@@ -57,12 +89,13 @@ object WatchCompanion {
             }
             putAll(value.settings.filterKeys { it !in rideMetadata })
         }
-        out.writeInt(settings.size.coerceAtMost(64))
-        settings.entries.take(64).forEach { out.text(it.key); out.text(it.value) }
-        out.text(value.message)
-        out.writeBoolean(value.tile != null)
-        value.tile?.let {
-            out.text(it.kind); out.text(it.id); out.text(it.title); out.text(it.line); out.text(it.destination)
+        out.writeInt(settings.size.coerceAtMost(limits.settings))
+        settings.entries.take(limits.settings).forEach { text(it.key); text(it.value) }
+        text(value.message)
+        val tile = if (limits.includeTile) value.tile else null
+        out.writeBoolean(tile != null)
+        tile?.let {
+            text(it.kind); text(it.id); text(it.title); text(it.line); text(it.destination)
             out.writeBoolean(it.at != null); it.at?.let { at -> out.writeLong(at.toEpochMilli()) }
             out.writeBoolean(it.live); out.writeLong(it.fetchedAt.toEpochMilli())
         }

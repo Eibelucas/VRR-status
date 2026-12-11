@@ -27,7 +27,16 @@ internal fun rideTileWindows(ride: WatchRide?, now: Instant): List<RideTileWindo
             }
         }
     }
-    if (ride.stale(now)) return emptyList()
+    if (ride.stale(now)) {
+        // No usable position estimate, but a v2 planned schedule may still be shown offline:
+        // keep the tile on the planned fallback instead of collapsing to "Daten veraltet".
+        val planned = ride.plannedTargetAt()
+        if (!ride.cancelled && planned != null && WatchFreshness.state(ride, now) == WatchDataState.OFFLINE) {
+            val end = minOf(ride.sentAt.plusSeconds(WatchFreshness.USABLE_MINUTES * 60), planned.plusSeconds(15 * 60))
+            if (end.isAfter(now)) return listOf(RideTileWindow(now.toEpochMilli(), end.toEpochMilli()))
+        }
+        return emptyList()
+    }
     val expiry = minOf(ride.sentAt.epochSecond + 121, requireNotNull(ride.fetchedAt).epochSecond + 121) * 1000
     val target = ride.liveTargetAt()?.toEpochMilli()
     val windows = mutableListOf<RideTileWindow>()

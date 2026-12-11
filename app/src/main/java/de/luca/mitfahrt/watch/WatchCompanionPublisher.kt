@@ -17,7 +17,7 @@ import java.time.Instant
 
 /** Only public saved stations/routes are mirrored. Browsing never creates a tracked ride. */
 internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
-    private val settings = AppSettingsStore(app)
+    private val settings = app.settingsStore
     private val lock = Mutex()
     private var selected = ""
     private var choices: List<Departure> = emptyList()
@@ -31,7 +31,10 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
     private var lastLibraryKey: String? = null
     private var lastLibrarySentAt: Instant = Instant.EPOCH
 
-    suspend fun publish(tracking: TrackingState, config: AppSettings, snapshot: WatchRide, forceUrgent: Boolean = false) {
+    suspend fun publish(tracking: TrackingState, config: AppSettings, snapshot: WatchRide, forceUrgent: Boolean = false) =
+        lock.withLock { publishLocked(tracking, config, snapshot, forceUrgent) }
+
+    private suspend fun publishLocked(tracking: TrackingState, config: AppSettings, snapshot: WatchRide, forceUrgent: Boolean = false) {
         val ride = tracking.ride
         val now = snapshot.sentAt
         val allRoutes = app.routePlans.current().routes

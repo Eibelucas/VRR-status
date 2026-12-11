@@ -71,7 +71,8 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
     }
 
     override fun onDataChanged(events: DataEventBuffer) {
-        for (event in events) if (event.type == DataEvent.TYPE_CHANGED && event.dataItem.uri.path == WatchProtocol.PATH)
+        for (event in events) if (event.type == DataEvent.TYPE_CHANGED &&
+            (event.dataItem.uri.path == WatchProtocol.PATH_V2 || event.dataItem.uri.path == WatchProtocol.PATH))
             store.receive(event.dataItem.data)
         else if (event.type == DataEvent.TYPE_CHANGED && event.dataItem.uri.path == WatchCompanion.LIBRARY)
             store.receiveLibrary(event.dataItem.data)
@@ -103,8 +104,10 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
             store.refreshing.value = true
             store.syncMessage.value = null
             try {
-                val buffer = client.getDataItems(Uri.parse("wear://*${WatchProtocol.PATH}"), DataClient.FILTER_LITERAL).await()
-                try { for (item in buffer) store.receive(item.data) } finally { buffer.release() }
+                for (path in listOf(WatchProtocol.PATH_V2, WatchProtocol.PATH)) {
+                    val buffer = client.getDataItems(Uri.parse("wear://*$path"), DataClient.FILTER_LITERAL).await()
+                    try { for (item in buffer) store.receive(item.data) } finally { buffer.release() }
+                }
                 val library = client.getDataItems(Uri.parse("wear://*${WatchCompanion.LIBRARY}"), DataClient.FILTER_LITERAL).await()
                 try { for (item in library) store.receiveLibrary(item.data) } finally { library.release() }
                 val mapItems = client.getDataItems(Uri.parse("wear://*${WatchFaceMapProtocol.PATH}"), DataClient.FILTER_LITERAL).await()

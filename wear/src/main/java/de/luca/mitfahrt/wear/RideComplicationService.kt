@@ -26,16 +26,16 @@ class RideComplicationService : ComplicationDataSourceService() {
     }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData = when (type) {
-        ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(text("608 · 08:35"), text("Mitfahrt, Linie 608 um 08:35"))
+        ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(text("Linie A · Uhrzeit"), text("Mitfahrt, Linie A"))
             .setTitle(text("Busstatus")).build()
-        else -> ShortTextComplicationData.Builder(text("08:35"), text("Linie 608 um 08:35"))
-            .setTitle(text("608")).build()
+        else -> ShortTextComplicationData.Builder(text("Uhrzeit"), text("Linie A"))
+            .setTitle(text("Linie A")).build()
     }
 
     private fun content(type: ComplicationType): ComplicationData {
         val store = (application as WatchApplication).store
         val library = store.library.value
-        val ride = (if (library.sentAt != Instant.EPOCH) library.ride else null) ?: store.ride.value
+        val ride = selectActiveWatchRide(store.ride.value, library)
         val face = ComplicationFace.of(ride, library.tile, Instant.now())
         val tap = PendingIntent.getActivity(this, 0, Intent(this, WatchActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val now = Instant.now()

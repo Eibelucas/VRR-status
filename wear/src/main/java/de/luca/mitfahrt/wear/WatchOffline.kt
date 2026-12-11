@@ -120,6 +120,18 @@ object WatchStartFlow {
         feedbackArrived -> Result.FAILED
         else -> Result.WAITING
     }
+
+    /**
+     * The phone answers "Fahrt wird verfolgt" before the updated library (with the new
+     * journey key) reaches the watch. That acknowledgement must wait for the journey
+     * update instead of failing the start prematurely.
+     */
+    fun resolve(previousJourney: String, currentJourney: String, feedbackArrived: Boolean, feedbackMessage: String?): Result = when {
+        currentJourney.isNotEmpty() && currentJourney != previousJourney -> Result.DONE
+        feedbackArrived && feedbackMessage == "Fahrt wird verfolgt" -> Result.WAITING
+        feedbackArrived -> Result.FAILED
+        else -> Result.WAITING
+    }
 }
 
 /** What a complication shows: the tracked ride first, otherwise the departure chosen for the tile. */

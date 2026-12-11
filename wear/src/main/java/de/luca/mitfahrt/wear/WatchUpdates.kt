@@ -125,17 +125,20 @@ object WatchUpdateReceiver {
         val prefs = prefs(app)
         val version = prefs.getLong("pending_version", 0L)
         val file = File(File(app.cacheDir, "updates"), FILE_NAME)
-        if (version <= BuildConfig.VERSION_CODE || !file.isFile) {
+        if (version < BuildConfig.VERSION_CODE || !file.isFile) {
             prefs.edit().remove("pending_version").remove("pending_node").apply()
             file.delete()
             return
         }
         if (!app.packageManager.canRequestPackageInstalls()) return
         val node = prefs.getString("pending_node", null)
-        prefs.edit().remove("pending_version").remove("pending_node").apply()
         Thread {
-            if (openInstaller(app, file)) node?.let { status(app, it, WatchApkPhase.INSTALLER_OPENED, version, "Installation auf der Uhr bestätigen.") }
-            else node?.let { status(app, it, WatchApkPhase.ERROR, version, NO_INSTALLER) }
+            // Only drop the pending marker once the installer actually opened; a failed
+            // attempt (same-version reinstall included) must stay retryable on next open.
+            if (openInstaller(app, file)) {
+                prefs(app).edit().remove("pending_version").remove("pending_node").apply()
+                node?.let { status(app, it, WatchApkPhase.INSTALLER_OPENED, version, "Installation auf der Uhr bestätigen.") }
+            } else node?.let { status(app, it, WatchApkPhase.ERROR, version, NO_INSTALLER) }
         }.start()
     }
 
