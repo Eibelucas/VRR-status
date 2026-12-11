@@ -24,6 +24,11 @@ object WatchCompanion {
     const val COMMAND = "/mitfahrt/command/v1"
     const val RESULT = "/mitfahrt/command-result/v1"
     const val MAX_BYTES = 65_536
+    private const val POSITION_ESTIMATE = "ride_position_estimate"
+    private const val PLANNED_BOARDING = "ride_planned_boarding"
+    private const val PLANNED_TERMINAL = "ride_planned_terminal"
+    private const val TIME_STATE = "ride_time_state"
+    private val rideMetadata = setOf(POSITION_ESTIMATE, PLANNED_BOARDING, PLANNED_TERMINAL, TIME_STATE)
     private val actions = setOf(
         "browse", "start", "board", "arrival", "stop", "target", "refresh",
         "map_mode", "next_leg", "missed_passed", "missed_full", "switch_alternate", "dismiss_alternate"
@@ -42,8 +47,18 @@ object WatchCompanion {
         }
         out.writeInt(value.targets.take(150).size)
         value.targets.take(150).forEach { out.writeInt(it.index); out.text(it.name) }
-        out.writeInt(value.settings.size.coerceAtMost(64))
-        value.settings.entries.take(64).forEach { out.text(it.key); out.text(it.value) }
+        // Optional metadata on the existing channel: older watches keep decoding the same ride.
+        val settings = buildMap {
+            value.ride?.let { ride ->
+                ride.positionEstimate?.let { put(POSITION_ESTIMATE, it.encode()) }
+                ride.plannedBoardingAt?.let { put(PLANNED_BOARDING, it.toEpochMilli().toString()) }
+                ride.plannedTerminalAt?.let { put(PLANNED_TERMINAL, it.toEpochMilli().toString()) }
+                if (ride.timeState.isNotEmpty()) put(TIME_STATE, ride.timeState)
+            }
+            putAll(value.settings.filterKeys { it !in rideMetadata })
+        }
+        out.writeInt(settings.size.coerceAtMost(64))
+        settings.entries.take(64).forEach { out.text(it.key); out.text(it.value) }
         out.text(value.message)
         out.writeBoolean(value.tile != null)
         value.tile?.let {
@@ -74,7 +89,15 @@ object WatchCompanion {
             val size = input.count(WatchProtocol.MAX_BYTES)
             WatchProtocol.decode(ByteArray(size).also(input::readFully))
         } else null
-        WatchLibrary(sent, entries, selected, departures, targets, settings, message, tile, ride)
+        val positionEstimate = WatchPositionEstimate.decode(settings[POSITION_ESTIMATE])
+        fun planned(key: String) = settings[key]?.toLongOrNull()?.let(Instant::ofEpochMilli)
+        WatchLibrary(sent, entries, selected, departures, targets, settings - rideMetadata, message, tile,
+            ride?.copy(
+                positionEstimate = positionEstimate,
+                plannedBoardingAt = planned(PLANNED_BOARDING) ?: ride.plannedBoardingAt,
+                plannedTerminalAt = planned(PLANNED_TERMINAL) ?: ride.plannedTerminalAt,
+                timeState = settings[TIME_STATE] ?: ride.timeState
+            ))
     }
 
     fun encodeCommand(command: WatchCommand): ByteArray {

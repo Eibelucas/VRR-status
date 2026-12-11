@@ -266,7 +266,7 @@ fun WatchScreen(
                             StatusText(if (!current.running && dataState == WatchDataState.OFFLINE) "Fahrt pausiert · Stand ${WatchFreshness.clock(current.fetchedAt ?: current.sentAt)}"
                                 else WatchFreshness.label(current, now), Amber)
                         }
-                        if (dataState != WatchDataState.EXPIRED) item {
+                        if (dataState != WatchDataState.EXPIRED || current.usablePositionEstimate(now) != null) item {
                             RideHero(
                                 ride = current,
                                 now = now,

@@ -1,5 +1,7 @@
 package de.luca.mitfahrt.data
 
+import de.luca.mitfahrt.shared.transit.SourcePolicy
+import de.luca.mitfahrt.shared.transit.TransitSources
 import java.time.Duration
 import java.time.Instant
 
@@ -77,3 +79,13 @@ object TravelEstimator {
         return estimate.takeUnless { live || ride.demo || ride.departure.cancelled }
     }
 }
+
+/** Keep the phone's existing display priority when sending the same calculation to the watch. */
+internal fun Ride.positionEstimateForDisplay(
+    now: Instant,
+    liveAllowed: Boolean,
+    policy: SourcePolicy,
+    estimate: TravelEstimate?
+): TravelEstimate? =
+    if (!demo && !departure.lineId.startsWith("offline:") && TransitSources.VRR_EFA_ID in policy.disabledSources) null
+    else TravelEstimator.fallback(this, now, liveAllowed, estimate)

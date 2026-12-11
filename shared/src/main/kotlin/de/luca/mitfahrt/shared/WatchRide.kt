@@ -26,7 +26,8 @@ data class WatchRide(
     val liveObservedAt: Instant? = null,
     val sourceId: String = "",
     val timeState: String = "",
-    val dataAgeSeconds: Long = -1L
+    val dataAgeSeconds: Long = -1L,
+    val positionEstimate: WatchPositionEstimate? = null
 ) {
     fun stale(now: Instant): Boolean = !running || refreshFailed || fetchedAt == null ||
         now.epochSecond - fetchedAt.epochSecond !in -60..120 ||
@@ -36,6 +37,13 @@ data class WatchRide(
         liveObservedAt != null || sourceId.isNotEmpty() || timeState.isNotEmpty() || dataAgeSeconds >= 0L
 
     fun resolvedTimeState(): ResolvedTimeState? = ResolvedTimeState.entries.firstOrNull { it.name == timeState }
+
+    fun usablePositionEstimate(now: Instant): WatchPositionEstimate? =
+        positionEstimate?.takeIf {
+            active && running && !demo && !cancelled &&
+                now.epochSecond - sentAt.epochSecond in -60..120 &&
+                !now.isBefore(it.measuredAt.minusSeconds(15)) && now < it.expiresAt
+        }
 
     fun plannedTargetAt(): Instant? = if (boarded) plannedTerminalAt else plannedBoardingAt
 

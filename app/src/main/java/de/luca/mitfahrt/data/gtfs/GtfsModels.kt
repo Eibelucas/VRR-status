@@ -54,6 +54,38 @@ data class GtfsFeedMetadata(
         }
 }
 
+/** Whether the imported timetable can supply the current offline departure board. */
+enum class GtfsModeStatus {
+    ONLINE_WITHOUT_IMPORT,
+    STORED_IN_OTHER_MODE,
+    LOCAL_WITHOUT_IMPORT,
+    LOCAL_UPCOMING,
+    LOCAL_EXPIRED,
+    LOCAL_CURRENT;
+
+    companion object {
+        fun resolve(usingLocalMode: Boolean, feed: GtfsFeedMetadata?, now: Instant): GtfsModeStatus = when {
+            !usingLocalMode && feed == null -> ONLINE_WITHOUT_IMPORT
+            !usingLocalMode -> STORED_IN_OTHER_MODE
+            feed == null -> LOCAL_WITHOUT_IMPORT
+            feed.isNotYetValid(now) -> LOCAL_UPCOMING
+            feed.isExpired(now) -> LOCAL_EXPIRED
+            else -> LOCAL_CURRENT
+        }
+    }
+}
+
+/** Checked but not activated. Examples are labels only, not a second copy of the timetable. */
+data class GtfsImportPreview(
+    val metadata: GtfsFeedMetadata,
+    val stopExamples: List<String>,
+    val routeExamples: List<String> = emptyList()
+) {
+    fun wouldReplaceUsableSchedule(active: GtfsFeedMetadata?, now: Instant): Boolean =
+        active != null && !active.isNotYetValid(now) && !active.isExpired(now) &&
+            (metadata.isNotYetValid(now) || metadata.isExpired(now))
+}
+
 data class GtfsStop(
     val stopId: String,
     val name: String,
@@ -62,6 +94,21 @@ data class GtfsStop(
     val platformCode: String = "",
     val parentStation: String = ""
 )
+
+/** Prefer the structured code; only fall back to an explicitly labelled suffix in the stop name. */
+internal object GtfsPlatformCode {
+    private val labelledSuffix = Regex(
+        """(?:^|\s)(Bussteig|Steig|Bstg?|Gleis)[.\s:-]*([0-9]+[a-z]?)$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun resolve(code: String, stopName: String): String {
+        if (code.isNotBlank()) return code.trim()
+        val match = labelledSuffix.find(stopName.trim()) ?: return ""
+        val prefix = if (match.groupValues[1].equals("Gleis", ignoreCase = true)) "Gleis" else "Steig"
+        return "$prefix ${match.groupValues[2]}"
+    }
+}
 
 data class GtfsCalendarRule(
     val serviceId: String,

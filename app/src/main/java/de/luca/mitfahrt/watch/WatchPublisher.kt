@@ -12,7 +12,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.tasks.await
 import java.time.Instant
 import de.luca.mitfahrt.MitfahrtApplication
+import de.luca.mitfahrt.data.AppSettings
 import de.luca.mitfahrt.data.AppSettingsStore
+import de.luca.mitfahrt.data.TrackingState
 import de.luca.mitfahrt.data.RuntimeAlertOptions
 import de.luca.mitfahrt.data.toSourcePolicy
 import de.luca.mitfahrt.shared.WatchCompanion
@@ -46,15 +48,14 @@ class WatchPublisher(context: Context, private val store: RideStore) {
         scope.launch { (contextRef as MitfahrtApplication).savedStops.state.collect { publish(urgent = true) } }
         scope.launch {
             store.state.map { state ->
-                val policy = settings.current().toSourcePolicy()
                 listOf(
-                    state.watchSnapshot(policy = policy).copy(sentAt = Instant.EPOCH),
+                    state.snapshotForWatch(Instant.now(), settings.current()).copy(sentAt = Instant.EPOCH),
                     state.transferHandoff,
                     state.missedBusPrompt,
                     state.alternateBus?.vehicle?.id
                 )
             }.distinctUntilChanged().collectLatest {
-                val active = store.state.value.watchSnapshot(policy = settings.current().toSourcePolicy())
+                val active = store.state.value.snapshotForWatch(Instant.now(), settings.current())
                 publish(urgent = true)
                 while (active.running && active.active) {
                     delay(60_000)
@@ -91,6 +92,12 @@ class WatchPublisher(context: Context, private val store: RideStore) {
         }
     }
 
+    private fun TrackingState.snapshotForWatch(now: Instant, config: AppSettings) = watchSnapshot(
+        now, policy = config.toSourcePolicy(),
+        positionEstimateEnabled = config.bool("gps_travel_time", true),
+        gpsEnabled = config.bool("gps_next_stop", true)
+    )
+
     private suspend fun publish(forceMap: Boolean = false, urgent: Boolean = true) {
         try {
             val now = Instant.now()
@@ -99,7 +106,7 @@ class WatchPublisher(context: Context, private val store: RideStore) {
             }
             val tracking = store.state.value
             val currentSettings = settings.current()
-            val snapshot = tracking.watchSnapshot(now, policy = currentSettings.toSourcePolicy())
+            val snapshot = tracking.snapshotForWatch(now, currentSettings)
             val normalizedKey = snapshot.copy(sentAt = Instant.EPOCH).toString()
             val rideChanged = normalizedKey != lastRideKey
             val heartbeatDue = now.epochSecond - lastRideSentAt.epochSecond >= 55
@@ -117,7 +124,7 @@ class WatchPublisher(context: Context, private val store: RideStore) {
             }
             val gpsEnabled = currentSettings.bool("gps_next_stop", true) && currentSettings.string("location_mode") != "off"
             watchFaceMap.publish(tracking, gpsEnabled = gpsEnabled, force = forceMap)
-            companion.publish(forceUrgent = urgent && (rideChanged || forceMap))
+            companion.publish(tracking, currentSettings, snapshot, forceUrgent = urgent && (rideChanged || forceMap))
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (_: Exception) { /* Optional companion must never interrupt the phone journey. */ }
     }

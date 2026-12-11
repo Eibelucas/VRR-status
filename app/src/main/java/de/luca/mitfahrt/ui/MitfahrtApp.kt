@@ -736,7 +736,7 @@ internal fun RideHero(
         .resolveRideStatus(now, policy)
     val vrrDisabled = !ride.demo && !ride.departure.lineId.startsWith("offline:") &&
         TransitSources.VRR_EFA_ID in policy.disabledSources
-    val positionEstimate = if (vrrDisabled) null else TravelEstimator.fallback(ride, now, liveAllowed, estimate)
+    val positionEstimate = ride.positionEstimateForDisplay(now, liveAllowed, policy, estimate)
     val dataFresh = resolved?.time?.state == ResolvedTimeState.LIVE || ride.demo
     val waiting = !ride.boarded
     val boarding = ride.boardingTime()
@@ -1140,7 +1140,6 @@ internal fun DepartureRow(d: Departure, now: Instant, loading: Boolean, enabled:
                 color = if (d.cancelled) Soft else Paper)
             val detail = if (d.cancelled) "Fällt aus" else listOfNotNull(
                 if (showStop) shortName(d.stopName) + (distance?.let { " · $it m" } ?: "") else null,
-                d.platform.takeIf { it.isNotBlank() }?.let { "Steig $it" },
                 when {
                     live == null -> null
                     settings.string("delay_display") == "times" && d.delayMinutes != 0 -> "Plan ${clockTime(d.planned)}"
@@ -1164,6 +1163,7 @@ internal fun DepartureRow(d: Departure, now: Instant, loading: Boolean, enabled:
                 else -> minutesLabel(live, now)
             }, style = BoardTime, color = if (d.cancelled) Soft else Paper,
                 textDecoration = if (d.cancelled) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
+            if (!d.cancelled) DeparturePlatformLabel(d.platform, d.stopId, d.stopName)
             if (!d.cancelled) when {
                 live != null -> SourceMark(TimeSource.LIVE)
                 stale -> Text("Stand ${clockTime(d.observedAt)}", color = Soft, fontSize = 12.sp, lineHeight = 16.sp)
@@ -1220,7 +1220,6 @@ private fun ResolvedDepartureRow(
                 null
             }
             val detail = listOfNotNull(
-                entry.platform?.takeIf { it.isNotBlank() }?.let { "Steig $it" },
                 plannedAt?.let { "Plan ${clockTime(it)}" },
                 when {
                     cancelled -> "Fällt aus"
@@ -1261,6 +1260,7 @@ private fun ResolvedDepartureRow(
                     color = if (cancelled) Soft else Paper,
                     textDecoration = if (cancelled) androidx.compose.ui.text.style.TextDecoration.LineThrough else null
                 )
+                if (!cancelled) DeparturePlatformLabel(entry.platform, status.stopId, status.stopName)
                 if (!cancelled) when {
                     entry.isFictionalNotLive -> Text("Test · nicht live", color = Amber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     isLive -> SourceMark(TimeSource.LIVE)
@@ -1269,6 +1269,17 @@ private fun ResolvedDepartureRow(
             }
         }
     }
+}
+
+@Composable
+internal fun DeparturePlatformLabel(platform: String?, stopId: String, stopName: String) {
+    val label = PlatformHubHelper.departurePlatformLabel(platform, stopId, stopName) ?: return
+    Text(
+        label,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = if (platform.isNullOrBlank()) Amber else Paper
+    )
 }
 
 /**

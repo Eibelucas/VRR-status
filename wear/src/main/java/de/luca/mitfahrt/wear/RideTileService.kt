@@ -62,7 +62,7 @@ class RideTileService : TileService() {
         selectedMode: Boolean = false): LayoutElementBuilders.Layout {
         val current = ride?.takeIf { it.active && !selectedMode }
         val stale = if (selectedMode) selection != null && (expired || now.epochSecond - selection.fetchedAt.epochSecond !in -30..120)
-            else current != null && (expired || current.stale(now))
+            else current != null && (expired || current.stale(now) && current.usablePositionEstimate(now) == null)
         val display = current?.let { rideTimeDisplay(it, now, minutesOnly = true, expired = expired) }
         val value = if (selectedMode) selection?.at?.atZone(ZoneId.of("Europe/Berlin"))?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "Keine Abfahrt"
             else display?.value ?: "Keine Fahrt"
@@ -77,6 +77,7 @@ class RideTileService : TileService() {
             !current.running -> "Fahrt pausiert"
             stale -> "Daten veraltet"
             current.cancelled -> "Andere Fahrt wählen"
+            current.usablePositionEstimate(now) != null -> display!!.detail
             else -> listOfNotNull(current.source.takeIf { it.isNotBlank() }, current.fetchedAt?.let {
                 "Stand ${it.atZone(ZoneId.of("Europe/Berlin")).format(DateTimeFormatter.ofPattern("HH:mm"))}"
             }).joinToString(" · ")

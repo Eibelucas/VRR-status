@@ -1,6 +1,10 @@
 package de.luca.mitfahrt.wear
 
 import de.luca.mitfahrt.shared.WatchRide
+import de.luca.mitfahrt.shared.WatchCompanion
+import de.luca.mitfahrt.shared.WatchLibrary
+import de.luca.mitfahrt.shared.WatchPositionEstimate
+import de.luca.mitfahrt.shared.WatchProtocol
 import de.luca.mitfahrt.shared.transit.ResolvedTimeState
 import de.luca.mitfahrt.shared.transit.TransitSources
 import org.junit.Assert.*
@@ -83,4 +87,35 @@ class WatchRideDisplayTest {
         assertEquals(WatchDataState.EXPIRED, WatchFreshness.state(v2Live, afterExpiry))
         assertEquals(RideTimeDisplay("–", "Daten veraltet"), rideTimeDisplay(v2Live, afterExpiry))
     }
+    @Test fun `selected bus estimate survives the watch transfer without a fake countdown`() {
+        val direct = waiting().copy(
+            plannedBoardingAt = now.plusSeconds(300),
+            timeState = ResolvedTimeState.SCHEDULE_ONLY.name
+        )
+        val withEstimate = direct.copy(positionEstimate = WatchPositionEstimate(65, "bus", now.minusSeconds(15)))
+        val library = WatchCompanion.decode(WatchCompanion.encode(WatchLibrary(now, ride = withEstimate)))
+        val v2 = WatchProtocol.decode(WatchProtocol.encodeV2(direct))
+        val snapshot = selectActiveWatchRide(v2, library)!!
+        assertEquals(direct.plannedBoardingAt, snapshot.plannedBoardingAt)
+        assertEquals(RideTimeDisplay("2 Min", "Geschätzt · Busposition"), rideTimeDisplay(snapshot, now))
+        assertEquals("2 Min", rideTimeDisplay(snapshot, now.plusSeconds(70)).value)
+        val expiry = now.plusSeconds(75)
+        assertEquals(expiry.toEpochMilli(), rideTileWindows(snapshot, now).first().endMillis)
+        assertEquals(expiry.toEpochMilli(), rideTileWindows(snapshot, now)[1].startMillis)
+        assertEquals("09:05", rideTimeDisplay(snapshot, expiry).value)
+        assertEquals("09:05", rideTimeDisplay(selectActiveWatchRide(null, library)!!, expiry).value)
+        assertEquals(null, WatchProtocol.decode(WatchProtocol.encodeV1(withEstimate)).positionEstimate)
+    }
+
+    @Test fun `reconnected watch does not reuse an older estimate with a new ride update`() {
+        val prior = waiting().copy(positionEstimate = WatchPositionEstimate(65, "bus", now))
+        val library = WatchCompanion.decode(WatchCompanion.encode(WatchLibrary(now, ride = prior)))
+        val newer = waiting().copy(sentAt = now.plusSeconds(20), line = "99")
+        val chosen = selectActiveWatchRide(newer, library)!!
+        assertEquals("99", chosen.line)
+        assertNull(chosen.usablePositionEstimate(now.plusSeconds(20)))
+        assertNull(prior.copy(running = false).usablePositionEstimate(now))
+        assertNull(prior.copy(cancelled = true).usablePositionEstimate(now))
+    }
+
 }
