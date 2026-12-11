@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,6 +67,7 @@ fun WatchScreen(
     var confirmation by remember { mutableStateOf<WatchDeparture?>(null) }
     var confirmStop by remember { mutableStateOf(false) }
     var confirmationContext by remember { mutableStateOf("") }
+    var showProvenance by remember { mutableStateOf(false) }
     var confirmationJourney by remember { mutableStateOf("") }
     val journey = library.settings["journey_key"].orEmpty()
     val vrrEnabled = DirectVrr.isAllowed(library.settings)
@@ -274,6 +277,21 @@ fun WatchScreen(
                                 leaveLabel = leaveLabel.takeIf { !current.boarded },
                                 hubPlatform = hubPlatform.takeIf { !current.boarded }
                             )
+                        }
+                        // "Woher kommt diese Zeit?" on the wrist, incl. when the phone sent this snapshot.
+                        item {
+                            FilledTonalButton(onClick = { showProvenance = !showProvenance }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Woher kommt diese Zeit?")
+                            }
+                        }
+                        if (showProvenance) {
+                            val provenance = WatchProvenance.from(current, now)
+                            item { StatusText("Fahrplan: ${WatchProvenance.clock(provenance.plannedAt)}", Soft) }
+                            item { StatusText("Angezeigte Zeit: ${WatchProvenance.clock(provenance.displayedAt)} (${provenance.badge})", Lime) }
+                            item { StatusText("Basis: ${provenance.basis}", Soft) }
+                            item { StatusText("Quelle: ${provenance.sourceLabel}", Soft) }
+                            item { StatusText("Datenalter: ${provenance.ageLabel}", Soft) }
+                            item { StatusText("Vom Handy: ${WatchProvenance.clock(provenance.phoneSentAt)} Uhr", Lime) }
                         }
                         // Alternate bus suggestion right on the wrist.
                         if (altBusLine.isNotBlank()) {
@@ -571,7 +589,9 @@ private fun RideHero(
             display.detail
         }
         Text(primaryValue, color = Color.White, fontSize = if (!large || primaryValue.length > 7) 24.sp else 36.sp, fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+            textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { contentDescription = "Zeit $primaryValue, $secondaryDetail. Antippen für Herkunft." })
         Spacer(Modifier.height(4.dp))
         Text(secondaryDetail, color = Color.White, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }

@@ -57,6 +57,11 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val launchRequest by entryIntent.collectAsStateWithLifecycle()
             val settings by vm.settings.collectAsStateWithLifecycle()
+            LaunchedEffect(settings.string("app_language"), settings.string("app_icon")) {
+                AppLocale.apply(context, settings.string("app_language", "system"))
+                // Re-assert the one-enabled-alias invariant (cheap, idempotent, DONT_KILL_APP).
+                runCatching { AppIconManager.apply(context, settings.string("app_icon", "default")) }
+            }
             LaunchedEffect(launchRequest) {
                 launchRequest?.let { request ->
                     vm.handleLaunchIntent(request)

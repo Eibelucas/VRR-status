@@ -28,12 +28,42 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Mitfahrt"
         android:usesCleartextTraffic="false">
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+        <!-- MainActivity stays exported for explicit launches (widgets, notifications,
+             Robolectric); the LAUNCHER intent-filter lives only on the icon aliases below,
+             exactly one of which is enabled at a time (see AppIconManager). -->
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" />
+        <activity-alias android:name=".MainActivityDefault" android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_default" android:label="Mitfahrt"
+            android:enabled="true" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias android:name=".MainActivityDark" android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_dark" android:label="Mitfahrt"
+            android:enabled="false" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".MainActivityMinimal" android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_minimal" android:label="Mitfahrt"
+            android:enabled="false" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".MainActivityRetro" android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_retro" android:label="Mitfahrt"
+            android:enabled="false" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <receiver android:name=".widgets.MitfahrtWidgetProvider" android:exported="false"
             android:label="@string/mitfahrt_widget_label">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>

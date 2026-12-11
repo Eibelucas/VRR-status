@@ -17,6 +17,13 @@ import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.SettingsBrightness
+import androidx.compose.material.icons.outlined.Sensors
+import androidx.compose.material.icons.outlined.Cancel
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.DirectionsBus
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,6 +39,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
@@ -124,14 +132,32 @@ internal val MitfahrtTypography: Typography = Typography().let { t ->
 /** Time column of a departure board. */
 internal val BoardTime = TextStyle(fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = Tabular)
 
-/** Three radii with meaning: sign 6, control 12, container 20. */
+/** Expressive shape scale: sign 6, controls 14, containers 24, sheets/dialogs 28. */
 internal val MitfahrtShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(20.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp),
 )
+
+/** Expressive pill shape for buttons/chips that want the full Material 3 Expressive pill. */
+internal val PillShape = RoundedCornerShape(50)
+
+/** Expressive spring used while motion is allowed; instant (snap) when reduced motion is on. */
+@Composable
+internal fun expressiveSpring(): androidx.compose.animation.core.AnimationSpec<Float> =
+    if (reduceMotion) androidx.compose.animation.core.snap()
+    else androidx.compose.animation.core.spring(
+        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)
+
+/** Tonal container colour a few steps between [base] and [towards] (0f = base, 1f = towards). */
+internal fun tonalStep(base: Color, towards: Color, fraction: Float): Color = Color(
+    red = base.red + (towards.red - base.red) * fraction,
+    green = base.green + (towards.green - base.green) * fraction,
+    blue = base.blue + (towards.blue - base.blue) * fraction,
+    alpha = 1f)
 internal val SignShape = RoundedCornerShape(6.dp)
 
 @Composable
@@ -164,6 +190,10 @@ internal fun MitfahrtTheme(content: @Composable () -> Unit) {
     val background = if (dark && settings.bool("oled", false)) Color.Black else original.background
     val seed = when (settings.string("accent", "new")) {
         "system" -> base.primary
+        "ocean" -> if (dark) Color(0xFF8FC3FF) else Color(0xFF00579B)
+        "forest" -> if (dark) Color(0xFF8FD6A4) else Color(0xFF006B3F)
+        "amber" -> if (dark) Color(0xFFFFC46B) else Color(0xFF9A5200)
+        "mono" -> if (dark) Color(0xFFE3E2E6) else Color(0xFF44474F)
         "custom" -> runCatching { Color(android.graphics.Color.parseColor(settings.string("accent_hex", "#B40055"))) }.getOrDefault(original.accent)
         else -> original.accent
     }
@@ -200,8 +230,13 @@ internal fun MitfahrtTheme(content: @Composable () -> Unit) {
             surfaceVariant = palette.well, onSurfaceVariant = palette.muted,
             surfaceTint = Color.Transparent,
             surfaceBright = palette.surface, surfaceDim = palette.background,
-            surfaceContainerLowest = palette.surface, surfaceContainerLow = palette.surface, surfaceContainer = palette.surface,
-            surfaceContainerHigh = palette.surface, surfaceContainerHighest = palette.surface,
+            // Expressive tonal hierarchy: each container level is a visible step between page
+            // background and the card surface, so boards/cards/nav bar read as distinct layers.
+            surfaceContainerLowest = tonalStep(palette.background, palette.surface, 0.55f),
+            surfaceContainerLow = tonalStep(palette.background, palette.surface, 0.8f),
+            surfaceContainer = palette.surface,
+            surfaceContainerHigh = tonalStep(palette.surface, palette.text, if (dark) 0.10f else 0.06f),
+            surfaceContainerHighest = tonalStep(palette.surface, palette.text, if (dark) 0.18f else 0.11f),
             inverseSurface = palette.text, inverseOnSurface = palette.background,
             outline = palette.outline, outlineVariant = palette.hairline, scrim = Color.Black)
         MaterialTheme(colorScheme = scheme, typography = MitfahrtTypography, shapes = MitfahrtShapes) {
@@ -237,6 +272,77 @@ internal fun LineSign(line: String, onBrand: Boolean = false, large: Boolean = f
     }
 }
 
+/** Neutral status rows so contrast/readability of a theme can be judged before applying it. */
+@Composable
+internal fun ThemePreviewCard() {
+    Surface(shape = ControlShape, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Vorschau: Zustände vor dem Anwenden prüfen", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            listOf(
+                "Live" to "Live · Prognose frisch",
+                "Fahrplan" to "Fahrplan · nur Planzeit",
+                "Geschätzt" to "Geschätzt · aus Position",
+                "Verspätung" to "Verspätung +3 Min",
+                "Ausfall" to "Ausfall · Fahrt entfällt",
+                "Anmeldung" to "Anmeldung / Rufbus nötig",
+                "Steig" to "Steig 4 · Gleis am Hauptbahnhof",
+                "Veraltet" to "Veraltet · Stand vor 12 Min"
+            ).forEach { (kind, label) ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val icon = when (kind) {
+                        "Live" -> Icons.Outlined.Sensors
+                        "Ausfall" -> Icons.Outlined.Cancel
+                        "Anmeldung" -> Icons.Outlined.Call
+                        "Steig" -> Icons.Outlined.LocationOn
+                        "Veraltet" -> Icons.Outlined.History
+                        else -> Icons.Outlined.Schedule
+                    }
+                    Icon(icon, null, tint = when (kind) { "Ausfall" -> Amber; "Veraltet" -> Amber; else -> Lime }, modifier = Modifier.size(16.dp))
+                    Text(label, fontSize = 13.sp, color = Paper,
+                        textDecoration = if (kind == "Ausfall") androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
+                }
+            }
+        }
+    }
+}
+
+/** App-icon picker with preview tiles; exactly one launcher alias stays enabled (see AppIconManager). */
+@Composable
+internal fun AppIconPickerRow() {
+    val context = LocalContext.current
+    val store = rememberAppSettingsStore()
+    val settings by store.state.collectAsStateWithLifecycle()
+    val current = settings.string("app_icon", "default")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("App-Symbol", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text("Nur ein Symbol ist im Launcher aktiv. Das Design der App bleibt unverändert.", color = Soft, fontSize = 12.sp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                "default" to "Standard",
+                "dark" to "Dunkel",
+                "minimal" to "Minimal",
+                "retro" to "Retro"
+            ).forEach { (key, label) ->
+                val selected = current == key
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                        .background(when (key) { "dark" -> Color(0xFF18131D); "minimal" -> Well; "retro" -> Color(0xFF8A6D3B); else -> Color(0xFFB40055) })
+                        .border(if (selected) 2.5.dp else 1.dp, if (selected) Paper else Hairline, RoundedCornerShape(12.dp))
+                        .clickable(role = Role.RadioButton) {
+                            store.set("app_icon", key)
+                            de.luca.mitfahrt.data.AppIconManager.apply(context, key)
+                        }
+                        .semantics { contentDescription = "App-Symbol $label"; stateDescription = if (selected) "ausgewählt" else "nicht ausgewählt" },
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.DirectionsBus, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    Text(label, fontSize = 11.sp, color = if (selected) Paper else Soft, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceCard() {
@@ -246,7 +352,7 @@ fun AppearanceCard() {
     val accentMode = settings.string("accent", "new")
     val accentHex = settings.string("accent_hex", "#B40055")
     val fontScale = settings.int("font_scale", 100).coerceIn(85, 150)
-    val density = settings.string("density", "standard")
+    val density = settings.string("density", "normal")
     val previewPad = when (density) { "compact" -> 10.dp; "comfortable" -> 16.dp; else -> 13.dp }
     val swatches = listOf(
         "#B40055" to "NEW Beere",
@@ -291,6 +397,10 @@ fun AppearanceCard() {
                 }
             }
 
+            // Live theme preview: every state is distinguishable by text/icon, never colour alone.
+            ThemePreviewCard()
+            AppIconPickerRow()
+
             // Theme selector
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Modus", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
@@ -315,12 +425,16 @@ fun AppearanceCard() {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Akzentfarbe", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                    if (Build.VERSION.SDK_INT >= 31) {
-                        FilterChip(
-                            selected = accentMode == "system",
-                            onClick = { store.set("accent", if (accentMode == "system") "new" else "system") },
-                            label = { Text("Android-Farben", fontSize = 12.sp) }
-                        )
+                    FilterChip(
+                        selected = accentMode == "system",
+                        onClick = { store.set("accent", if (accentMode == "system") "new" else "system") },
+                        label = { Text("Android-Farben", fontSize = 12.sp) }
+                    )
+                }
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("ocean" to "Ozeanblau", "forest" to "Signalgrün", "amber" to "Bernstein", "mono" to "Monochrom").forEach { (mode, label) ->
+                        FilterChip(selected = accentMode == mode, onClick = { store.set("accent", mode) }, label = { Text(label, maxLines = 1) })
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -330,7 +444,7 @@ fun AppearanceCard() {
                         val swatchColor = remember(hex) { Color(android.graphics.Color.parseColor(hex)) }
                         Box(
                             Modifier
-                                .size(38.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .background(swatchColor)
                                 .then(if (selected) Modifier.border(2.5.dp, Paper, CircleShape) else Modifier.border(1.dp, Hairline, CircleShape))

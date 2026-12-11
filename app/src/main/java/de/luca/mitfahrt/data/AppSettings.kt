@@ -24,12 +24,13 @@ data class SettingDefinition(
     val range: IntRange = 0..100, val advanced: Boolean = false, val hint: String = ""
 ) {
     fun clean(value: String): String? {
-        val text = value.trim()
+        // Template texts keep trailing spaces while typing; other values are trimmed as before.
+        val text = if (key.startsWith("tpl_")) value else value.trim()
         if (text.length > 4096 || text.any { it == '\u0000' }) return null
         return when (kind) {
             SettingKind.BOOLEAN -> text.takeIf { it == "true" || it == "false" }
             SettingKind.CHOICE -> (SettingsMigration.choice(key, text) ?: text).takeIf { v -> choices.any { it.value == v } }
-            SettingKind.NUMBER -> text.toIntOrNull()?.takeIf { it in range && (key != "trip_walking_speed" || it == 0 || it >= 50) }?.toString()
+            SettingKind.NUMBER -> text.toIntOrNull()?.takeIf { it in range }?.toString()
             SettingKind.TEXT -> when (key) {
                 "quiet_start", "quiet_end" -> runCatching { LocalTime.parse(text).toString() }.getOrNull()
                 "routes_free_dates" -> runCatching {
@@ -71,7 +72,7 @@ data class SettingDefinition(
 /** Values of earlier versions that are mapped instead of being dropped. */
 object SettingsMigration {
     /** Bottom navigation since the journey planner: "Fahrt" became "Start", "Haltestellen" became "In der Nähe". */
-    val TABS = listOf("home", "nearby", "reports", "settings")
+    val TABS = listOf("home", "nearby", "reports")
     val TAB_ALIASES = mapOf("ride" to "home", "stops" to "nearby")
     val HOME_CARDS = listOf("planned", "school", "suggestions", "last", "map")
     private val CHOICES = mapOf("start_page" to mapOf("ride" to "home", "stops" to "nearby"))
@@ -103,7 +104,7 @@ object SettingsCatalog {
         c("trip_route_type", "Verbindungen bevorzugen", "trip", "leasttime", "leasttime" to "Schnellste", "leastinterchange" to "Wenig Umstiege", "leastwalking" to "Wenig Fußweg"),
         c("trip_max_changes", "Umstiege höchstens", "trip", "any", "any" to "Beliebig", "0" to "Nur direkt", "1" to "1", "2" to "2", "3" to "3"),
         c("trip_walk_speed", "Gehgeschwindigkeit", "trip", "normal", "slow" to "Langsam", "normal" to "Normal", "fast" to "Schnell"),
-        n("trip_walking_speed", "Eigene Gehgeschwindigkeit in cm/s", "trip", 0, 0..220, true, "0 verwendet die Stufe oben. Eigene Werte ab 50 cm/s."),
+        n("trip_walking_speed", "Eigene Gehgeschwindigkeit in cm/s", "trip", 0, 0..220, true, "0 verwendet die Stufe oben. Jeder Wert im Bereich ist frei einstellbar."),
         n("trip_transfer_buffer", "Extra Zeit beim Umsteigen", "trip", 0, 0..20, hint = "Minuten zusätzlich zum Fußweg."),
         t("trip_preferred_lines", "Wunschlinien", "trip", hint = "Liniennummern durch Kommas getrennt eintragen."),
         t("trip_excluded_stops", "Haltestellen bei der Suche meiden", "trip"),
@@ -248,12 +249,12 @@ object SettingsCatalog {
         n("arrival_retention_days", "Eigene Ankunft nach Tagen löschen", "reports", 0, 0..365, true, "0 = behalten"),
         b("wifi_detection", "NEW-Hotspot erkennen", "automation", true),
         t("wifi_names", "Bekannte Bus-WLANs", "automation", "NEW-Hotspot", hint = "Namen durch Kommas trennen."),
-        b("wifi_confirm", "Hinweis zur WLAN-Erkennung anzeigen", "automation", true),
         b("learn_stops", "Haltestellen vorschlagen", "automation", true),
         b("learn_routes", "Strecken vorschlagen", "automation", true),
         c("suggestion_threshold", "Vorschläge nach Aufrufen", "automation", "3", "3" to "3 Aufrufe", "5" to "5 Aufrufe", "10" to "10 Aufrufe"),
         c("theme", "Helligkeit", "appearance", "system", "system" to "Wie Android", "light" to "Hell", "dark" to "Dunkel"),
-        c("accent", "Farben", "appearance", "new", "new" to "NEW", "system" to "Android", "custom" to "Eigene Akzentfarbe"),
+        c("accent", "Farben", "appearance", "new", "new" to "NEW Beere", "system" to "Android Systemfarben", "ocean" to "Ozeanblau", "forest" to "Signalgrün", "amber" to "Bernstein", "mono" to "Monochrom", "custom" to "Eigene Akzentfarbe"),
+        c("app_icon", "App-Symbol", "appearance", "default", "default" to "Standard (Beere)", "dark" to "Dunkel", "minimal" to "Minimal", "retro" to "Retro"),
         t("accent_hex", "Eigene Akzentfarbe", "appearance", "#B40055", false, "Hex-Farbe, z. B. #B40055"),
         b("oled", "Schwarzer Hintergrund", "appearance", false),
         c("density", "Informationsdichte", "appearance", "normal", "compact" to "Kompakt", "normal" to "Normal", "comfortable" to "Großzügig"),
@@ -261,7 +262,7 @@ object SettingsCatalog {
         b("high_contrast", "Hoher Kontrast", "appearance", false),
         b("reduce_motion", "Weniger Animationen", "appearance", false),
         c("surface_style", "Kartenstil", "appearance", "flat", "flat" to "Flächen", "outlined" to "Umrandungen"),
-        t("nav_order", "Navigation & Reihenfolge", "appearance", "home,nearby,reports,settings", hint = "home, nearby, reports, settings"),
+        t("nav_order", "Navigation & Reihenfolge", "appearance", "home,nearby,reports", hint = "home, nearby, reports"),
         c("location_mode", "Standort verwenden", "privacy", "active", "off" to "Aus", "foreground" to "Bei geöffneter App", "active" to "Auch während aktiver Fahrten"),
         b("history_enabled", "Fahrthistorie speichern", "privacy", true),
         n("history_days", "Fahrthistorie nach Tagen löschen", "privacy", 0, 0..365, true, "0 = behalten"),
