@@ -204,6 +204,7 @@ class RideService : Service(), LocationListener {
             return START_NOT_STICKY
         }
         if (intent?.action == STOP) {
+            store.state.value.ride?.takeUnless { it.demo }?.let { fireHomeAssistantWebhook(HomeAssistantWebhook.EVENT_RIDE_ENDED, it.departure.line) }
             app.journeyReports.noteEnd(de.luca.mitfahrt.reports.RideEnd.MANUAL)
             store.clear()
             stopSelf()
@@ -231,9 +232,23 @@ class RideService : Service(), LocationListener {
         }
         store.update { it.copy(running = true) }
         if (!ensureForeground()) return START_NOT_STICKY
-        explicitlyStarted?.takeUnless { it.demo }?.let(app.archive::record)
+        explicitlyStarted?.takeUnless { it.demo }?.let { started ->
+            app.archive.record(started)
+            fireHomeAssistantWebhook(HomeAssistantWebhook.EVENT_RIDE_STARTED, started.departure.line)
+        }
         ensureLoopsStarted()
         return START_NOT_STICKY
+    }
+
+    /**
+     * Opt-in Home Assistant webhook: fire-and-forget on Dispatchers.IO, never blocks tracking.
+     * Sends only event name, line label and timestamp — no coordinates or personal data.
+     * No-ops entirely unless all three privacy settings are configured by the user.
+     */
+    private fun fireHomeAssistantWebhook(event: String, line: String) {
+        scope.launch(Dispatchers.IO) {
+            runCatching { HomeAssistantWebhook(customization.current()).send(event, line) }
+        }
     }
 
     /** Brief DATA_SYNC promotion so a startForegroundService caller never times out, then stop. */
@@ -410,6 +425,7 @@ class RideService : Service(), LocationListener {
                             "Nächster Ausstieg: ${shortName(currentRide.exitTargetStop()?.name.orEmpty())}" +
                                 (if (gpsBased) " · per GPS erkannt" else "") + (transfer?.let { " · $it" } ?: ""),
                             currentRide.exitTargetStop()?.estimated?.takeIf { it > checkNow } ?: checkNow.plusSeconds(60), runtime)
+                        if (emitted) fireHomeAssistantWebhook(HomeAssistantWebhook.EVENT_EXIT_APPROACHING, currentRide.departure.line)
                         // Spoken only together with the vibration it accompanies, so it never repeats.
                         val exitRoute = SpeechRoute.of(settings.string("exit_audio", "off"))
                         if (emitted && exitRoute != SpeechRoute.OFF) speechFor().speak(
@@ -1070,6 +1086,7 @@ class RideService : Service(), LocationListener {
                     message = "Ausstieg erkannt. ${handoff.label} ab ${handoff.nextStopName}.") }
                 return false
             }
+            fireHomeAssistantWebhook(HomeAssistantWebhook.EVENT_RIDE_ENDED, ride.departure.line)
             store.clear()
             return true
         }

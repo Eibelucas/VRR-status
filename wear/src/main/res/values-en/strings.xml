@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Open translation scaffolding (Roadmap 2). German (values/) remains the fallback. -->
+<resources>
+    <string name="app_name">Mitfahrt</string>
+    <string name="nav_live">Live</string>
+    <string name="nav_schedule">Schedule</string>
+    <string name="nav_home">Home</string>
+    <string name="status_stale">Stale</string>
+    <string name="status_cancelled">Cancelled</string>
+    <string name="status_on_demand">On-demand</string>
+    <string name="stop_platform">Platform</string>
+    <string name="stop_track">Track</string>
+    <string name="action_board">Board</string>
+    <string name="action_exit">Get off</string>
+    <string name="settings_language">App language</string>
+    <string name="accessibility_navigate_back">Back</string>
+    <string name="accessibility_departures">Departures</string>
+    <string name="accessibility_live_status">Live status</string>
+</resources>

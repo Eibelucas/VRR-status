@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Open translation scaffolding (Roadmap 2). German is the default/fallback language.
+     Add translations via community PRs to values-<locale>/strings.xml; see docs/TRANSLATIONS.md. -->
+<resources>
+    <string name="app_name">Mitfahrt</string>
+    <string name="nav_live">Live</string>
+    <string name="nav_schedule">Fahrplan</string>
+    <string name="nav_home">Start</string>
+    <string name="nav_nearby">In der Nähe</string>
+    <string name="nav_reports">Berichte</string>
+    <string name="nav_settings">Einstellungen</string>
+    <string name="status_stale">Veraltet</string>
+    <string name="status_cancelled">Ausfall</string>
+    <string name="status_on_demand">Anmeldung / Rufbus</string>
+    <string name="status_delayed_minutes">+%1$d Min</string>
+    <string name="stop_platform">Steig</string>
+    <string name="stop_track">Gleis</string>
+    <string name="action_board">Einstieg</string>
+    <string name="action_exit">Ausstieg</string>
+    <string name="action_search">Suchen</string>
+    <string name="action_retry">Erneut versuchen</string>
+    <string name="settings_language">App-Sprache</string>
+    <string name="settings_language_system">Wie System</string>
+    <string name="accessibility_navigate_back">Zurück</string>
+    <string name="accessibility_departures">Abfahrten</string>
+    <string name="accessibility_live_status">Live-Status</string>
+</resources>

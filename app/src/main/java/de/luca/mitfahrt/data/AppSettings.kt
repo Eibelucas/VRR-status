@@ -58,6 +58,10 @@ data class SettingDefinition(
                     .distinct().joinToString(",")
                 "report_fields" -> (text.split(',').map(String::trim).filter { it in listOf("line", "route", "date", "operator_times", "own_arrival", "sources") } + "sources")
                     .distinct().joinToString(",")
+                "ha_webhook_events" -> text.split(',').map(String::trim)
+                    .filter { it in listOf("ride_started", "exit_approaching", "ride_ended") }
+                    .distinct().joinToString(",")
+                "analytics_endpoint", "ha_webhook_url" -> text.takeIf { v -> v.none { it.isISOControl() } }
                 else -> if (key.startsWith("tpl_")) TextTemplates.clean(text, TextTemplates.slots.firstOrNull { it.key == key }?.maxLength ?: 120) else text
             }
         }
@@ -264,6 +268,16 @@ object SettingsCatalog {
         b("trip_history", "Suchverlauf der Verbindungssuche speichern", "privacy", true,
             hint = "Nur Start und Ziel, nie dein Standort. Einträge einzeln löschbar."),
         b("export_personal", "Persönliche Angaben in Sicherungen", "privacy", false, true),
+        c("app_language", "App-Sprache", "appearance", "system", "system" to "Wie System", "de" to "Deutsch", "en" to "English"),
+        b("analytics_opt_in", "Nutzungs- & Fehlerstatistik (freiwillig)", "privacy", false,
+            hint = "Standardmäßig aus. Es werden nur grobe, vorgegebene Zähler ohne Standorte, Haltestellen, Routen, Suchanfragen oder Gerätekennungen gespeichert."),
+        t("analytics_endpoint", "Statistik-Endpunkt (eigenes Ziel)", "privacy", advanced = true,
+            hint = "Optional, nur HTTPS oder lokale Adresse. Ohne Endpunkt bleibt alles lokal. Wird nie exportiert."),
+        b("ha_webhook_enabled", "Home Assistant Webhook (freiwillig)", "privacy", false,
+            hint = "Sendet nur Ereignisname, Linie und Zeitpunkt an dein eigenes Zuhause. Keine Standorte, keine Hintergrund-Ortung."),
+        t("ha_webhook_url", "Home Assistant Webhook-Adresse", "privacy", advanced = true,
+            hint = "Nur HTTPS oder lokale/LAN-Adresse. Wird nie exportiert."),
+        t("ha_webhook_events", "Home Assistant Ereignisse", "privacy", hint = "ride_started, exit_approaching, ride_ended (durch Kommas getrennt)."),
         c("update_check", "Nach Updates suchen", "updates", "open", "manual" to "Nur manuell", "open" to "Beim Öffnen", "daily" to "Täglich", "weekly" to "Wöchentlich"),
         b("update_wifi_only", "APK nur über WLAN herunterladen", "updates", false),
         b("update_show_changes", "Änderungen vor dem Update anzeigen", "updates", true)
@@ -399,7 +413,7 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
         // Legacy credential keys are always stripped, even if an older install still carries them.
         val credentialKeys = setOf("vrs_requestor_ref", "vrs_trias_endpoint")
         val excluded = credentialKeys + if (includePersonal) emptySet() else setOf(
-            "report_name", "report_class", "report_note"
+            "report_name", "report_class", "report_note", "ha_webhook_url", "analytics_endpoint"
         )
         return AppSettingsCodec.encode(rawBase() - excluded, old.profiles.map { it.copy(values = it.values - excluded) },
             "base", emptyList(), old.advanced)
