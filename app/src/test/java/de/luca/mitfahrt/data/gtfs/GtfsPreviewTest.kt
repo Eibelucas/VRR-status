@@ -142,22 +142,37 @@ class GtfsPreviewTest {
         assertEquals(GtfsModeStatus.LOCAL_WITHOUT_IMPORT, status(true))
     }
 
+    @Test fun `parent station board preserves three distinct platforms and does not guess from the name`() {
+        val store = LocalGtfsStore(folder.newFolder(), clock = { now })
+        store.importZip(feed("Hehn Pauen", multiplePlatforms = true))
+        val departures = store.nextDepartures("hub")
+        assertEquals(listOf("13", "Steig 20", "21"), departures.map { it.platform })
+        assertEquals("", GtfsPlatformCode.resolve("", "Haltestelle 42"))
+        assertEquals("", GtfsPlatformCode.resolve("", "Weg am Steig 4 Richtung Süd"))
+        assertEquals("Gleis 3a", GtfsPlatformCode.resolve("", "Hauptbahnhof Gleis 3a"))
+    }
+
     private fun feed(
         name: String,
         headsign: String = "Testziel",
         stopHeadsign: String = "",
         routes: String = "r1,015\n",
-        validity: String = "20261210,20261211"
+        validity: String = "20261210,20261211",
+        multiplePlatforms: Boolean = false
     ) = ByteArrayOutputStream().also { bytes ->
         ZipOutputStream(bytes).use { zip ->
             mapOf(
                 "agency.txt" to "agency_name,agency_timezone\nTestbetrieb,Europe/Berlin\n",
                 "feed_info.txt" to "feed_publisher_name,feed_start_date,feed_end_date\nTestquelle,$validity\n",
-                "stops.txt" to "stop_id,stop_name,platform_code\nstop1,$name,13\nterminal,Mönchengladbach Hbf,\n",
+                "stops.txt" to (
+                    "stop_id,stop_name,platform_code,parent_station\nstop1,$name,13,${if (multiplePlatforms) "hub" else ""}\nterminal,Mönchengladbach Hbf,,\n" +
+                    if (multiplePlatforms) "hub,Hauptbahnhof,,\nstop2,Hauptbahnhof Bst.20,,hub\nstop3,Hauptbahnhof Bstg 20,21,hub\n" else ""
+                ),
                 "routes.txt" to "route_id,route_short_name\n$routes",
                 "trips.txt" to "route_id,service_id,trip_id,trip_headsign,trip_short_name\nr1,s1,t1,$headsign,4711\n",
                 "stop_times.txt" to "trip_id,departure_time,stop_id,stop_sequence,stop_headsign\n" +
-                    "t1,13:20:00,terminal,10,\nt1,13:05:00,stop1,2,$stopHeadsign\n",
+                    "t1,13:20:00,terminal,10,\nt1,13:05:00,stop1,2,$stopHeadsign\n" +
+                    if (multiplePlatforms) "t1,13:06:00,stop2,3,\nt1,13:07:00,stop3,4,\n" else "",
                 "calendar_dates.txt" to "service_id,date,exception_type\ns1,20261210,1\n"
             ).forEach { (name, text) ->
                 zip.putNextEntry(ZipEntry(name)); zip.write(text.toByteArray()); zip.closeEntry()

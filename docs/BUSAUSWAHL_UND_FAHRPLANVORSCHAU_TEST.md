@@ -87,3 +87,12 @@ Abbrechen lässt den bisherigen Fahrplan unverändert.
 3. Ohne bestätigte Datei sowie mit einem künftigen oder abgelaufenen Plan
    muss die Moduskarte jeweils den richtigen Zustand zeigen. Eine bloße
    Vorschau darf den Zustand nie ändern.
+
+## Steignummer an der Abfahrtszeit
+
+Am Hauptbahnhof die Abfahrtsliste öffnen. Der Steig einer Fahrt steht direkt
+unter ihrer Abfahrtszeit und nicht nur in den Fahrtinfos. „Bst.13“ erscheint
+als „Steig 13“, ein Bahngleis bleibt „Gleis“. Ohne Quellenangabe zeigt Mitfahrt
+am bekannten Knoten „Steig nicht angegeben“. Der lokale Import übernimmt
+die Nummer aus `platform_code` oder, wenn das Feld leer ist, aus einer
+ausdrücklich als Steig oder Gleis beschrifteten Endung des Haltestellennamens.

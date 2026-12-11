@@ -95,6 +95,21 @@ data class GtfsStop(
     val parentStation: String = ""
 )
 
+/** Prefer the structured code; only fall back to an explicitly labelled suffix in the stop name. */
+internal object GtfsPlatformCode {
+    private val labelledSuffix = Regex(
+        """(?:^|\s)(Bussteig|Steig|Bstg?|Gleis)[.\s:-]*([0-9]+[a-z]?)$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun resolve(code: String, stopName: String): String {
+        if (code.isNotBlank()) return code.trim()
+        val match = labelledSuffix.find(stopName.trim()) ?: return ""
+        val prefix = if (match.groupValues[1].equals("Gleis", ignoreCase = true)) "Gleis" else "Steig"
+        return "$prefix ${match.groupValues[2]}"
+    }
+}
+
 data class GtfsCalendarRule(
     val serviceId: String,
     val weekdayMask: Int,

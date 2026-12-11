@@ -167,15 +167,24 @@ object PlatformHubHelper {
             stopName.contains("ZOB", ignoreCase = true) ||
             stopName.contains("Bismarckplatz", ignoreCase = true)
 
+    private val busPlatform = Regex("""^(?:Bussteig|Steig|Bstg?)[.\s:-]*([0-9]+[a-z]?)$""", RegexOption.IGNORE_CASE)
+
     fun formatPlatform(platform: String): String? {
         val clean = platform.trim()
         if (clean.isBlank()) return null
-        return if (clean.startsWith("Steig", true) || clean.startsWith("Gleis", true) || clean.startsWith("Bst", true)) {
+        busPlatform.matchEntire(clean)?.groupValues?.get(1)?.let { return "Steig $it" }
+        return if (clean.startsWith("Steig", true) || clean.startsWith("Gleis", true) ||
+            clean.startsWith("Bussteig", true) || clean.startsWith("Bst", true)
+        ) {
             clean
         } else {
             "Steig $clean"
         }
     }
+
+    /** A bare station name or numeric stop ID is not a platform assignment. */
+    fun departurePlatformLabel(platform: String?, stopId: String, stopName: String): String? =
+        formatPlatform(platform.orEmpty()) ?: "Steig nicht angegeben".takeIf { isMultiPlatformHub(stopId, stopName) }
 
     fun detectChange(previous: String?, current: String?): PlatformChange? {
         val old = previous?.trim().orEmpty()

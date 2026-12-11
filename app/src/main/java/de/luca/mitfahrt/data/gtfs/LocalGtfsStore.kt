@@ -156,7 +156,7 @@ class LocalGtfsStore(
         val stopPlatformsById = linkedMapOf<String, String>()
         allStops.forEach { stop ->
             stopNamesById[stop.stopId] = stop.name
-            stopPlatformsById[stop.stopId] = stop.platformCode
+            stopPlatformsById[stop.stopId] = GtfsPlatformCode.resolve(stop.platformCode, stop.name)
             if (stop.parentStation == stopId) {
                 matchedStopIds += stop.stopId
             }

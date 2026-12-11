@@ -466,181 +466,7 @@ fun MitfahrtApp(
                                 }
                                 OutlinedButton(onClick = { openReportId = vm.currentReportId() }, shape = ControlShape,
                                     modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
-                                    Icon(Icons.Outlined.Description, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Fahrtbericht")
-                                }
-                            }
-                            ArrivalMark.forRide(arrivals, ride, now).lastOrNull()?.let { mark ->
-                                Text("Eigene Ankunft: ${shortName(mark.stopName)} · ${clockTime(mark.at)}", color = Lime, fontSize = 12.sp)
-                            }
-                        }
-                        if (liveMapAllowed && !ride.demo && ride.departure.newOperated) item { TextButton(onClick = { showLiveMap = true }) { Icon(Icons.Outlined.Map, null); Spacer(Modifier.width(8.dp)); Text("Livekarte") } }
-                        item {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Halte", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
-                                TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Weniger" else "Alle Halte", color = Lime) }
-                            }
-                        }
-                        val goal = ride.exitTargetIndex() ?: ride.stops.lastIndex
-                        val next = if (ride.boarded) ride.nextIndex(now).coerceAtMost(goal) else ride.boardingIndex
-                        val indices = if (showAll) (ride.boardingIndex..goal).toList()
-                            else (next..minOf(next + 2, goal)).toList().let { list -> if (list.lastOrNull() != goal) list + goal else list }
-                        items(indices, key = { it }) { index ->
-                            TimelineStop(ride.stops[index], ride, now, index == next,
-                                ride.boarded && index < ride.nextIndex(now), index == indices.last(),
-                                indices.indexOf(index).let { pos -> pos > 0 && index - indices[pos - 1] > 1 })
-                        }
-                        item {
-                            Text(sourceText(ride, now, tracking, settings.toSourcePolicy()), color = Soft, fontSize = 12.sp, lineHeight = 18.sp)
-                        }
-                        item {
-                            OutlinedButton(shape = ControlShape, onClick = { confirmStop = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                                Text("Fahrt beenden", color = Paper)
-                            }
-                        }
-                    } else item { EmptyState("Keine aktive Fahrt", "Wähle eine Verbindung auf der Startseite.") }
-                }
-                0 -> LazyColumn(Modifier.fillMaxSize().padding(insets), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(gap)) {
-                    item {
-                        // The start page answers "what is next today", so it is named after the day, not the app.
-                        val today = now.atZone(ZoneId.of("Europe/Berlin"))
-                        Header("Heute", today.format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d. MMMM", java.util.Locale.GERMAN)),
-                            Icons.Outlined.DirectionsBus, extra = {
-                                IconButton(onClick = { editHomeLayout = true }, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.Outlined.Tune, "Startseite anpassen", tint = Paper)
-                                }
-                            })
-                    }
-                    companion?.takeIf { companionPhase != null && companionPhase != CompanionPhase.TRACKING }?.let { current -> item {
-                        CompanionCard(current, companionPhase!!, tracking.ride, companionNext, now, search.loading,
-                            onContinue = vm::continueJourney, onResume = vm::resumeJourney,
-                            onAlternatives = { vm.journeyAlternatives()?.let { planner.planQuery(it); showPlanner = true } },
-                            onEnd = vm::endJourney)
-                    } }
-                    item {
-                        WhereToCard(plannerForm, tripPlaces.saved,
-                            onOrigin = { planner.openPlaceSearch(de.luca.mitfahrt.PlaceField.ORIGIN); showPlanner = true },
-                            onDestination = { planner.openPlaceSearch(de.luca.mitfahrt.PlaceField.DESTINATION); showPlanner = true },
-                            onSwap = { planner.swap(); if (planner.form.value.complete) showPlanner = true },
-                            onSaved = { place -> planner.setPlace(de.luca.mitfahrt.PlaceField.DESTINATION, place); showPlanner = true })
-                    }
-                    homeSections.forEach { card -> when (card) {
-                        // Shown only when at least one saved route is active now: no empty heading or card.
-                        "planned" -> {
-                            item { PlannedRoutesCard(visiblePlans, routePlans.routes.size, planDepartures.departures,
-                                planDepartures.loading, now, search.choosing, onManage = { newRoutePlan = false; showRoutePlans = true },
-                                onStart = vm::chooseRoutePlan, onPreview = vm::previewRoutePlan, onOpen = { vm.selectRoutePlan(it); page = 1 },
-                                onConnections = { planner.planRoute(it); showPlanner = true },
-                                suggestions = dynamicSuggestions,
-                                onApplyTemporary = vm::applyTemporaryDestination,
-                                onClearTemporary = vm::clearTemporaryDestination,
-                                onDismissSuggestion = vm::dismissDestinationSuggestion) }
-                            planDepartures.error?.let { message -> item { Text(message, color = Amber, fontSize = 13.sp) } }
-                        }
-                        "school" -> item { SchoolTripCard(schoolTrips, home, now, search.loading, { vm.selectSchoolTrip(it); page = 1 }, vm::removeSchoolTrip, vm::chooseSchoolDeparture) }
-                        // Automatic suggestions stay separate from saved routes.
-                        "suggestions" -> item {
-                            HomeOverview(home, suggestedRoutes, now, search.loading, search.choosing,
-                                onSearch = { page = 1 }, onLocation = onNearbyLocation, onRefresh = vm::retryHome, onStop = ::selectStop,
-                                onAllStops = { vm.nearby(); page = 1 }, onRoute = { vm.selectRoute(it); page = 1 },
-                                onDeparture = vm::chooseHomeDeparture, onClearHistory = ::clearRouteHistory, onRemoveRoute = ::removeRoute,
-                                showNearby = false, showRoutes = true, showSearch = false)
-                        }
-                        "map" -> if (liveMapAllowed) item { BusMapShortcut { showLiveMap = true } }
-                        "last" -> lastRide?.let { previous -> item {
-                            AppCard(onClick = { page = 2 }, shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
-                                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Letzte Fahrt", style = MaterialTheme.typography.titleMedium)
-                                    Text("${previous.departure.line} · ${shortName(previous.departure.destination)}")
-                                    Text("${clockTime(previous.departure.planned)} · Fahrten öffnen", color = Soft, fontSize = 12.sp)
-                                }
-                            }
-                        } }
-                    } }
-                    if (tracking.ride == null) item {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (liveMapAllowed) {
-                                TextButton(onClick = { showLiveMap = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                    Icon(Icons.Outlined.Map, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Livekarte") }
-                            }
-                            TextButton(onClick = { personalModule = "network" }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Liniennetz") }
-                            TextButton(onClick = if (tracking.monitoring) onStop else onMonitor, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                Icon(Icons.Outlined.Wifi, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (tracking.monitoring) "Suche stoppen" else "Bus finden") }
-                        }
-                    }
-                    if (tracking.monitoring && settings.bool("wifi_confirm", true)) item { DetectionCard(tracking, onMonitor, onStop) }
-                    if (tracking.candidates.isNotEmpty()) {
-                        item { Text("Dein Bus?", fontSize = 21.sp, fontWeight = FontWeight.SemiBold) }
-                        items(tracking.candidates, key = { it.key }) { departure ->
-                            DepartureRow(departure, now, search.choosing == departure.key,
-                                enabled = !search.loading, showStop = true) { vm.chooseHomeDeparture(departure) }
-                        }
-                    }
-                }
-                1 -> StopSearch(search, tracking, arrivals, now, vm, Modifier.padding(insets), home, routes, onNearbyLocation, shownSavedStops, ::toggleFavorite, settings,
-                    onOpenBoard = { departureBoard = it }, onOpenModule = { personalModule = it })
-                2 -> ReportsPage(reports, journeyReports, lastRide, Modifier.padding(insets), onOpen = { openReportId = it },
-                    onCreate = { openReportId = vm.archivedReportId(it) }, onShare = vm::shareReport,
-                    onDeleteReport = vm::deleteReport, onDeleteRide = ::forgetLastRide, onOpenModule = { personalModule = it },
-                    onSave = { id -> reports.entries.firstOrNull { it.id == id }?.let { evidence ->
-                        savingReportId = id; savingJourneyReport = false
-                        savePdf.launch(de.luca.mitfahrt.reports.ReportCustomization.from(settings).exportName(evidence))
-                    } })
-                else -> SettingsPage(Modifier.padding(insets), onDemo, updates, onCheckUpdate, onDownloadUpdate, onInstallUpdate, onIntro, hapticTest, vm::testVibration, alertPreferences, vm::setArrivalAlert, vm::setExitAlert, vm::setAlertLead,
-                    routePlans, vm::setAutomaticLearning, { newRoutePlan = false; showRoutePlans = true },
-                    onCustomize = { showCustomization = true }, onManageData = { showDataManagement = true }, onOpenModule = { personalModule = it },
-                    onBack = { page = 0 })
-            }
-            }
-        }
-        search.previewRide?.let { preview -> JourneyPreviewSheet(preview, now, vm::confirmPreview, vm::dismissPreview) }
-        if (showLiveMap && liveMapAllowed) BusMapOverview(onBack = { showLiveMap = false })
-        if (showPlanner) {
-            JourneyPlannerScreen(planner, now, locationUsable,
-                positionNote = if (home.approximate) "Mein Standort (ungefähr) an VRR übermittelt" else "Mein Standort an VRR übermittelt",
-                onRequestLocation = onNearbyLocation, onClose = { showPlanner = false },
-                onAccompany = vm::startJourney, accompanyBusy = search.choosing != null,
-                onSaveRoute = { plan -> scope.launch {
-                    snackbar.showSnackbar(if (vm.saveRoutePlan(plan)) "Route „${plan.name}“ gespeichert" else "Route konnte nicht gespeichert werden.")
-                } })
-            // Messages (e.g. a leg that cannot be accompanied) must stay visible above the planner.
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) { SnackbarHost(snackbar, Modifier.navigationBarsPadding()) }
-        }
-        if (showDataManagement) DataManagementDialog(vm, onClose = { showDataManagement = false })
-        tracking.pendingArrivalStopId?.let { id ->
-            val stop = tracking.ride?.stops?.firstOrNull { stopKey(it.id) == stopKey(id) }
-            if (stop != null) AlertDialog(onDismissRequest = vm::dismissDetectedArrival,
-                title = { Text("Ankunft festhalten?") },
-                text = { Text("${shortName(stop.name)} · ${clockTime(tracking.pendingArrivalAt)}\nÜber deinen Standort erkannt.") },
-                confirmButton = { TextButton(onClick = vm::confirmDetectedArrival) { Text("Bestätigen") } },
-                dismissButton = { TextButton(onClick = vm::dismissDetectedArrival) { Text("Verwerfen") } })
-        }
-        if (confirmStop) AlertDialog(onDismissRequest = { confirmStop = false }, title = { Text("Fahrt beenden?") },
-            text = { Text("Die Fahrtanzeige wird geschlossen.") },
-            confirmButton = { TextButton(onClick = { confirmStop = false; onStop() }) { Text("Beenden") } },
-            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Weiterfahren") } })
-        journeyReports.firstOrNull { it.id == openReportId }?.let { report ->
-            val layoutState by vm.reportLayouts.collectAsStateWithLifecycle()
-            val layout = layoutState.first.firstOrNull { it.id == layoutState.second }
-            JourneyReportScreen(report, de.luca.mitfahrt.reports.ReportLayouts.apply(de.luca.mitfahrt.reports.ReportCustomization.from(settings), layout), now, reports.busy,
-                onBack = { openReportId = null }, onShare = { vm.exportJourneyReport(report.id) },
-                onSave = { savingReportId = report.id; savingJourneyReport = true; savePdf.launch(vm.exportName(report.id)) },
-                onObserve = { vm.addObservation(report.id, it) }, onRemoveObservation = { vm.removeObservation(report.id, it) },
-                onShareExport = { vm.shareExport(report.id, it) },
-                onDelete = { openReportId = null; vm.deleteJourneyReport(report.id) },
-                layouts = layoutState.first, selectedLayout = layoutState.second, onSelectLayout = vm::selectReportLayout,
-                onEditLayouts = { editLayouts = true })
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) { SnackbarHost(snackbar, Modifier.navigationBarsPadding().padding(bottom = 84.dp)) }
-        }
-        if (editLayouts) {
-            val layoutState by vm.reportLayouts.collectAsStateWithLifecycle()
-            ReportLayoutsScreen(layoutState.first, layoutState.second, vm::newReportLayout, vm::saveReportLayout, vm::removeReportLayout,
-                vm::selectReportLayout) { editLayouts = false }
-        }
-        arrivalRide?.let { selected ->
-            AlertDialog(onDismissRequest = { arrivalRide = null },
-                title = { Text("Wo bist du angekommen?") },
-                text = {
+            …3850 tokens truncated…           text = {
                     LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(selected.stops.drop(selected.boardingIndex).distinctBy { stopKey(it.id) }, key = { stopKey(it.id) }) { stop ->
                             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
@@ -1140,7 +966,6 @@ internal fun DepartureRow(d: Departure, now: Instant, loading: Boolean, enabled:
                 color = if (d.cancelled) Soft else Paper)
             val detail = if (d.cancelled) "Fällt aus" else listOfNotNull(
                 if (showStop) shortName(d.stopName) + (distance?.let { " · $it m" } ?: "") else null,
-                d.platform.takeIf { it.isNotBlank() }?.let { "Steig $it" },
                 when {
                     live == null -> null
                     settings.string("delay_display") == "times" && d.delayMinutes != 0 -> "Plan ${clockTime(d.planned)}"
@@ -1164,6 +989,7 @@ internal fun DepartureRow(d: Departure, now: Instant, loading: Boolean, enabled:
                 else -> minutesLabel(live, now)
             }, style = BoardTime, color = if (d.cancelled) Soft else Paper,
                 textDecoration = if (d.cancelled) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
+            if (!d.cancelled) DeparturePlatformLabel(d.platform, d.stopId, d.stopName)
             if (!d.cancelled) when {
                 live != null -> SourceMark(TimeSource.LIVE)
                 stale -> Text("Stand ${clockTime(d.observedAt)}", color = Soft, fontSize = 12.sp, lineHeight = 16.sp)
@@ -1220,7 +1046,6 @@ private fun ResolvedDepartureRow(
                 null
             }
             val detail = listOfNotNull(
-                entry.platform?.takeIf { it.isNotBlank() }?.let { "Steig $it" },
                 plannedAt?.let { "Plan ${clockTime(it)}" },
                 when {
                     cancelled -> "Fällt aus"
@@ -1261,6 +1086,7 @@ private fun ResolvedDepartureRow(
                     color = if (cancelled) Soft else Paper,
                     textDecoration = if (cancelled) androidx.compose.ui.text.style.TextDecoration.LineThrough else null
                 )
+                if (!cancelled) DeparturePlatformLabel(entry.platform, status.stopId, status.stopName)
                 if (!cancelled) when {
                     entry.isFictionalNotLive -> Text("Test · nicht live", color = Amber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     isLive -> SourceMark(TimeSource.LIVE)
@@ -1269,6 +1095,17 @@ private fun ResolvedDepartureRow(
             }
         }
     }
+}
+
+@Composable
+internal fun DeparturePlatformLabel(platform: String?, stopId: String, stopName: String) {
+    val label = PlatformHubHelper.departurePlatformLabel(platform, stopId, stopName) ?: return
+    Text(
+        label,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = if (platform.isNullOrBlank()) Amber else Paper
+    )
 }
 
 /**

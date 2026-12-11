@@ -101,9 +101,11 @@ internal fun OfflineDepartureBoard(stop: Stop, now: Instant, store: OfflineBoard
                     LineSign(departure.line)
                     Column(Modifier.weight(1f)) {
                         Text(shortName(departure.direction), fontWeight = FontWeight.Medium)
-                        if (departure.platform.isNotBlank()) Text(departure.platform, color = Soft)
                     }
-                    Text(clockTime(departure.time), fontWeight = FontWeight.Bold)
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(clockTime(departure.time), fontWeight = FontWeight.Bold)
+                        DeparturePlatformLabel(departure.platform, stop.id, stop.name)
+                    }
                 }
             }
         }
