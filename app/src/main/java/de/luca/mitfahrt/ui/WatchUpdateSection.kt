@@ -21,7 +21,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -47,11 +49,16 @@ internal fun WatchUpdateSettings(modifier: Modifier = Modifier) {
     val state by updates.watchState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var shareFailed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { if (!state.connectionChecked) updates.refreshWatchConnection() }
     WatchUpdateSection(state, onCheck = { updates.checkWatchUpdate() }, onDownloadAndSend = updates::downloadAndSendWatchUpdate,
         onSendAgain = updates::sendDownloadedWatchApk, onDownloadOnly = updates::downloadWatchApkOnly,
         onShareApk = { file ->
-            shareFailed = runCatching { context.startActivity(WatchUpdateTransfer.shareWatchApkIntent(context, file)) }.isFailure
+            // SHA-256 + APK identity are re-verified before sharing; invalid cache files are deleted.
+            scope.launch {
+                val intent = updates.verifiedShareIntent(file)
+                shareFailed = intent == null || runCatching { context.startActivity(intent) }.isFailure
+            }
         }, modifier = modifier)
     if (shareFailed) Text("Teilen ist gerade nicht möglich. Lade die APK erneut.", color = Amber, fontSize = 13.sp)
 }
@@ -88,12 +95,14 @@ internal fun WatchUpdateSection(state: WatchUpdateState, onCheck: () -> Unit, on
                 AppLinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
             else -> Unit
         }
-        if (!state.busy) PrimaryWatchAction(state, onCheck, onDownloadAndSend, onSendAgain)
+        val updateBlocked = state.phase == WatchUpdatePhase.ERROR ||
+            (state.info != null && state.watch != null && state.info.minSdk > state.watch.sdkInt)
+        if (!state.busy) PrimaryWatchAction(state, onCheck, onDownloadAndSend, onSendAgain, actionsEnabled = !updateBlocked)
         val file = state.file?.takeIf { it.isFile }
         if (!state.busy) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (file != null) OutlinedButton(onClick = { onShareApk(file) }, shape = ControlShape, modifier = Modifier.heightIn(min = 48.dp)) {
+            if (file != null) OutlinedButton(onClick = { onShareApk(file) }, enabled = !updateBlocked, shape = ControlShape, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("APK teilen (z. B. Wear Installer)")
-            } else if (state.info != null) OutlinedButton(onClick = onDownloadOnly, shape = ControlShape, modifier = Modifier.heightIn(min = 48.dp)) {
+            } else if (state.info != null) OutlinedButton(onClick = onDownloadOnly, enabled = !updateBlocked, shape = ControlShape, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Nur APK laden")
             }
             if (state.adb != null) TextButton(onClick = { showAdb = !showAdb }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -107,17 +116,18 @@ internal fun WatchUpdateSection(state: WatchUpdateState, onCheck: () -> Unit, on
 }
 
 @Composable
-private fun PrimaryWatchAction(state: WatchUpdateState, onCheck: () -> Unit, onDownloadAndSend: () -> Unit, onSendAgain: () -> Unit) {
+private fun PrimaryWatchAction(state: WatchUpdateState, onCheck: () -> Unit, onDownloadAndSend: () -> Unit, onSendAgain: () -> Unit,
+    actionsEnabled: Boolean = true) {
     val wide = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     val hasFile = state.file?.isFile == true
     when {
         state.info == null || state.phase in setOf(WatchUpdatePhase.IDLE, WatchUpdatePhase.EMPTY) ->
-            OutlinedButton(onClick = onCheck, shape = ControlShape, modifier = wide) { Text("Nach Uhr-Update suchen") }
+            OutlinedButton(onClick = onCheck, enabled = actionsEnabled, shape = ControlShape, modifier = wide) { Text("Nach Uhr-Update suchen") }
         state.phase == WatchUpdatePhase.CURRENT -> Unit
-        hasFile -> Button(onClick = onSendAgain, shape = ControlShape, modifier = wide) {
+        hasFile -> Button(onClick = onSendAgain, enabled = actionsEnabled, shape = ControlShape, modifier = wide) {
             Text(if (state.phase == WatchUpdatePhase.READY) "An Uhr senden" else "Erneut an Uhr senden")
         }
-        else -> Button(onClick = onDownloadAndSend, shape = ControlShape, modifier = wide) { Text("Uhr-Update laden und senden") }
+        else -> Button(onClick = onDownloadAndSend, enabled = actionsEnabled, shape = ControlShape, modifier = wide) { Text("Uhr-Update laden und senden") }
     }
 }
 

@@ -41,7 +41,7 @@ jobs:
       - name: Android SDK
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - name: Tests, lint and build
-        run: ./gradlew --no-daemon :shared:test :app:testDebugUnitTest :wear:testDebugUnitTest :app:lintDebug :wear:lintDebug :app:assembleDebug :wear:assembleDebug
+        run: ./gradlew --no-daemon :shared:test :app:testDebugUnitTest :wear:testDebugUnitTest :app:lintDebug :wear:lintDebug :watchface:lintDebug :app:assembleDebug :wear:assembleDebug :watchface:assembleDebug
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -131,6 +131,25 @@ jobs:
           MITFAHRT_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'androiddebugkey' }}
           MITFAHRT_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'android' }}
         run: ./gradlew --no-daemon :app:assembleRelease :wear:assembleRelease :watchface:assembleRelease
+      - name: Verify release APKs against signing certificate
+        env:
+          SIGNING_SHA256: ${{ secrets.ANDROID_SIGNING_SHA256 }}
+        run: |
+          # When signing secrets are configured, every built APK must carry exactly the
+          # certificate pinned in release-signing.sha256.
+          if [ -n "$SIGNING_SHA256" ] && [ -f release-signing.sha256 ]; then
+            TRUSTED=$(tr -d ' \r\n' < release-signing.sha256)
+            test -n "$TRUSTED" || { echo 'release-signing.sha256 ist leer'; exit 1; }
+            for APK in app/build/outputs/apk/release/app-release.apk wear/build/outputs/apk/release/wear-release.apk watchface/build/outputs/apk/release/watchface-release.apk; do
+              test -s "$APK" || { echo "APK fehlt: $APK"; exit 1; }
+              APKSIGNER="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"; [ -x "$APKSIGNER" ] || APKSIGNER=apksigner
+              CERTS=$("$APKSIGNER" verify --print-certs "$APK" | grep -E '^Signer #[0-9]+ certificate SHA-256 digest:' | awk '{print $NF}' | tr 'A-F' 'a-f')
+              test "$CERTS" = "$TRUSTED" || { echo "Signing-Zertifikat passt nicht zu release-signing.sha256: $APK"; exit 1; }
+            done
+            echo 'Alle Release-APKs gegen release-signing.sha256 verifiziert.'
+          else
+            echo 'Keine konfigurierten Signing-Secrets: überspringe Zertifikatsprüfung gegen release-signing.sha256.'
+          fi
       - name: Create update manifest
         run: |
           python3 scripts/create_update_manifest.py --apk app/build/outputs/apk/release/app-release.apk --tag "$GITHUB_REF_NAME" --output dist
@@ -139,7 +158,9 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Mitfahrt $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Mitfahrt v$VERSION" --notes-file RELEASE_NOTES.md
       - name: Remove signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/mitfahrt.jks"
@@ -152,6 +173,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - name: Validate asset_ref
+        run: |
+          test -n "${{ inputs.asset_ref }}" || { echo 'inputs.asset_ref darf nicht leer sein'; exit 1; }
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.asset_ref }}
@@ -169,6 +193,14 @@ jobs:
         run: sdkmanager 'build-tools;36.0.0'
       - name: Verify signed APK and recreate update manifest
         run: python3 scripts/verify_prebuilt.py staged-release/release-assets dist
+      - name: Include optional watch-face APK
+        run: |
+          # scripts/verify_prebuilt.py already verified any Mitfahrt-WatchFace-*.apk in the
+          # bundle (signing certificate); copy verified assets into the upload set.
+          for FACE in staged-release/release-assets/Mitfahrt-WatchFace-*.apk; do
+            [ -e "$FACE" ] || continue
+            cp "$FACE" dist/
+          done
       - name: Publish verified APK
         env:
           GH_TOKEN: ${{ github.token }}
@@ -178,5 +210,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Mitfahrt $VERSION" --notes-file RELEASE_NOTES.md
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Mitfahrt v$VERSION" --notes-file RELEASE_NOTES.md
           fi

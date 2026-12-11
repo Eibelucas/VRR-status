@@ -196,7 +196,24 @@ class UpdateClient(private val context: Context) : java.io.Closeable {
         verifyWatchApkIdentity(identity(installed), identity(downloaded), update, installedWatchVersionCode)
     }
 
-    private fun androidRelease(sdk: Int) = when (sdk) { 30 -> "11"; 31, 32 -> "12"; 33 -> "13"; 34 -> "14"; 35 -> "15"; else -> "API $sdk" }
+    internal fun androidRelease(sdk: Int) = when (sdk) { 30 -> "11"; 31, 32 -> "12"; 33 -> "13"; 34 -> "14"; 35 -> "15"; 36 -> "16"; else -> "API $sdk" }
+
+    /**
+     * Re-verifies a cached watch APK (size, SHA-256 and [verifyWatchApk]) before it is used.
+     * Invalid cached files are deleted so they can never be sent or shared later.
+     */
+    suspend fun verifyCachedWatchApk(file: File, update: UpdateInfo, installedWatchVersionCode: Long?): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                if (!file.isFile || file.length() != update.size || file.sha256() != update.sha256) {
+                    file.delete(); return@withContext false
+                }
+                verifyWatchApk(file, update, installedWatchVersionCode)
+                true
+            } catch (_: Exception) {
+                file.delete(); false
+            }
+        }
 
     private fun File.sha256(): String {
         val digest = MessageDigest.getInstance("SHA-256")
