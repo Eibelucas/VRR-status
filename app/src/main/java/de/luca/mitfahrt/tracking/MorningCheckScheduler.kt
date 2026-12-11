@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -31,6 +32,7 @@ import java.time.ZonedDateTime
 object MorningCheckScheduler {
     const val ACTION_CHECK = "de.luca.mitfahrt.MORNING_CHECK"
     const val EXTRA_ROUTE_ID = "route_id"
+    const val EXTRA_TARGET_DATE = "target_date"
     const val NOTIFICATION_ID = 9
     private const val CHANNEL = "morning_check"
     private val zone: ZoneId = ZoneId.of("Europe/Berlin")
@@ -39,8 +41,8 @@ object MorningCheckScheduler {
         val app = context.applicationContext as? MitfahrtApplication ?: return
         val manager = context.getSystemService(AlarmManager::class.java) ?: return
         val plans = app.routePlans.current().routes.filter { it.enabled && it.morningCheck && !it.manualOnly }
-        val target = nextTrigger(plans, now)
-        val pending = pendingIntent(context, target?.first?.id.orEmpty())
+        val target = nextTriggerWithDate(plans, now)
+        val pending = pendingIntent(context, target?.first?.id.orEmpty(), target?.third)
         if (target == null) {
             manager.cancel(pending)
             return
@@ -52,9 +54,12 @@ object MorningCheckScheduler {
     }
 
     /** Computes the earliest upcoming pre-departure trigger (window start minus walk + buffer + 10 min) within 7 days. */
-    fun nextTrigger(plans: List<RoutePlan>, now: Instant): Pair<RoutePlan, Instant>? {
+    fun nextTrigger(plans: List<RoutePlan>, now: Instant): Pair<RoutePlan, Instant>? =
+        nextTriggerWithDate(plans, now)?.let { it.first to it.second }
+
+    fun nextTriggerWithDate(plans: List<RoutePlan>, now: Instant): Triple<RoutePlan, Instant, LocalDate>? {
         val nowLocal = now.atZone(zone)
-        var best: Pair<RoutePlan, Instant>? = null
+        var best: Triple<RoutePlan, Instant, LocalDate>? = null
         for (plan in plans) {
             if (!plan.enabled || !plan.morningCheck || plan.manualOnly) continue
             val leadMinutes = (plan.walkingMinutes.coerceIn(0, 60) + plan.bufferMinutes.coerceIn(0, 30) + 10).toLong()
@@ -72,7 +77,7 @@ object MorningCheckScheduler {
                     val triggerAt = startAt.minusSeconds(leadMinutes * 60L)
                     if (triggerAt.isAfter(now.plusSeconds(30))) {
                         if (best == null || triggerAt.isBefore(best.second)) {
-                            best = plan to triggerAt
+                            best = Triple(plan, triggerAt, date)
                         }
                     }
                 }
@@ -81,10 +86,11 @@ object MorningCheckScheduler {
         return best
     }
 
-    private fun pendingIntent(context: Context, routeId: String): PendingIntent {
+    private fun pendingIntent(context: Context, routeId: String, targetDate: LocalDate? = null): PendingIntent {
         val intent = Intent(context, MorningCheckReceiver::class.java)
             .setAction(ACTION_CHECK)
             .putExtra(EXTRA_ROUTE_ID, routeId)
+            .apply { targetDate?.let { putExtra(EXTRA_TARGET_DATE, it.toString()) } }
         return PendingIntent.getBroadcast(
             context,
             901,
@@ -178,71 +184,121 @@ object MorningCheckScheduler {
 
 class MorningCheckReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
+        if (intent?.action == Intent.ACTION_BOOT_COMPLETED || intent?.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             runCatching { MorningCheckScheduler.scheduleNext(context) }
             return
         }
         if (intent?.action != MorningCheckScheduler.ACTION_CHECK) return
         val app = context.applicationContext as? MitfahrtApplication ?: return
         val routeId = intent.getStringExtra(MorningCheckScheduler.EXTRA_ROUTE_ID).orEmpty()
+        val targetDate = intent.getStringExtra(MorningCheckScheduler.EXTRA_TARGET_DATE)
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val now = Instant.now()
-                val settings = app.settingsStore.current()
-                if (!settings.vrrEnabled()) return@launch
-                val runtime = RuntimeAlertOptions.from(settings)
-                val today = LocalDate.now(ZoneId.of("Europe/Berlin"))
-                val plans = app.routePlans.current().routes
-                val plan = plans.firstOrNull { it.id == routeId && it.enabled && it.morningCheck } ?: return@launch
-
-                // Honor school calendar & day overrides.
-                if (plan.schoolOnly) {
-                    val schoolPaused = settings.bool("routes_school_paused", false) || app.schoolCalendar.status(today).free
-                    if (schoolPaused) return@launch
-                }
-                if (RouteDayOverrides.decision(app.dayOverrides.current(), plan.id, now, plan.effectiveWindows()) == false) return@launch
-                if (today.toString() in plan.excludedDates) return@launch
-
-                // Skip if a ride is already actively tracked.
-                if (app.store.state.value.running && app.store.state.value.ride != null) return@launch
-
-                val loader = PlannedJourneyLoader(app.vrr::departures, app.vrr::ride)
-                val result = loader.load(listOf(plan), now)
-                val departure = result.departures[plan.id]?.firstOrNull() ?: return@launch
-
-                val threshold = settings.int("delay_threshold", 5).coerceIn(1, 60)
-                val disrupted = departure.cancelled || departure.delayMinutes >= threshold
-                val kind = if (departure.cancelled) "cancelled" else if (disrupted) "delay" else "walking"
-                if (!disrupted && !runtime.allowed(kind, now)) return@launch
-
-                val guidance = LeaveCountdown.compute(
-                    boardingAt = departure.liveEstimate(now) ?: departure.planned,
-                    cancelled = departure.cancelled,
-                    now = now,
-                    plannedWalkMinutes = plan.walkingMinutes,
-                    bufferMinutes = plan.bufferMinutes
-                )
-                val alt = plan.alternateRouteId?.let { altId -> plans.firstOrNull { it.id == altId && it.enabled } }
-                MorningCheckScheduler.postNotification(
-                    context = app,
-                    plan = plan,
-                    departure = departure,
-                    guidance = guidance,
-                    alternateName = alt?.name,
-                    alternateRouteId = alt?.id,
-                    disrupted = disrupted
-                )
-                if (disrupted) {
-                    de.luca.mitfahrt.alerts.ArrivalHaptics.pulse(app, "morning/${plan.id}/${departure.key}", kind)
-                    app.watch.arrivalAlert("morning/${plan.id}/${departure.key}", departure.effective)
+                withTimeoutOrNull(7_500L) {
+                    evaluateDuePlans(context, app, routeId, targetDate, Instant.now())
                 }
             } catch (_: Exception) {
                 // Network/offline hiccup: fail quietly without crashing receiver.
             } finally {
-                MorningCheckScheduler.scheduleNext(app, Instant.now().plusSeconds(60))
+                runCatching { MorningCheckScheduler.scheduleNext(app, Instant.now().plusSeconds(60)) }
                 pendingResult.finish()
             }
+        }
+    }
+
+    /**
+     * Evaluates every route whose trigger falls due in the current wake window, so a
+     * delayed inexact alarm cannot hide a second route behind the 90 s blind spot.
+     */
+    private suspend fun evaluateDuePlans(context: Context, app: MitfahrtApplication, routeId: String,
+                                         targetDate: LocalDate?, now: Instant) {
+        val settings = app.settingsStore.current()
+        if (!settings.vrrEnabled()) return
+        val plans = app.routePlans.current().routes.filter { it.enabled && it.morningCheck && !it.manualOnly }
+        val due = duePlans(plans, routeId, targetDate, now)
+        for ((plan, date) in due) {
+            checkPlan(context, app, plan, date, now)
+        }
+    }
+
+    private fun duePlans(plans: List<RoutePlan>, routeId: String, targetDate: LocalDate?,
+                         now: Instant): List<Pair<RoutePlan, LocalDate>> {
+        val zone = ZoneId.of("Europe/Berlin")
+        val today = now.atZone(zone).toLocalDate()
+        val candidateDates = listOfNotNull(targetDate, today.minusDays(1), today, today.plusDays(1)).distinct()
+        val zoneId = zone
+        val due = plans.mapNotNull { plan ->
+            val leadMinutes = (plan.walkingMinutes.coerceIn(0, 60) + plan.bufferMinutes.coerceIn(0, 30) + 10).toLong()
+            val triggerDate = candidateDates.firstOrNull { date ->
+                if (date.toString() in plan.excludedDates) false else {
+                    val dow = date.dayOfWeek.value
+                    plan.effectiveWindows().any { window ->
+                        dow in window.days && window.valid() && window.startMinute != window.endMinute && run {
+                            val startAt = ZonedDateTime.of(date.year, date.monthValue, date.dayOfMonth,
+                                window.startMinute / 60, window.startMinute % 60, 0, 0, zoneId).toInstant()
+                            val triggerAt = startAt.minusSeconds(leadMinutes * 60L)
+                            !triggerAt.isAfter(now.plusSeconds(120)) && triggerAt.isAfter(now.minusSeconds(30 * 60))
+                        }
+                    }
+                }
+            } ?: return@mapNotNull null
+            plan to triggerDate
+        }
+        if (due.isNotEmpty()) return due
+        // Alarm fired without a matching window (early/inexact): fall back to the intent's route.
+        val fallback = plans.firstOrNull { it.id == routeId } ?: return emptyList()
+        return listOf(fallback to (targetDate ?: today))
+    }
+
+    private suspend fun checkPlan(context: Context, app: MitfahrtApplication, plan: RoutePlan,
+                                  date: LocalDate, now: Instant) {
+        val settings = app.settingsStore.current()
+        if (!settings.vrrEnabled()) return
+        val runtime = RuntimeAlertOptions.from(settings)
+
+        // Honor school calendar & day overrides for the target departure day.
+        if (plan.schoolOnly) {
+            val schoolPaused = settings.bool("routes_school_paused", false) || app.schoolCalendar.status(date).free
+            if (schoolPaused) return
+        }
+        if (RouteDayOverrides.decision(app.dayOverrides.current(), plan.id, now, plan.effectiveWindows()) == false) return
+        if (date.toString() in plan.excludedDates) return
+
+        // Skip if a ride is already actively tracked.
+        if (app.store.state.value.running && app.store.state.value.ride != null) return
+
+        val loader = PlannedJourneyLoader(app.vrr::departures, app.vrr::ride)
+        val result = loader.load(listOf(plan), now)
+        val departure = result.departures[plan.id]?.firstOrNull() ?: return
+
+        val threshold = settings.int("delay_threshold", 5).coerceIn(1, 60)
+        val disrupted = departure.cancelled || departure.delayMinutes >= threshold
+        val kind = if (departure.cancelled) "cancelled" else if (disrupted) "delay" else "walking"
+        if (!runtime.allowed(kind, now)) return
+
+        val guidance = LeaveCountdown.compute(
+            boardingAt = departure.liveEstimate(now) ?: departure.planned,
+            cancelled = departure.cancelled,
+            now = now,
+            plannedWalkMinutes = plan.walkingMinutes,
+            bufferMinutes = plan.bufferMinutes
+        )
+        val plans = app.routePlans.current().routes
+        val alt = plan.alternateRouteId?.let { altId -> plans.firstOrNull { it.id == altId && it.enabled } }
+        MorningCheckScheduler.postNotification(
+            context = context,
+            plan = plan,
+            departure = departure,
+            guidance = guidance,
+            alternateName = alt?.name,
+            alternateRouteId = alt?.id,
+            disrupted = disrupted
+        )
+        if (disrupted) {
+            de.luca.mitfahrt.alerts.ArrivalHaptics.pulse(app, "morning/${plan.id}/${departure.key}", kind)
+            app.watch.arrivalAlert("morning/${plan.id}/${departure.key}", departure.effective, kind)
         }
     }
 }

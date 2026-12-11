@@ -28,7 +28,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Mitfahrt"
         android:usesCleartextTraffic="false">
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -54,14 +54,19 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
         </activity>
         <receiver android:name=".updates.UpdateCheckReceiver" android:exported="false">
-            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
         </receiver>
         <receiver android:name=".tracking.MorningCheckReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="de.luca.mitfahrt.MORNING_CHECK" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <receiver android:name=".tracking.RideNotificationActionReceiver" android:exported="false" />
         <service android:name=".tracking.RideService" android:exported="false" android:foregroundServiceType="location|dataSync" />
         <service android:name=".watch.WatchRequestService" android:exported="true">
             <intent-filter>

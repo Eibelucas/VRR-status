@@ -52,7 +52,7 @@ data class ReportsState(
 
 class RideViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as MitfahrtApplication
-    val settingsStore = AppSettingsStore(app)
+    val settingsStore = app.settingsStore
     val settings = settingsStore.state
     private val navigationState = MutableStateFlow<String?>(null)
     val navigation = navigationState.asStateFlow()
@@ -66,6 +66,15 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         if (intent.getStringExtra("widget_kind") == "active" || intent.getStringExtra("widget_action") == "ride") {
             navigationState.value = "ride"; return
         }
+        if (intent.getStringExtra("widget_kind") == "smart_route") {
+            val wanted = intent.getStringExtra("widget_id")?.takeIf { it.isNotBlank() }
+            val route = app.routePlans.current().routes.firstOrNull { it.enabled && it.id == wanted }
+                ?: app.routePlans.current().routes.firstOrNull { it.enabled }
+            if (route == null) actionState.value = "Keine Route verfügbar."
+            else { selectRoutePlan(route, recordVisit = false); navigationState.value = "stops" }
+            return
+        }
+        if (intent.getStringExtra("widget_action") == "preview") navigationState.value = "stops"
         val id = intent.getStringExtra("widget_id")?.takeIf { it.isNotBlank() && it.length <= 256 } ?: return
         when (intent.getStringExtra("widget_kind")) {
             "route" -> {
@@ -86,6 +95,10 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             "active" -> navigationState.value = "ride"
         }
     }
+    override fun onCleared() {
+        // settingsStore is the application's shared store: deliberately not closed here.
+        super.onCleared()
+    }
     val tracking = app.store.state
     val lastRide = app.store.lastRide
     val arrivals = app.arrivals.marks
@@ -96,22 +109,26 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     val archive = app.archive.state
     private val archivedLastRideUndo = mutableMapOf<Long, Ride>()
     private val lastRideArchiveUndo = mutableMapOf<String, JourneyArchiveUndo>()
+    private val undoLock = Any()
     fun removeArchived(ids: Set<String>): JourneyArchiveUndo? {
         val undo = app.archive.remove(ids) ?: return null
         app.store.lastRide.value?.takeIf { JourneyArchive.id(it) in ids }?.let { ride ->
-            app.store.forgetLastRide(ride.departure.key)?.let { archivedLastRideUndo[undo.sequence] = it }
+            app.store.forgetLastRide(ride.departure.key)?.let { forgotten ->
+                synchronized(undoLock) { archivedLastRideUndo[undo.sequence] = forgotten }
+            }
         }
         return undo
     }
     fun restoreArchived(undo: JourneyArchiveUndo): Int {
         val restored = app.archive.restore(undo)
-        archivedLastRideUndo.remove(undo.sequence)?.takeIf { ride -> archive.value.entries.any { it.id == JourneyArchive.id(ride) } }?.let(app.store::restoreLastRide)
+        val forgotten = synchronized(undoLock) { archivedLastRideUndo.remove(undo.sequence) }
+        forgotten?.takeIf { ride -> archive.value.entries.any { it.id == JourneyArchive.id(ride) } }?.let(app.store::restoreLastRide)
         return restored
     }
     fun clearArchive() {
         app.archive.clear()
         if (archive.value.entries.isNotEmpty()) return
-        archivedLastRideUndo.clear(); lastRideArchiveUndo.clear()
+        synchronized(undoLock) { archivedLastRideUndo.clear(); lastRideArchiveUndo.clear() }
         app.store.lastRide.value?.let { app.store.forgetLastRide(it.departure.key) }
     }
     fun setArchiveEnabled(enabled: Boolean) { settingsStore.set("history_enabled", enabled.toString()) }
@@ -553,7 +570,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             val point = lastPoint?.takeIf { SystemClock.elapsedRealtime() - lastFix <= 90_000 }
             val selected = plan.origin.copy(distance = point?.let { plan.origin.point?.distanceTo(it)?.toInt() })
             mutable.value = mutable.value.copy(selectedStop = selected, departures = emptyList(), routeFilter = null,
-                schoolTrip = null, plannedRoute = plan, previewRide = null)
+                schoolTrip = null, plannedRoute = plan, previewRide = null, resolvedBoard = null, boardNotice = null)
             if (!settingsStore.current().vrrEnabled()) {
                 val now = Instant.now()
                 val day = now.atZone(OfflineBoards.zone).toLocalDate()
@@ -690,8 +707,10 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissDetectedArrival() { app.store.update { it.copy(pendingArrivalStopId = null, pendingArrivalAt = null) } }
     fun clearData(area: String) { viewModelScope.launch {
         try {
+            // Undo maps are main-thread state: clear them here, never inside the IO block below.
+            if (area == "history") clearArchive()
             withContext(Dispatchers.IO) { when (area) {
-                "history" -> { clearArchive(); check(archive.value.entries.isEmpty()); app.routes.clear(); de.luca.mitfahrt.widgets.MitfahrtWidgets.clearCache(app) }
+                "history" -> { check(archive.value.entries.isEmpty()); app.routes.clear(); de.luca.mitfahrt.widgets.MitfahrtWidgets.clearCache(app) }
                 "suggestions" -> { app.routes.clear(); app.savedStops.clearRecent(); app.savedStops.clearMuted() }
                 "arrivals" -> app.arrivals.clear()
                 "trip_history" -> app.tripPlaces.clearRecent()

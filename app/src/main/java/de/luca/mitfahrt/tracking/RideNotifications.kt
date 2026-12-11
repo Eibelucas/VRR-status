@@ -21,10 +21,31 @@ import de.luca.mitfahrt.widgets.OsmCachedTileReader
 import de.luca.mitfahrt.widgets.RouteSketch
 import de.luca.mitfahrt.widgets.TileCoord
 import de.luca.mitfahrt.widgets.WidgetTilePrefetcher
+import android.net.Uri
 import java.time.Instant
+import java.util.concurrent.Executors
 
 class RideNotifications(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
+
+    /** Single-threaded: map rendering and tile prefetches can never race or block the service thread. */
+    private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "mitfahrt-ride-notifications").apply { isDaemon = true }
+    }
+
+    private fun openAppIntent(): Intent = Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+
+    /** Notification actions go through a broadcast receiver so stale taps never start a stopped service. */
+    private fun serviceAction(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(context, RideNotificationActionReceiver::class.java)
+            .setAction(RideNotificationActionReceiver.ACTION)
+            .putExtra(RideNotificationActionReceiver.EXTRA_ACTION, action)
+            .setData(Uri.parse("mitfahrt://ride-notification/$requestCode"))
+        return PendingIntent.getBroadcast(context, requestCode, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
 
     init {
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Aktuelle Busfahrt", NotificationManager.IMPORTANCE_DEFAULT).apply {
@@ -49,8 +70,8 @@ class RideNotifications(private val context: Context) {
         buildWithTiles(state, now).first
 
     private fun buildWithTiles(state: TrackingState, now: Instant): Pair<Notification, List<TileCoord>> {
-        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val stop = PendingIntent.getService(context, 1, Intent(context, RideService::class.java).setAction(RideService.STOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val open = PendingIntent.getActivity(context, 0, openAppIntent(), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val stop = serviceAction(RideService.STOP, 1)
         val ride = state.ride
         val settings = readSettings()
         val promoted = settings.bool("nowbar_enabled", true)
@@ -68,8 +89,7 @@ class RideNotifications(private val context: Context) {
         val app = context.applicationContext as? de.luca.mitfahrt.MitfahrtApplication
         val handoff = state.transferHandoff
         if (ride == null && handoff != null) {
-            val nextLegIntent = PendingIntent.getService(context, 7, Intent(context, RideService::class.java)
-                .setAction(RideService.START_NEXT_LEG), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val nextLegIntent = serviceAction(RideService.START_NEXT_LEG, 7)
             val platform = PlatformHubHelper.formatPlatform(handoff.nextPlatform)
             val dep = handoff.nextDepartureAt?.let { "um ${clockTime(it)}" }
             val info = listOfNotNull("ab ${handoff.nextStopName}", dep, platform).joinToString(" · ")
@@ -82,10 +102,8 @@ class RideNotifications(private val context: Context) {
         }
         var stopAdded = false
         if (ride != null && !ride.boarded && !ride.demo && !ride.departure.cancelled && state.missedBusPrompt) {
-            val passed = PendingIntent.getService(context, 8, Intent(context, RideService::class.java)
-                .setAction(RideService.MISSED_PASSED), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val full = PendingIntent.getService(context, 9, Intent(context, RideService::class.java)
-                .setAction(RideService.MISSED_FULL), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val passed = serviceAction(RideService.MISSED_PASSED, 8)
+            val full = serviceAction(RideService.MISSED_FULL, 9)
             builder.addAction(Notification.Action.Builder(null, "Durchgefahren", passed).build())
             builder.addAction(Notification.Action.Builder(null, "Zu voll", full).build())
             builder.addAction(Notification.Action.Builder(null, "Beenden", stop).build())
@@ -95,17 +113,15 @@ class RideNotifications(private val context: Context) {
                 .distinct().filter { it in setOf("board", "arrival", "map", "stop") }.take(3).forEach { action ->
                     when (action) {
                         "board" -> if (ride != null && !ride.boarded && !ride.departure.cancelled) {
-                            val pending = PendingIntent.getService(context, 2, Intent(context, RideService::class.java)
-                                .setAction(RideService.BOARD), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                            val pending = serviceAction(RideService.BOARD, 2)
                             builder.addAction(Notification.Action.Builder(null, "Bin im Bus", pending).build())
                         }
                         "arrival" -> if (ride != null && !ride.demo) {
-                            val pending = PendingIntent.getService(context, 3, Intent(context, RideService::class.java)
-                                .setAction(RideService.MARK_ARRIVAL), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                            val pending = serviceAction(RideService.MARK_ARRIVAL, 3)
                             builder.addAction(Notification.Action.Builder(null, "Ankunft merken", pending).build())
                         }
                         "map" -> if (ride != null && !ride.demo) {
-                            val pending = PendingIntent.getActivity(context, 4, Intent(context, MainActivity::class.java)
+                            val pending = PendingIntent.getActivity(context, 4, openAppIntent()
                                 .putExtra("open_live_map", true), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                             builder.addAction(Notification.Action.Builder(null, "Karte", pending).build())
                         }
@@ -310,15 +326,10 @@ class RideNotifications(private val context: Context) {
         val openMap = PendingIntent.getActivity(
             context,
             5,
-            Intent(context, MainActivity::class.java).putExtra("open_live_map", true),
+            openAppIntent().putExtra("open_live_map", true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val toggleMode = PendingIntent.getService(
-            context,
-            6,
-            Intent(context, RideService::class.java).setAction(RideService.TOGGLE_NOTIFICATION_MAP_MODE),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val toggleMode = serviceAction(RideService.TOGGLE_NOTIFICATION_MAP_MODE, 6)
         val modeLabel = if (activeMode == MapWidgetMode.BUS_FOCUS) "Bus-Fokus" else "Gesamtstrecke"
         val toggleLabel = if (activeMode == MapWidgetMode.BUS_FOCUS) "Strecke" else "Bus fokussieren"
         val positionHint = PositionHint.text(state, now)
@@ -385,23 +396,41 @@ class RideNotifications(private val context: Context) {
     }
 
     fun post(state: TrackingState) {
-        val now = Instant.now()
-        val (primary, primaryMissing) = buildWithTiles(state, now)
-        manager.notify(ID, primary)
-        val mapResult = buildMapNotificationWithTiles(state, now)
-        if (mapResult != null) {
-            manager.notify(MAP_ID, mapResult.first)
-        } else {
-            manager.cancel(MAP_ID)
-        }
-        val missing = (primaryMissing + mapResult?.second.orEmpty()).distinct()
-        if (missing.isNotEmpty()) {
-            WidgetTilePrefetcher.prefetch(context, missing) {
-                val app = context.applicationContext as? de.luca.mitfahrt.MitfahrtApplication ?: return@prefetch
-                val latest = app.store.state.value
-                if (latest.running && latest.ride != null) post(latest)
+        ioExecutor.execute {
+            val app = context.applicationContext as? de.luca.mitfahrt.MitfahrtApplication
+            val latest = app?.store?.state?.value
+            val effective = latest?.takeIf { it.running || it.ride != null || it.transferHandoff != null } ?: state
+            if (latest != null && !latest.running && latest.ride == null && latest.transferHandoff == null && state.running) {
+                return@execute
+            }
+            val now = Instant.now()
+            val (primary, primaryMissing) = buildWithTiles(effective, now)
+            val beforeNotify = app?.store?.state?.value
+            if (beforeNotify != null && !beforeNotify.running && beforeNotify.ride == null &&
+                beforeNotify.transferHandoff == null && effective.running) return@execute
+            manager.notify(ID, primary)
+            val mapResult = buildMapNotificationWithTiles(effective, now)
+            val beforeMapNotify = app?.store?.state?.value
+            if (beforeMapNotify != null && !beforeMapNotify.running && beforeMapNotify.ride == null &&
+                beforeMapNotify.transferHandoff == null && effective.running) return@execute
+            if (mapResult != null) {
+                manager.notify(MAP_ID, mapResult.first)
+            } else {
+                manager.cancel(MAP_ID)
+            }
+            val missing = (primaryMissing + mapResult?.second.orEmpty()).distinct()
+            if (missing.isNotEmpty()) {
+                WidgetTilePrefetcher.prefetch(context, missing) {
+                    val appLatest = context.applicationContext as? de.luca.mitfahrt.MitfahrtApplication ?: return@prefetch
+                    val fresh = appLatest.store.state.value
+                    if (fresh.running && fresh.ride != null) post(fresh)
+                }
             }
         }
+    }
+
+    fun cancelAlternateBusHint(vehicleId: String) {
+        manager.cancel(100 + ("alt/$vehicleId".hashCode() and 0x7fff))
     }
 
     fun cancelMap() {
@@ -411,7 +440,7 @@ class RideNotifications(private val context: Context) {
     fun toggleMapMode(): MapWidgetMode = toggleMapMode(context)
 
     fun hint(eventId: String, title: String, text: String) {
-        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
+        val open = PendingIntent.getActivity(context, 0, openAppIntent(),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val details = readSettings().bool("lockscreen_details", true)
         val notification = Notification.Builder(context, HINT_CHANNEL).setSmallIcon(R.drawable.ic_bus)
@@ -423,12 +452,10 @@ class RideNotifications(private val context: Context) {
     }
 
     fun hintAlternateBus(suggestion: AlternateBusSuggestion) {
-        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
+        val open = PendingIntent.getActivity(context, 0, openAppIntent(),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val switchIntent = PendingIntent.getService(context, 10, Intent(context, RideService::class.java)
-            .setAction(RideService.SWITCH_ALTERNATE), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val dismissIntent = PendingIntent.getService(context, 11, Intent(context, RideService::class.java)
-            .setAction(RideService.DISMISS_ALTERNATE), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val switchIntent = serviceAction(RideService.SWITCH_ALTERNATE, 10)
+        val dismissIntent = serviceAction(RideService.DISMISS_ALTERNATE, 11)
         val details = readSettings().bool("lockscreen_details", true)
         val targetHint = suggestion.exitTargetName?.let { " · Ziel ${shortName(it)} bleibt" } ?: ""
         val notification = Notification.Builder(context, HINT_CHANNEL).setSmallIcon(R.drawable.ic_bus)

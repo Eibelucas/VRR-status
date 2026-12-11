@@ -2,6 +2,7 @@ package de.luca.mitfahrt.tracking
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
 import android.content.*
 import android.content.pm.PackageManager
@@ -58,6 +59,9 @@ class RideService : Service(), LocationListener {
     private var sensorsRegistered = false
     private var locationSubscribed = false
     private var foregroundType = 0
+    private var transitionBusy = false
+    private val subscribedProviders = mutableSetOf<String>()
+    private val seenLock = Any()
     private var lastAutoArrival: String? = null
     private var locationProfile: LocationProfile? = null
     private var speech: RideSpeech? = null
@@ -81,7 +85,7 @@ class RideService : Service(), LocationListener {
         super.onCreate()
         notifications = RideNotifications(this)
         alertPreferences = AlertPreferencesStore(this)
-        customization = AppSettingsStore(this)
+        customization = app.settingsStore
         wifi = applicationContext.getSystemService(WifiManager::class.java)
         locations = getSystemService(LocationManager::class.java)
         connectivity = getSystemService(ConnectivityManager::class.java)
@@ -134,6 +138,7 @@ class RideService : Service(), LocationListener {
         if (intent?.action == DISMISS_ALTERNATE) {
             val suggestion = store.state.value.alternateBus
             if (suggestion != null) {
+                notifications.cancelAlternateBusHint(suggestion.vehicle.id)
                 alternateBusState = alternateBusState.copy(
                     candidateVehicleId = null,
                     confirmations = 0,
@@ -148,7 +153,13 @@ class RideService : Service(), LocationListener {
             val previous = current.ride
             val suggestion = current.alternateBus
             if (previous != null && suggestion != null && suggestion.journeyKey == previous.departure.key) {
-                scope.launch { switchToAlternate(previous, suggestion.departure, autoSwitched = false) }
+                if (transitionBusy) return START_NOT_STICKY
+                transitionBusy = true
+                notifications.cancelAlternateBusHint(suggestion.vehicle.id)
+                scope.launch {
+                    try { switchToAlternate(previous, suggestion.departure, autoSwitched = false) }
+                    finally { transitionBusy = false }
+                }
             }
             return START_NOT_STICKY
         }
@@ -158,21 +169,35 @@ class RideService : Service(), LocationListener {
             } else {
                 "Bus durchgefahren (nicht angehalten)"
             }
-            scope.launch { handleMissedBus(reason) }
+            if (transitionBusy) return START_NOT_STICKY
+            transitionBusy = true
+            scope.launch {
+                try { handleMissedBus(reason) } finally { transitionBusy = false }
+            }
             return START_NOT_STICKY
         }
         if (intent?.action == START_NEXT_LEG) {
-            scope.launch { startCompanionNextLeg() }
+            if (transitionBusy) return START_NOT_STICKY
+            // Started via startForegroundService with nothing to continue: promote briefly
+            // and stop instead of letting Android kill us for never going foreground.
+            if (!store.state.value.running && app.companion.state.value?.nextLeg == null) {
+                promoteBrieflyAndStop(); return START_NOT_STICKY
+            }
+            transitionBusy = true
+            scope.launch {
+                try { startCompanionNextLeg() } finally { transitionBusy = false }
+            }
             return START_NOT_STICKY
         }
         if (intent?.action == START_PLANNED_ROUTE) {
             val planId = intent.getStringExtra(EXTRA_PLAN_ID).orEmpty()
             val plan = app.routePlans.current().routes.firstOrNull { it.id == planId }
             if (plan == null) {
-                if (!store.state.value.running) stopSelf()
+                if (!store.state.value.running) promoteBrieflyAndStop()
                 return START_NOT_STICKY
             }
             if (!ensureForeground()) return START_NOT_STICKY
+            sessionStart = SystemClock.elapsedRealtime()
             store.update { it.copy(running = true, monitoring = false, transferHandoff = null, message = "Lade ${plan.name}…") }
             ensureLoopsStarted()
             scope.launch { startPlannedRoute(plan) }
@@ -187,12 +212,13 @@ class RideService : Service(), LocationListener {
         var explicitlyStarted: Ride? = null
         if (intent?.action == START_RIDE) {
             val ride = runCatching { RideCodec.decode(intent.getStringExtra("ride") ?: "") }.getOrNull()
-            if (ride == null) { stopSelf(); return START_NOT_STICKY }
+            if (ride == null) { promoteBrieflyAndStop(); return START_NOT_STICKY }
             if (store.state.value.ride?.departure?.key != ride.departure.key) explicitlyStarted = ride
             store.setRide(ride)
             store.update { it.copy(monitoring = false, candidates = emptyList(), transferHandoff = null) }
             lastCompletionCheck = null
             lastRideRefresh = SystemClock.elapsedRealtime()
+            if (explicitlyStarted != null) sessionStart = SystemClock.elapsedRealtime()
             refreshFailures = 0
             ride.departure.platform.trim().takeIf { it.isNotBlank() }?.let {
                 lastKnownPlatform = ride.departure.key to it
@@ -201,7 +227,7 @@ class RideService : Service(), LocationListener {
             store.setRide(null)
             store.update { it.copy(monitoring = true, candidates = emptyList(), transferHandoff = null) }
         } else if (store.state.value.ride == null && store.state.value.transferHandoff == null) {
-            stopSelf(); return START_NOT_STICKY
+            promoteBrieflyAndStop(); return START_NOT_STICKY
         }
         store.update { it.copy(running = true) }
         if (!ensureForeground()) return START_NOT_STICKY
@@ -210,17 +236,43 @@ class RideService : Service(), LocationListener {
         return START_NOT_STICKY
     }
 
-    private fun ensureForeground(): Boolean {
-        val type = if (hasLocation()) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        return try {
-            startForeground(RideNotifications.ID, notifications.build(store.state.value), type)
-            foregroundType = type
-            true
-        } catch (_: SecurityException) {
-            store.update { it.copy(running = false, monitoring = false, message = "Bitte Standortzugriff in den App-Einstellungen erlauben und erneut starten.") }
-            stopSelf()
-            false
+    /** Brief DATA_SYNC promotion so a startForegroundService caller never times out, then stop. */
+    private fun promoteBrieflyAndStop() {
+        runCatching {
+            startForeground(RideNotifications.ID, notifications.build(store.state.value),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            foregroundType = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         }
+        stopSelf()
+    }
+
+    private fun ensureForeground(): Boolean {
+        val preferred = if (hasLocation() && locationForegroundEligible())
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        for (type in listOf(preferred, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC).distinct()) {
+            try {
+                startForeground(RideNotifications.ID, notifications.build(store.state.value), type)
+                foregroundType = type
+                return true
+            } catch (_: ForegroundServiceStartNotAllowedException) {
+                break
+            } catch (_: SecurityException) {
+                // LOCATION denied (e.g. backgrounded without ACCESS_BACKGROUND_LOCATION):
+                // fall back cleanly to DATA_SYNC instead of failing the whole ride.
+                continue
+            }
+        }
+        store.update { it.copy(running = false, monitoring = false, message = "Bitte Standortzugriff in den App-Einstellungen erlauben und erneut starten.") }
+        stopSelf()
+        return false
+    }
+
+    /** Android 12+ only allows the LOCATION foreground type from visible/background-permitted state. */
+    private fun locationForegroundEligible(): Boolean {
+        if (checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED) return true
+        val process = android.app.ActivityManager.RunningAppProcessInfo()
+        android.app.ActivityManager.getMyMemoryState(process)
+        return process.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
     }
 
     private fun ensureLoopsStarted() {
@@ -342,7 +394,7 @@ class RideService : Service(), LocationListener {
                                     if (phone || watch) {
                                         markEvent(signal.id)
                                         if (phone) de.luca.mitfahrt.alerts.ArrivalHaptics.pulseCountdown(this@RideService, signal.id, signal.stopsRemaining)
-                                        if (watch) app.watch.arrivalAlert(signal.id, checkNow.plusSeconds(45))
+                                        if (watch) app.watch.arrivalAlert(signal.id, checkNow.plusSeconds(45), "exit")
                                     }
                                 }
                             }
@@ -400,11 +452,30 @@ class RideService : Service(), LocationListener {
                 ForecastReconciler.evaluate(ride, result, Instant.now())
             } else null
             store.update { if (applies(it)) it.copy(liveBus = result, forecastDivergence = divergence) else it }
+            // Reliable vehicle progress also applies without a fresh phone GPS fix.
+            applyVehicleProgress()
         } catch (e: CancellationException) { throw e
         } catch (_: Exception) {
             store.update { if (applies(it)) it.copy(liveBus = input.copy(loading = false,
                 error = "NEW-Positionen gerade nicht erreichbar.")) else it }
         }
+    }
+
+    private fun applyVehicleProgress() {
+        val state = store.state.value
+        val ride = state.ride ?: return
+        if (ride.demo || !ride.boarded || !customization.current().bool("gps_next_stop", true)) return
+        val live = state.liveBus
+        val vehicle = live.vehicle?.takeIf { v ->
+            Geo.valid(v.point) && v.isFresh(Instant.now()) && live.journeyKey == ride.departure.key &&
+                (live.confirmed || live.auto.status == AutoMatchStatus.ASSIGNED && live.auto.basis == AutoMatchBasis.CO_MOVEMENT)
+        } ?: return
+        val reference = RouteReference.of(ride, state.routeShape?.takeIf { it.journeyKey == ride.departure.key })
+        val progress = GpsStopProgress.update(state.gpsProgress, ride, reference,
+            PhoneFix(vehicle.point, 25f, vehicle.observedAt), fromVehicle = true)
+        store.update { current -> if (current.ride?.departure?.key == ride.departure.key) current.copy(gpsProgress = progress) else current }
+        if (progress.passedIndex > ride.gpsPassedIndex)
+            store.setRide(ride.copy(gpsPassedIndex = progress.passedIndex), preserveStatus = true)
     }
 
     /** Loads verified line geometry once per journey; retries are rate-limited by the repository. */
@@ -451,13 +522,21 @@ class RideService : Service(), LocationListener {
     private fun arrivalId(ride: Ride, lead: Int): String =
         if (lead == 60) ride.departure.key else "arrival/${ride.departure.key}/$lead"
 
-    private fun eventSeen(id: String): Boolean = getSharedPreferences("journey_alert_events", MODE_PRIVATE)
-        .getStringSet("seen", emptySet()).orEmpty().contains(id)
+    private fun seenIds(prefs: android.content.SharedPreferences): List<String> {
+        val legacy = prefs.getStringSet("seen", emptySet()).orEmpty()
+        val fifo = prefs.getString("seen_fifo", null)?.split('\n')?.filter { it.isNotBlank() } ?: legacy.toList()
+        return fifo.distinct()
+    }
 
-    private fun markEvent(id: String) {
+    private fun eventSeen(id: String): Boolean = synchronized(seenLock) {
+        seenIds(getSharedPreferences("journey_alert_events", MODE_PRIVATE)).contains(id)
+    }
+
+    private fun markEvent(id: String) = synchronized(seenLock) {
         val prefs = getSharedPreferences("journey_alert_events", MODE_PRIVATE)
-        val seen = prefs.getStringSet("seen", emptySet()).orEmpty()
-        prefs.edit().putStringSet("seen", (seen.toList().takeLast(199) + id).toSet()).apply()
+        val seen = seenIds(prefs)
+        if (id in seen) return@synchronized
+        prefs.edit().putString("seen_fifo", (seen.takeLast(199) + id).joinToString("\n")).remove("seen").apply()
     }
 
     private fun emitAlert(id: String, kind: String, title: String, text: String, expires: Instant,
@@ -472,7 +551,7 @@ class RideService : Service(), LocationListener {
             de.luca.mitfahrt.alerts.ArrivalHaptics.pulse(this, id, kind)
             notifications.hint(id, title, text)
         }
-        if (watch) app.watch.arrivalAlert(id, expires)
+        if (watch) app.watch.arrivalAlert(id, expires, kind)
         return true
     }
 
@@ -551,7 +630,9 @@ class RideService : Service(), LocationListener {
             refreshFailures = 0
             val current = store.state.value.ride
             if (current?.departure?.key == ride.departure.key) {
-                val merged = updated.copy(gpsPassedIndex = maxOf(ride.gpsPassedIndex, current.gpsPassedIndex),
+                val mergedGpsPassed = if (!current.boarded) -1
+                    else maxOf(ride.gpsPassedIndex, current.gpsPassedIndex).coerceIn(-1, updated.stops.lastIndex.coerceAtLeast(-1))
+                val merged = updated.copy(gpsPassedIndex = mergedGpsPassed,
                     boarded = current.boarded, trackingStartedAt = current.trackingStartedAt,
                     boardedAt = current.boardedAt, boardedBy = current.boardedBy).remapExitTargetFrom(current)
                 store.setRide(merged)
@@ -703,6 +784,7 @@ class RideService : Service(), LocationListener {
             if (!customization.current().vrrEnabled()) return
             if (replacement != null) {
                 alternateBusState = AlternateBusTrackerState(journeyKey = replacement.departure.key)
+                sessionStart = SystemClock.elapsedRealtime()
                 lastCompletionCheck = null
                 lastRideRefresh = SystemClock.elapsedRealtime()
                 refreshFailures = 0
@@ -743,6 +825,7 @@ class RideService : Service(), LocationListener {
             val selected = if (exit != null) loaded.withExitTarget(exit) else loaded
             app.companion.set(JourneyCompanions.tracking(nextComp, selected.departure.key))
             app.companionNext.value = null
+            sessionStart = SystemClock.elapsedRealtime()
             lastCompanionPoll = 0L
             lastCompletionCheck = null
             lastRideRefresh = SystemClock.elapsedRealtime()
@@ -784,6 +867,7 @@ class RideService : Service(), LocationListener {
             if (!customization.current().vrrEnabled()) return
             val exitIdx = SchoolTrips.targetIndex(ride, plan.effectiveDestination().id, 0)
             val selected = if (exitIdx != null) ride.withExitTarget(exitIdx) else ride
+            sessionStart = SystemClock.elapsedRealtime()
             lastCompletionCheck = null
             lastRideRefresh = SystemClock.elapsedRealtime()
             refreshFailures = 0
@@ -859,6 +943,7 @@ class RideService : Service(), LocationListener {
     private fun syncLocationSubscription() {
         if (!hasLocation()) {
             if (locationSubscribed) runCatching { locations.removeUpdates(this) }
+            subscribedProviders.clear()
             locationSubscribed = false
             phoneTrack.clear()
             if (store.state.value.location != null) store.update { it.copy(location = null, locationAt = null) }
@@ -868,13 +953,14 @@ class RideService : Service(), LocationListener {
         if (locationSubscribed && profile != locationProfile) {
             // Tighter or looser measuring for the new situation; the foreground type stays.
             runCatching { locations.removeUpdates(this) }
+            subscribedProviders.clear()
             locationSubscribed = false
         }
         locationProfile = profile
         if (!locationSubscribed) {
             // A session started with location disabled uses the data-sync type. Upgrade
             // its foreground declaration before requesting GPS after an in-app change.
-            if (foregroundType != ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) {
+            if (foregroundType != ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION && locationForegroundEligible()) {
                 val switched = runCatching {
                     startForeground(RideNotifications.ID, notifications.build(store.state.value),
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
@@ -885,12 +971,17 @@ class RideService : Service(), LocationListener {
                     return
                 }
             }
-            locationSubscribed = true
             listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).forEach { provider ->
-                runCatching {
-                    if (locations.isProviderEnabled(provider)) locations.requestLocationUpdates(provider, profile.intervalMillis, profile.minDistance, this)
+                val enabled = runCatching { locations.isProviderEnabled(provider) }.getOrDefault(false)
+                if (enabled && subscribedProviders.add(provider)) {
+                    runCatching {
+                        locations.requestLocationUpdates(provider, profile.intervalMillis, profile.minDistance, this)
+                    }.onFailure { subscribedProviders.remove(provider) }
                 }
             }
+            // Only count as subscribed when at least one provider really delivers;
+            // onProviderEnabled re-runs this sync once a provider shows up.
+            locationSubscribed = subscribedProviders.isNotEmpty()
         }
     }
 
@@ -1091,6 +1182,7 @@ class RideService : Service(), LocationListener {
 
     private fun applySwitchedRideState(switched: Ride, autoSwitched: Boolean) {
         alternateBusState = AlternateBusTrackerState(journeyKey = switched.departure.key)
+        sessionStart = SystemClock.elapsedRealtime()
         lastCompletionCheck = null
         lastRideRefresh = SystemClock.elapsedRealtime()
         store.setRide(switched)
@@ -1139,6 +1231,7 @@ class RideService : Service(), LocationListener {
         val ageNanos = SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
         if (!location.accuracy.isFinite() || location.accuracy !in 1f..150f || ageNanos !in 0..60_000_000_000L) return
         val point = GeoPoint(location.latitude, location.longitude)
+        if (!Geo.valid(point)) return
         val now = Instant.now()
         val fix = PhoneFix(point, location.accuracy, now.minusMillis(ageNanos.coerceAtLeast(0) / 1_000_000))
         phoneTrack.add(fix)
@@ -1180,10 +1273,18 @@ class RideService : Service(), LocationListener {
     }
 
     override fun onProviderDisabled(provider: String) {
-        phoneTrack.clear()
-        store.update { it.copy(location = null, locationAt = null) }
+        subscribedProviders.remove(provider)
+        locationSubscribed = subscribedProviders.isNotEmpty()
+        if (!locations.isLocationEnabled) {
+            phoneTrack.clear()
+            store.update { it.copy(location = null, locationAt = null) }
+        }
     }
-    override fun onProviderEnabled(provider: String) = Unit
+    override fun onProviderEnabled(provider: String) {
+        subscribedProviders.remove(provider)
+        locationSubscribed = false
+        syncLocationSubscription()
+    }
     @Deprecated("Legacy platform callback")
     override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
 
@@ -1192,7 +1293,7 @@ class RideService : Service(), LocationListener {
     override fun onDestroy() {
         scope.cancel()
         speech?.shutdown(); speech = null
-        customization.close()
+        // customization reuses the application settings store: owned by the app, never closed here.
         alertPreferences.close()
         if (networkCallbackRegistered) runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
         if (sensorsRegistered) runCatching { unregisterReceiver(receiver) }
@@ -1237,7 +1338,22 @@ class RideService : Service(), LocationListener {
             })
         }
         fun correct(context: Context, action: String) {
-            context.startService(Intent(context, RideService::class.java).setAction(action))
+            val app = context.applicationContext as? MitfahrtApplication
+            val running = app?.store?.state?.value?.running == true
+            val intent = Intent(context, RideService::class.java).setAction(action)
+            if (action == START_NEXT_LEG && !running) {
+                runCatching { context.startForegroundService(intent) }
+                    .onFailure { runCatching { context.startService(intent) } }
+                return
+            }
+            if (!running) {
+                // Stale notification action after the service stopped must never throw
+                // BackgroundServiceStartNotAllowedException; there is no ride to correct.
+                if (action == MISSED_PASSED || action == MISSED_FULL)
+                    app?.store?.update { it.copy(message = "Keine aktive Fahrt mehr.") }
+                return
+            }
+            runCatching { context.startService(intent) }
         }
         fun stop(context: Context) {
             (context.applicationContext as MitfahrtApplication).journeyReports.noteEnd(de.luca.mitfahrt.reports.RideEnd.MANUAL)

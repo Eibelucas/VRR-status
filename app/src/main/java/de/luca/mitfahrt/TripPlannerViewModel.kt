@@ -37,7 +37,7 @@ data class PlaceSearchState(
  */
 class TripPlannerViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as MitfahrtApplication
-    private val settingsStore = AppSettingsStore(app)
+    private val settingsStore = app.settingsStore
     private val engine = TripSearchEngine(
         scope = viewModelScope,
         fetch = { query, page -> app.vrr.trips(query, page) },

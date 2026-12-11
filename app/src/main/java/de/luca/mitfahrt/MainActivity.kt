@@ -42,7 +42,8 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        entryIntent.value = intent
+        // Only seed a fresh launch intent; a recreated activity must not replay the old one.
+        if (savedInstanceState == null) entryIntent.value = intent
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
@@ -56,7 +57,12 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val launchRequest by entryIntent.collectAsStateWithLifecycle()
             val settings by vm.settings.collectAsStateWithLifecycle()
-            LaunchedEffect(launchRequest) { launchRequest?.let(vm::handleLaunchIntent) }
+            LaunchedEffect(launchRequest) {
+                launchRequest?.let { request ->
+                    vm.handleLaunchIntent(request)
+                    entryIntent.value = null
+                }
+            }
             LaunchedEffect(Unit) { updates.checkOnOpen() }
             val setup = remember { context.getSharedPreferences("first_time_setup", MODE_PRIVATE) }
             var showIntro by rememberSaveable { mutableStateOf(!setup.getBoolean("completed", false)) }

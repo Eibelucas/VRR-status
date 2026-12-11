@@ -4,22 +4,42 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
+import de.luca.mitfahrt.MitfahrtApplication
+import de.luca.mitfahrt.data.AppSettings
 import de.luca.mitfahrt.data.AppSettingsStore
 import de.luca.mitfahrt.data.RuntimeAlertOptions
 import java.time.Instant
 
 /** A single short notification pulse; system vibration/DND settings remain authoritative. */
 object ArrivalHaptics {
-    fun pulse(context: Context, id: String, kind: String = "arrival") {
+    private val seenLock = Any()
+
+    private fun settings(context: Context): AppSettings {
+        val shared = (context.applicationContext as? MitfahrtApplication)?.settingsStore
+        if (shared != null) return shared.current()
         val store = AppSettingsStore(context)
-        val settings = store.current()
-        store.close()
+        return try { store.current() } finally { store.close() }
+    }
+
+    /** Ordered FIFO dedup: oldest ids fall out first (never an unordered set). */
+    private fun markSeen(context: Context, id: String): Boolean = synchronized(seenLock) {
+        val prefs = context.getSharedPreferences("arrival_haptics", Context.MODE_PRIVATE)
+        val legacy = prefs.getStringSet("seen", emptySet()).orEmpty()
+        val fifo = (prefs.getString("seen_fifo", null)?.split('\n')?.filter { it.isNotBlank() }
+            ?: legacy.toList()).distinct()
+        if (id in fifo) return@synchronized false
+        prefs.edit()
+            .putString("seen_fifo", (fifo.takeLast(99) + id).joinToString("\n"))
+            .remove("seen")
+            .apply()
+        true
+    }
+
+    fun pulse(context: Context, id: String, kind: String = "arrival") {
+        val settings = settings(context)
         if (!RuntimeAlertOptions.from(settings).allowed(kind, Instant.now())) return
         val waveform = waveform(settings.string("vibration_$kind", if (kind == "exit") "long" else "double")) ?: return
-        val prefs = context.getSharedPreferences("arrival_haptics", Context.MODE_PRIVATE)
-        val seen = prefs.getStringSet("seen", emptySet()).orEmpty()
-        if (id in seen) return
-        prefs.edit().putStringSet("seen", (seen.toList().takeLast(99) + id).toSet()).apply()
+        if (!markSeen(context, id)) return
         trigger(context, waveform)
     }
 
@@ -36,16 +56,12 @@ object ArrivalHaptics {
             2 -> "countdown_2"
             else -> return
         }
-        val store = AppSettingsStore(context)
-        val settings = store.current()
-        store.close()
+        val settings = settings(context)
         if (!settings.bool("exit_countdown_haptics", true)) return
+        if (settings.string("vibration_exit", "double") == "off") return
         if (!RuntimeAlertOptions.from(settings).allowed("exit", Instant.now())) return
         val waveform = waveform(pattern) ?: return
-        val prefs = context.getSharedPreferences("arrival_haptics", Context.MODE_PRIVATE)
-        val seen = prefs.getStringSet("seen", emptySet()).orEmpty()
-        if (id in seen) return
-        prefs.edit().putStringSet("seen", (seen.toList().takeLast(99) + id).toSet()).apply()
+        if (!markSeen(context, id)) return
         trigger(context, waveform)
     }
 
