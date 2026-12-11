@@ -1,0 +1,27 @@
+# Mitfahrt – kompakte Karte für unterwegs
+#
+# Haltestelle: Musterstadt Nordbahnhof (fiktiv), Beispiel-Linien F10/F11.
+# Eine schmale Markdown-Karte ohne horizontalen Scroll. Funktioniert auf
+# Mobilgeräten und in der Home-Assistant-App. Nur fiktive Beispieldaten.
+
+type: markdown
+title: Mitfahrt
+content: |
+  {% set departures = state_attr('sensor.mitfahrt_musterstadt_nordbahnhof_naechste_abfahrt', 'departures') or [] %}
+  {% set departures = departures[:3] %}
+  **{{ states('sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus') }}**
+  · Datenalter {{ states('sensor.mitfahrt_musterstadt_nordbahnhof_datenalter') }} s
+
+  {% if departures %}
+  {%- for dep in departures %}
+  **{{ dep.line }}** → {{ dep.destination }} · {{ dep.platform_display }} · **{{ dep.planned_time }}**{% if dep.live_time and dep.live_time != dep.planned_time %} ({{ dep.live_time }}){% endif %}{% if dep.delay_minutes is not none and dep.delay_minutes > 0 %} · +{{ dep.delay_minutes }} Min{% endif %}{% if dep.cancelled %} · **Ausfall**{% endif %}{% if dep.booking_required %} · Anmeldung{% endif %} · {{ dep.status_label }}
+  {%- endfor %}
+  {% else %}
+  Keine Abfahrt · {{ states('sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus') }}
+  {% endif %}
+
+  {% if is_state('sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus', 'Veraltet') %}
+  _Hinweis: Daten veraltet – keine Störungsmeldung._
+  {% elif is_state('sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus', 'Nicht verfügbar') %}
+  _Hinweis: Lokaler Server nicht erreichbar._
+  {% endif %}

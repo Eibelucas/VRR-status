@@ -1,0 +1,71 @@
+# Mitfahrt – Standard-Abfahrtsboard (Home Assistant)
+#
+# Nur fiktive Beispieldaten: Haltestelle „Musterstadt Nordbahnhof“,
+# Linien F10/F11 und Ziele „Südplatz“, „Parkstadt“, „Messezentrum“.
+# Bitte die Entity-IDs an die eigene Installation anpassen.
+#
+# Bewusst ohne farbabhängige Statusanzeige und ohne horizontalen Scroll:
+# jede Abfahrt steht als eigene, umbrechende Zeile mit Textstatus.
+
+title: Mitfahrt
+views:
+  - title: Abfahrten
+    path: abfahrten
+    icon: mdi:bus-clock
+    badges: []
+    cards:
+      - type: markdown
+        title: Musterstadt Nordbahnhof
+        content: |
+          **Status:** {{ states('sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus') }}
+          · **Datenalter:** {{ states('sensor.mitfahrt_musterstadt_nordbahnhof_datenalter') }} s
+          · **Letzter Abruf:** {{ state_attr('sensor.mitfahrt_musterstadt_nordbahnhof_naechste_abfahrt', 'last_successful_fetch') or '–' }}
+
+          {% if is_state('sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus', 'Veraltet') %}
+          ⚠️ Die Live-Daten sind veraltet. Angezeigte Zeiten sind Fahrplanwerte; Ausfälle und Verspätungen werden nicht als bestätigt behandelt.
+          {% elif is_state('sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus', 'Nicht verfügbar') %}
+          ⚠️ Der lokale Mitfahrt-Server ist derzeit nicht erreichbar. Es werden keine Störungen gemeldet.
+          {% endif %}
+
+      - type: markdown
+        title: Nächste Abfahrten
+        content: |
+          {% set departures = state_attr('sensor.mitfahrt_musterstadt_nordbahnhof_naechste_abfahrt', 'departures') or [] %}
+          {% if departures %}
+          {%- for dep in departures %}
+          - **{{ dep.line }}** → {{ dep.destination }} · {{ dep.platform_display }} · {{ dep.planned_time }}{% if dep.live_time and dep.live_time != dep.planned_time %} (live {{ dep.live_time }}){% endif %}{% if dep.delay_minutes is not none and dep.delay_minutes > 0 %} · +{{ dep.delay_minutes }} Min{% elif dep.delay_minutes is not none and dep.delay_minutes < 0 %} · {{ dep.delay_minutes }} Min{% endif %}{% if dep.cancelled %} · **Ausfall**{% endif %}{% if dep.booking_required %} · Anmeldung/Rufbus{% endif %} · {{ dep.status_label }}
+          {%- endfor %}
+          {% else %}
+          Keine Abfahrten verfügbar.
+          {% endif %}
+
+      - type: entities
+        title: Status und Sensoren
+        show_header_toggle: false
+        state_color: false
+        entities:
+          - entity: sensor.mitfahrt_musterstadt_nordbahnhof_naechste_abfahrt
+            name: Nächste Abfahrt
+          - entity: sensor.mitfahrt_musterstadt_nordbahnhof_verspaetung
+            name: Verspätung
+          - entity: sensor.mitfahrt_musterstadt_nordbahnhof_datenalter
+            name: Datenalter
+          - entity: sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus
+            name: Quellenstatus
+          - entity: binary_sensor.mitfahrt_musterstadt_nordbahnhof_ausfall
+            name: Ausfall bestätigt
+          - entity: binary_sensor.mitfahrt_musterstadt_nordbahnhof_verspaetung
+            name: Verspätung gemeldet
+          - entity: binary_sensor.mitfahrt_musterstadt_nordbahnhof_steigwechsel
+            name: Steigwechsel
+
+      - type: markdown
+        title: Hinweise
+        content: |
+          - **Live** = Echtzeitprognose der Quelle.
+          - **Fahrplan** = reine Sollzeit, keine Live-Prognose.
+          - **Veraltet** = letzter Abruf älter als 120 Sekunden; keine Störungsmeldung.
+          - **Nicht verfügbar** = lokaler Server nicht erreichbar.
+          - „Anmeldung/Rufbus“ erscheint nur, wenn die Fahrt eine Anmeldung erfordert.
+          - „Steig“ bzw. „Gleis“ stammt direkt aus der Serverantwort (`platformLabel`).
+          - Alle Zeiten und Haltestellen in diesem Beispiel sind fiktiv.

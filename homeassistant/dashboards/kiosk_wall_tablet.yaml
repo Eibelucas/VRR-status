@@ -1,0 +1,77 @@
+# Mitfahrt – Kiosk-Ansicht für ein Wandtablet
+#
+# Große, gut lesbare Anzeige ohne horizontales Scrollen.
+# Nur fiktive Beispieldaten (Musterstadt Nordbahnhof, Linie F10/F11).
+# Entity-IDs an die eigene Installation anpassen.
+
+title: Mitfahrt Kiosk
+views:
+  - title: Kiosk
+    path: kiosk
+    icon: mdi:tablet-dashboard
+    badges: []
+    cards:
+      - type: vertical-stack
+        cards:
+          - type: markdown
+            content: |
+              # Musterstadt Nordbahnhof
+              ## {{ states('sensor.mitfahrt_musterstadt_nordbahnhof_naechste_abfahrt') }}
+              **{{ states('sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus') }}**
+              · Datenalter {{ states('sensor.mitfahrt_musterstadt_nordbahnhof_datenalter') }} s
+
+          - type: markdown
+            content: |
+              {% set departures = state_attr('sensor.mitfahrt_musterstadt_nordbahnhof_naechste_abfahrt', 'departures') or [] %}
+              {% if departures %}
+              {%- for dep in departures[:5] %}
+
+              ### {{ dep.line }} → {{ dep.destination }}
+              **{{ dep.planned_time }}{% if dep.live_time and dep.live_time != dep.planned_time %} (live {{ dep.live_time }}){% endif %}**
+              · {{ dep.platform_display }}
+              {% if dep.delay_minutes is not none and dep.delay_minutes > 0 %}· **+{{ dep.delay_minutes }} Min**{% endif %}
+              {% if dep.cancelled %}· **Ausfall**{% endif %}
+              {% if dep.booking_required %}· **Anmeldung/Rufbus**{% endif %}
+              · {{ dep.status_label }}
+              {%- endfor %}
+              {% else %}
+              ## Keine Abfahrt
+              {% endif %}
+
+      - type: grid
+        columns: 3
+        square: false
+        cards:
+          - type: tile
+            entity: sensor.mitfahrt_musterstadt_nordbahnhof_naechste_abfahrt
+            name: Nächste Abfahrt
+            vertical: true
+          - type: tile
+            entity: sensor.mitfahrt_musterstadt_nordbahnhof_verspaetung
+            name: Verspätung
+            vertical: true
+          - type: tile
+            entity: sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus
+            name: Status
+            vertical: true
+
+      - type: markdown
+        title: Kompakte Einzelzeile
+        content: |
+          {% set departures = state_attr('sensor.mitfahrt_musterstadt_nordbahnhof_naechste_abfahrt', 'departures') or [] %}
+          {% set dep = departures[0] if departures else none %}
+          {% if dep %}
+          **{{ dep.line }}** → {{ dep.destination }} · {{ dep.platform_display }} · {{ dep.planned_time }}{% if dep.delay_minutes is not none and dep.delay_minutes > 0 %} · +{{ dep.delay_minutes }} Min{% endif %}{% if dep.cancelled %} · Ausfall{% endif %} · {{ dep.status_label }}
+          {% else %}
+          Keine Abfahrt · {{ states('sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus') }}
+          {% endif %}
+
+      - type: markdown
+        content: |
+          {% if is_state('sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus', 'Veraltet') %}
+          **Hinweis:** Daten älter als 120 Sekunden. Keine Störungsmeldung.
+          {% elif is_state('sensor.mitfahrt_musterstadt_nordbahnhof_quellenstatus', 'Nicht verfügbar') %}
+          **Hinweis:** Lokaler Server nicht erreichbar.
+          {% else %}
+          **Hinweis:** Alle Angaben aus dem lokalen Mitfahrt-Server. Beispieldaten sind fiktiv.
+          {% endif %}

@@ -1,0 +1,117 @@
+blueprint:
+  name: Mitfahrt – Fahrtstatus-Webhook (lokal, ohne Hintergrund-Ortung)
+  description: >
+    Nimmt optional freigegebene Fahrtstatus-Ereignisse der Mitfahrt-App über
+    einen lokalen Home-Assistant-Webhook entgegen: ride_started,
+    exit_approaching und ride_ended. Die App sendet dabei nur den Ereignisnamen
+    und optional Linie/Haltestelle – keine Standortverläufe, keine
+    Hintergrundortung. Der Webhook ist auf das lokale Netzwerk beschränkt und
+    muss geheim gehalten werden. Optionale Ziele: Benachrichtigung, TTS und
+    Kiosk-Hinweis.
+  domain: automation
+  source_url: https://github.com/Eibelucas/VRR-status/blob/main/homeassistant/blueprints/automation/mitfahrt/ride_status_webhook.yaml
+  input:
+    webhook_id:
+      name: Webhook-ID
+      description: Geheimer, selbst gewählter Bezeichner. Nicht veröffentlichen.
+      selector:
+        text:
+    notify_enabled:
+      name: Benachrichtigung senden
+      default: true
+      selector:
+        boolean:
+    notify_service:
+      name: Benachrichtigungsdienst
+      default: notify.notify
+      selector:
+        text:
+    tts_enabled:
+      name: Sprachansage aktivieren
+      default: false
+      selector:
+        boolean:
+    tts_service:
+      name: TTS-Dienst
+      default: ""
+      selector:
+        text:
+    media_player:
+      name: Mediaplayer für TTS
+      default: ""
+      selector:
+        entity:
+          domain: media_player
+    kiosk_notice_entity:
+      name: Kiosk-Hinweis (input_text)
+      default: input_text.mitfahrt_fahrten_hinweis
+      selector:
+        entity:
+          domain: input_text
+
+mode: queued
+max: 10
+
+trigger:
+  - platform: webhook
+    webhook_id: !input webhook_id
+    allowed_methods:
+      - POST
+    local_only: true
+
+variables:
+  ride_event: "{{ trigger.json.event | default('') }}"
+  ride_line: "{{ trigger.json.line | default('') }}"
+  ride_stop: "{{ trigger.json.stop | default('') }}"
+  notify_service: !input notify_service
+  tts_service: !input tts_service
+  media_player: !input media_player
+  kiosk_notice_entity: !input kiosk_notice_entity
+  ride_message: >-
+    {% if ride_event == 'ride_started' %}
+    Fahrt gestartet{% if ride_line %}: Linie {{ ride_line }}{% endif %}.
+    {% elif ride_event == 'exit_approaching' %}
+    Ausstieg nähert sich{% if ride_stop %}: {{ ride_stop }}{% endif %}.
+    {% elif ride_event == 'ride_ended' %}
+    Fahrt beendet{% if ride_line %}: Linie {{ ride_line }}{% endif %}.
+    {% else %}
+    Unbekanntes Fahrtstatus-Ereignis.
+    {% endif %}
+
+condition:
+  - condition: template
+    value_template: "{{ ride_event in ['ride_started', 'exit_approaching', 'ride_ended'] }}"
+
+action:
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ notify_enabled and notify_service | trim != '' }}"
+        sequence:
+          - service: "{{ notify_service }}"
+            data:
+              title: "Mitfahrt Fahrtstatus"
+              message: "{{ ride_message | trim }}"
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ tts_enabled and tts_service | trim != ''
+                 and media_player | trim != '' }}
+        sequence:
+          - service: "{{ tts_service }}"
+            data:
+              entity_id: "{{ media_player }}"
+              message: "{{ ride_message | trim }}"
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ kiosk_notice_entity | trim != ''
+                 and states(kiosk_notice_entity) not in ['unknown', 'unavailable'] }}
+        sequence:
+          - service: input_text.set_value
+            target:
+              entity_id: "{{ kiosk_notice_entity }}"
+            data:
+              value: "{{ ride_message | trim }}"

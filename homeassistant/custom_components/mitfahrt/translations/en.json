@@ -1,0 +1,106 @@
+{
+  "config": {
+    "flow_title": "Mitfahrt (local server)",
+    "step": {
+      "user": {
+        "title": "Connect to the local Mitfahrt server",
+        "description": "Address of your self-hosted Mitfahrt server on the local network, for example http://192.168.1.20:8080. No cloud services are contacted.",
+        "data": {
+          "base_url": "Server address"
+        }
+      },
+      "region": {
+        "title": "Select region",
+        "description": "Choose the source profile offered by the local server.",
+        "data": {
+          "region_id": "Region / source"
+        }
+      },
+      "stop": {
+        "title": "Search for a stop",
+        "description": "Search by stop name. Only stops from the selected region are queried; no phone location data is transmitted.",
+        "data": {
+          "q": "Search term"
+        }
+      },
+      "stop_select": {
+        "title": "Select stop",
+        "description": "Choose the stop for the departure board.",
+        "data": {
+          "stop_id": "Stop"
+        }
+      },
+      "options": {
+        "title": "Filters and refresh interval",
+        "description": "Optional filters for {stop} ({profile}). Leave empty to show all departures.",
+        "data": {
+          "direction_filter": "Direction filter (optional)",
+          "line_filter": "Line filter, e.g. F10, F11 (optional)",
+          "scan_interval": "Polling interval in seconds",
+          "enable_vehicles": "Show vehicle positions (only if source and licence allow it)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "The local Mitfahrt server is unreachable or returned an unexpected payload.",
+      "no_profiles": "The local Mitfahrt server provides no source profiles.",
+      "unknown_region": "The selected source profile is no longer available.",
+      "query_too_short": "Enter at least two characters for the stop search.",
+      "no_stops": "No stops were found for this search term.",
+      "unknown_stop": "The selected stop is no longer available.",
+      "invalid_interval": "The polling interval must be an integer between 15 and 3600 seconds."
+    },
+    "abort": {
+      "already_configured": "This stop is already configured for this server."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Mitfahrt options",
+        "description": "Adjust filters, polling interval and optionally the vehicle map.",
+        "data": {
+          "direction_filter": "Direction filter (optional)",
+          "line_filter": "Line filter, e.g. F10, F11 (optional)",
+          "scan_interval": "Polling interval in seconds",
+          "enable_vehicles": "Show vehicle positions"
+        }
+      }
+    },
+    "error": {
+      "invalid_interval": "The polling interval must be an integer between 15 and 3600 seconds."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "next_departure": {
+        "name": "Next departure"
+      },
+      "delay": {
+        "name": "Delay"
+      },
+      "data_age": {
+        "name": "Data age"
+      },
+      "source_status": {
+        "name": "Source status"
+      }
+    },
+    "binary_sensor": {
+      "cancelled": {
+        "name": "Cancelled"
+      },
+      "delayed": {
+        "name": "Delayed"
+      },
+      "platform_changed": {
+        "name": "Platform changed"
+      }
+    },
+    "device_tracker": {
+      "vehicle": {
+        "name": "Vehicle"
+      }
+    }
+  }
+}
