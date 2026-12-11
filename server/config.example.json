@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "profiles": [
+    {
+      "id": "musterstadt",
+      "displayName": "Musterstadt (Fiktiv-Beispiel)",
+      "cityLabel": "Musterstadt",
+      "operatorId": "musterstadt-mobil-fiktiv",
+      "capabilities": ["STOPS_AND_SCHEDULE"],
+      "license": "Nur ein fiktives Beispielprofil – keine echten Fahrplandaten enthalten.",
+      "attribution": "Musterstadt Mobil (fiktiv)",
+      "gtfsPath": "data/musterstadt.zip",
+      "liveMapAllowed": false,
+      "upstream": {
+        "baseUrl": "https://example.invalid/mitfahrt-upstream",
+        "apiKeyEnv": "MITFAHRT_MUSTERSTADT_API_KEY"
+      }
+    }
+  ]
+}

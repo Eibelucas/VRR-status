@@ -1,0 +1,17 @@
+services:
+  mitfahrt:
+    build: .
+    restart: unless-stopped
+    # Bind on the host's loopback only: the service stays private to this machine.
+    ports:
+      - "127.0.0.1:8088:8088"
+    volumes:
+      # Fictional example config in this repository; replace with your own
+      # server-side config (never commit real credentials).
+      - ./config.example.json:/app/config.json:ro
+      - ./data:/app/data:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
