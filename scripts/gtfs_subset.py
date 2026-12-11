@@ -12,7 +12,70 @@ import zipfile
 MIB = 1024 * 1024
 REQUIRED = {"agency", "routes", "trips", "stop_times", "stops"}
 CALENDARS = {"calendar", "calendar_dates"}
-SUPPORTED = REQUIRED | CALENDARS | {"feed_info", "attributions", "licenses"}
+SUPPORTED = REQUIRED | CALENDARS | {"feed_info", "attributions", "licenses", "translations"}
+# Bounds for the (otherwise unbounded) stops.txt scan used to resolve parent
+# stations. The ZIP header ``file_size`` alone is never trusted: bytes are
+# counted while streaming and rows are counted as they are read.
+STOPS_MAX_BYTES = 256 * MIB
+STOPS_MAX_ROWS = 1_000_000
+
+
+class _CountingStream(io.RawIOBase):
+    """Wrap a binary stream, counting bytes actually read from it."""
+
+    def __init__(self, stream, limit):
+        self._stream = stream
+        self._limit = limit
+        self.bytes_read = 0
+
+    def readable(self):
+        return True
+
+    def _account(self, count):
+        self.bytes_read += count
+        if self.bytes_read > self._limit:
+            raise ValueError("stops.txt überschreitet das Byte-Limit.")
+        return count
+
+    def readinto(self, buffer):
+        data = self._stream.read(len(buffer))
+        if not data:
+            return 0
+        buffer[:len(data)] = data
+        return self._account(len(data))
+
+    def read(self, size=-1):
+        data = self._stream.read(size)
+        self._account(len(data))
+        return data
+
+
+def _link_or_copy(result, destination):
+    """Hard-link *result* to *destination*, atomically and without overwriting.
+
+    Filesystems without hard-link support (e.g. FAT32/exFAT) fall back to an
+    atomic exclusive copy created with ``O_CREAT | O_EXCL``.
+    """
+    try:
+        os.link(result, destination)  # Atomic, and never overwrites an existing file.
+        return
+    except OSError:
+        pass
+    fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+    try:
+        with os.fdopen(fd, "wb") as out, open(result, "rb") as src:
+            shutil_copy = src.read
+            while True:
+                chunk = shutil_copy(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+    except BaseException:
+        try:
+            os.unlink(destination)
+        except OSError:
+            pass
+        raise
 
 
 def rows(archive, infos, table):
@@ -116,10 +179,19 @@ def subset(source, destination, agency, selected_routes=()):
                 if not copy("stop_times", stop_time, fields=("trip_id", "stop_id")):
                     raise ValueError("Die Auswahl enthält keine Haltezeiten.")
                 parents = {}
-                for header, reader in rows(src, infos, "stops"):
-                    if "stop_id" not in header:
-                        raise ValueError("stops.txt: stop_id fehlt.")
-                    parents = {r["stop_id"]: r.get("parent_station") for r in reader}
+                with src.open(infos["stops"]) as raw_stream:
+                    counting = _CountingStream(raw_stream, STOPS_MAX_BYTES)
+                    reader = csv.DictReader(
+                        io.TextIOWrapper(counting, encoding="utf-8-sig", newline=""))
+                    if not reader.fieldnames or "stop_id" not in reader.fieldnames \
+                            or len(set(reader.fieldnames)) != len(reader.fieldnames):
+                        raise ValueError("stops.txt: ungültige Spalten")
+                    for row_index, r in enumerate(reader):
+                        if row_index >= STOPS_MAX_ROWS:
+                            raise ValueError("stops.txt überschreitet das Zeilen-Limit.")
+                        if None in r or None in r.values():
+                            raise ValueError(f"stops.txt: ungültige Datenzeile {reader.line_num}.")
+                        parents[r["stop_id"]] = r.get("parent_station")
                 required_stops = set(stops)
                 pending = list(stops)
                 while pending:
@@ -136,7 +208,7 @@ def subset(source, destination, agency, selected_routes=()):
                 if not sum(copy(table, lambda r: r["service_id"] in services, fields=("service_id",))
                            for table in sorted(CALENDARS.intersection(infos))):
                     raise ValueError("Die Auswahl enthält keine Verkehrstage.")
-                for table in ("feed_info", "licenses"):
+                for table in ("feed_info", "licenses", "translations"):
                     if table in infos:
                         copy(table, lambda _: True)
                 if "attributions" in infos:
@@ -146,7 +218,7 @@ def subset(source, destination, agency, selected_routes=()):
                          and (not r.get("trip_id") or r["trip_id"] in trips))
             if result.stat().st_size > 50 * MIB:
                 raise ValueError("ZIP über dem 50-MiB-Limit der App. Bitte weniger Linien wählen.")
-            os.link(result, destination)  # Atomic, and never overwrites an existing file.
+            _link_or_copy(result, destination)
     return counts
 
 

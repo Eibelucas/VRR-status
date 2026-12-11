@@ -1,0 +1,197 @@
+"""Tests for the audit fixes in create_update_manifest.py,
+verify_prebuilt.py and gtfs_subset.py. Fictional data only."""
+import csv
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+import create_update_manifest
+import gtfs_subset
+import verify_prebuilt
+
+TRUSTED = "a" * 64
+OTHER = "b" * 64
+
+BADGING = (
+    "package: name='de.luca.mitfahrt' versionCode='42' versionName='1.2.3' platformBuildVersionName='16'\n"
+    "sdkVersion:'21'\n"
+    "targetSdkVersion:'35'\n"
+    "application-label:'Mitfahrt'\n"
+)
+
+
+def _badging(target_first=False):
+    sdk_lines = "targetSdkVersion:'35'\nsdkVersion:'21'\n" if target_first else \
+        "sdkVersion:'21'\ntargetSdkVersion:'35'\n"
+    return (
+        "package: name='de.luca.mitfahrt' versionCode='42' versionName='1.2.3'\n"
+        + sdk_lines
+    )
+
+
+class CreateUpdateManifestTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.apk = self.root / "app.apk"
+        self.apk.write_bytes(b"fictional-apk-bytes")
+
+    def _create(self, badging, out=None):
+        out = out or (self.root / "dist")
+        with mock.patch.object(create_update_manifest.subprocess, "check_output",
+                               return_value=badging):
+            return create_update_manifest.create(self.apk, "v1.2.3", out, Path("aapt2"))
+
+    def test_min_sdk_not_confused_with_target_sdk(self):
+        manifest = self._create(_badging(target_first=True))
+        self.assertEqual(21, manifest["minSdk"])
+        self.assertEqual("de.luca.mitfahrt", manifest["applicationId"])
+        self.assertEqual(42, manifest["versionCode"])
+
+    def test_missing_anchored_min_sdk_is_rejected(self):
+        badging = (
+            "package: name='de.luca.mitfahrt' versionCode='42' versionName='1.2.3'\n"
+            "targetSdkVersion:'35'\n"
+        )
+        with self.assertRaises(ValueError):
+            self._create(badging)
+
+    def test_same_file_copy_is_skipped(self):
+        out = self.root / "dist"
+        out.mkdir()
+        placed = out / "Mitfahrt-1.2.3.apk"
+        placed.write_bytes(b"fictional-apk-bytes")
+        # apk already *is* the target file: must not raise SameFileError.
+        with mock.patch.object(create_update_manifest.subprocess, "check_output",
+                               return_value=_badging()):
+            manifest = create_update_manifest.create(placed, "v1.2.3", out, Path("aapt2"))
+        self.assertEqual(placed, out / manifest["apkAssetName"])
+        self.assertTrue((out / "update.json").exists())
+
+    def test_copy_apk_same_path_noop_and_distinct_copies(self):
+        target = self.root / "copy.apk"
+        create_update_manifest.copy_apk(self.apk, self.apk)  # no SameFileError
+        create_update_manifest.copy_apk(self.apk, target)
+        self.assertEqual(b"fictional-apk-bytes", target.read_bytes())
+
+
+class VerifyPrebuiltTest(unittest.TestCase):
+    def test_single_trusted_signer_passes(self):
+        out = f"Signer #1 certificate SHA-256 digest: {TRUSTED}\n"
+        verify_prebuilt.verify_signer(out, TRUSTED)  # must not raise
+        self.assertEqual([TRUSTED], verify_prebuilt.signer_certs(out))
+
+    def test_multi_signer_apk_is_rejected(self):
+        out = (
+            f"Signer #1 certificate SHA-256 digest: {TRUSTED}\n"
+            f"Signer #2 certificate SHA-256 digest: {OTHER}\n"
+        )
+        self.assertEqual([TRUSTED, OTHER], verify_prebuilt.signer_certs(out))
+        with self.assertRaises(ValueError):
+            verify_prebuilt.verify_signer(out, TRUSTED)
+
+    def test_untrusted_or_missing_signer_is_rejected(self):
+        with self.assertRaises(ValueError):
+            verify_prebuilt.verify_signer(
+                f"Signer #1 certificate SHA-256 digest: {OTHER}\n", TRUSTED)
+        with self.assertRaises(ValueError):
+            verify_prebuilt.verify_signer("no certificates here\n", TRUSTED)
+
+    def test_copy_if_distinct_guards_same_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "Mitfahrt-WatchFace-1.2.3.apk"
+            apk.write_bytes(b"x")
+            verify_prebuilt.copy_if_distinct(apk, apk)  # must not raise
+            dest = Path(tmp) / "out.apk"
+            verify_prebuilt.copy_if_distinct(apk, dest)
+            self.assertEqual(b"x", dest.read_bytes())
+
+    def test_watchface_glob_pattern_matches_optional_apk(self):
+        # The optional watch-face support keys off this filename pattern.
+        import re
+        self.assertTrue(re.fullmatch(r"Mitfahrt-WatchFace-\d+\.\d+\.\d+\.apk",
+                                     "Mitfahrt-WatchFace-1.2.3.apk"))
+        self.assertFalse(re.fullmatch(r"Mitfahrt-WatchFace-\d+\.\d+\.\d+\.apk",
+                                      "Mitfahrt-1.2.3.apk"))
+
+
+class GtfsSubsetFixesTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.source = self.root / "source.zip"
+        self.output = self.root / "local.zip"
+
+    def _write_source(self, extra=None, stops=None):
+        tables = {
+            "agency": "agency_id,agency_name\na,Fiktiv Mobil\n",
+            "routes": "agency_id,route_id,route_short_name\na,r1,F10\n",
+            "trips": "route_id,service_id,trip_id\nr1,s1,t1\n",
+            "stop_times": "trip_id,stop_id,stop_sequence\nt1,p1,1\nt1,p2,2\n",
+            "stops": stops or "stop_id,stop_name,parent_station\np1,Start,\np2,Ziel,\n",
+            "calendar_dates": "service_id,date,exception_type\ns1,20261225,1\n",
+        }
+        if extra:
+            tables.update(extra)
+        with zipfile.ZipFile(self.source, "w") as archive:
+            for name, data in tables.items():
+                archive.writestr(name + ".txt", data)
+
+    def _column(self, name, key):
+        with zipfile.ZipFile(self.output) as archive, archive.open(name + ".txt") as data:
+            return {row[key] for row in csv.DictReader(io.TextIOWrapper(data, encoding="utf-8"))}
+
+    def test_translations_preserved_when_present(self):
+        self._write_source(extra={
+            "translations": "table_name,field_name,language,resource_id,resource_value\n"
+                            "stops,stop_name,de,p1,Start (Übersetzung)\n",
+        })
+        gtfs_subset.subset(self.source, self.output, "a")
+        self.assertEqual({"Start (Übersetzung)"}, self._column("translations", "resource_value"))
+
+    def test_stops_row_cap_is_enforced_without_output(self):
+        self._write_source()
+        with mock.patch.object(gtfs_subset, "STOPS_MAX_ROWS", 1):
+            with self.assertRaises(ValueError):
+                gtfs_subset.subset(self.source, self.output, "a")
+        self.assertFalse(self.output.exists())
+
+    def test_stops_byte_cap_is_enforced_without_output(self):
+        self._write_source()
+        with mock.patch.object(gtfs_subset, "STOPS_MAX_BYTES", 8):
+            with self.assertRaises(ValueError):
+                gtfs_subset.subset(self.source, self.output, "a")
+        self.assertFalse(self.output.exists())
+
+    def test_stops_row_with_extra_field_is_rejected(self):
+        bad_stops = "stop_id,stop_name,parent_station\np1,Start,,EXTRA\np2,Ziel,\n"
+        self._write_source(stops=bad_stops)
+        with self.assertRaises(ValueError):
+            gtfs_subset.subset(self.source, self.output, "a")
+        self.assertFalse(self.output.exists())
+
+    def test_link_failure_falls_back_to_exclusive_copy(self):
+        self._write_source()
+        with mock.patch("gtfs_subset.os.link",
+                        side_effect=OSError("hard links unsupported (simulated)")):
+            counts = gtfs_subset.subset(self.source, self.output, "a")
+        self.assertEqual(1, counts["routes"])
+        self.assertTrue(self.output.exists())
+        self.assertEqual({"p1", "p2"}, self._column("stops", "stop_id"))
+
+    def test_link_failure_fallback_never_overwrites(self):
+        self._write_source()
+        self.output.write_bytes(b"keep")
+        with mock.patch("gtfs_subset.os.link", side_effect=OSError("no links")):
+            with self.assertRaises(FileExistsError):
+                gtfs_subset.subset(self.source, self.output, "a")
+        self.assertEqual(b"keep", self.output.read_bytes())
+
+
+if __name__ == "__main__":
+    unittest.main()

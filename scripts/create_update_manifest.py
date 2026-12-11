@@ -10,10 +10,19 @@ import shutil
 import subprocess
 
 
+def copy_apk(apk: Path, target: Path) -> None:
+    """Copy *apk* to *target*, skipping the copy when both are the same file."""
+    if os.path.abspath(apk) == os.path.abspath(target):
+        return
+    shutil.copyfile(apk, target)
+
+
 def create(apk: Path, tag: str, output: Path, aapt2: Path, wear: bool = False) -> dict:
     badging = subprocess.check_output([str(aapt2), "dump", "badging", str(apk)], text=True)
-    package = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging)
-    sdk = re.search(r"(?:minSdkVersion|sdkVersion):'(\d+)'", badging)
+    # Anchor at the start of a line (re.M) so that e.g. "targetSdkVersion:'35'"
+    # can never be mistaken for "sdkVersion:'35'".
+    package = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)
+    sdk = re.search(r"^(?:minSdkVersion|sdkVersion):'(\d+)'", badging, re.M)
     if not package or not sdk:
         raise ValueError("APK metadata could not be read")
     application_id, code, version = package.groups()
@@ -26,7 +35,7 @@ def create(apk: Path, tag: str, output: Path, aapt2: Path, wear: bool = False) -
     output.mkdir(parents=True, exist_ok=True)
     name = f"Mitfahrt-{'Wear-' if wear else ''}{version}.apk"
     target = output / name
-    shutil.copyfile(apk, target)
+    copy_apk(apk, target)
     checksum = hashlib.sha256(target.read_bytes()).hexdigest()
     manifest = dict(applicationId=application_id, versionCode=int(code), versionName=version,
                     minSdk=int(sdk.group(1)), apkAssetName=name, size=target.stat().st_size, sha256=checksum)
