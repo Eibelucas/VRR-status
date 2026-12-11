@@ -37,3 +37,17 @@ auch nach einem Neustart noch da sein. Die automatisierten Tests prüfen zusätz
 zwei Unterbrechungen beim Wechsel: Steht nur die Sicherung bereit, wird der alte
 Fahrplan wiederhergestellt. Wurde der neue Fahrplan schon aktiviert, bleibt er
 aktiv. Beim ausdrücklichen Entfernen darf kein alter Fahrplan wieder auftauchen.
+
+## Fahrtziel im lokalen Fahrplan
+
+Fehlt im Fahrplan ein Zieltext, zeigt Mitfahrt die Endhaltestelle der Fahrt
+statt erneut der Liniennummer. Ein für den Halt hinterlegter Zieltext hat
+Vorrang vor dem Zieltext der Fahrt. Der Abfahrtssteig stammt ausschließlich
+aus den Haltestellendaten. Bei einem bereits importierten Fahrplan den Feed
+erneut importieren, damit die neuen Fahrtziele im lokalen Index stehen.
+
+Für einen Test mit echten Soll-Daten eignet sich die NEW-Linie 015 aus
+[„Soll-Fahrplandaten NRW – Dezember 2026“](https://www.govdata.de/suche/daten/soll-fahrplandaten-vrr619fd)
+des Verkehrsverbunds Rhein-Ruhr AöR. Bei Hehn Pauen und am Mönchengladbacher
+Hauptbahnhof die Ziele beider Richtungen und unveränderte Planzeiten prüfen.
+Das prüft keine Live-Daten, temporären Steige oder Umleitungen.

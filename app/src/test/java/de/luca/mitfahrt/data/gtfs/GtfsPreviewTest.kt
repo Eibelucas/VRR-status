@@ -18,7 +18,7 @@ class GtfsPreviewTest {
         val store = LocalGtfsStore(root, clock = { now })
         val original = store.importZip(feed("Alter Halt"), "alt.zip")
         val preview = store.prepareZip(feed("Neuer Halt"), "neu.zip")
-        assertEquals(listOf("Neuer Halt"), preview.stopExamples)
+        assertEquals(setOf("Neuer Halt", "Mönchengladbach Hbf"), preview.stopExamples.toSet())
         assertEquals("neu.zip", preview.metadata.fileName)
         assertEquals(original, store.currentMetadata())
         assertEquals(listOf("Alter Halt"), store.searchStops("Halt").map { it.name })
@@ -79,15 +79,36 @@ class GtfsPreviewTest {
         assertNull(LocalGtfsStore(root, clock = { now }).currentMetadata())
     }
 
-    private fun feed(name: String) = ByteArrayOutputStream().also { bytes ->
+    @Test fun `missing headsign uses the last stop by sequence not the trip number`() {
+        val store = LocalGtfsStore(folder.newFolder(), clock = { now })
+        store.importZip(feed("Hehn Pauen", headsign = ""))
+        val departure = store.nextDepartures("stop1").single()
+        assertEquals("015", departure.line)
+        assertEquals("Mönchengladbach Hbf", departure.destination)
+        assertEquals("13", departure.platform)
+        assertEquals(now.plusSeconds(5 * 60), departure.departureInstant)
+    }
+
+    @Test fun `explicit trip headsign beats the last stop and stop headsign beats the trip headsign`() {
+        val store = LocalGtfsStore(folder.newFolder(), clock = { now })
+        store.importZip(feed("Hehn Pauen", headsign = "Hbf über Holt"))
+        assertEquals("Hbf über Holt", store.nextDepartures("stop1").single().destination)
+        store.importZip(feed("Hehn Pauen", headsign = "Hbf über Holt", stopHeadsign = "Sonderfahrt"))
+        val departure = store.nextDepartures("stop1").single()
+        assertEquals("Sonderfahrt", departure.destination)
+        assertEquals("13", departure.platform)
+    }
+
+    private fun feed(name: String, headsign: String = "Testziel", stopHeadsign: String = "") = ByteArrayOutputStream().also { bytes ->
         ZipOutputStream(bytes).use { zip ->
             mapOf(
                 "agency.txt" to "agency_name,agency_timezone\nTestbetrieb,Europe/Berlin\n",
                 "feed_info.txt" to "feed_publisher_name,feed_start_date,feed_end_date\nTestquelle,20261210,20261211\n",
-                "stops.txt" to "stop_id,stop_name\nstop1,$name\n",
+                "stops.txt" to "stop_id,stop_name,platform_code\nstop1,$name,13\nterminal,Mönchengladbach Hbf,\n",
                 "routes.txt" to "route_id,route_short_name\nr1,015\n",
-                "trips.txt" to "route_id,service_id,trip_id,trip_headsign\nr1,s1,t1,Testziel\n",
-                "stop_times.txt" to "trip_id,departure_time,stop_id\nt1,13:05:00,stop1\n",
+                "trips.txt" to "route_id,service_id,trip_id,trip_headsign,trip_short_name\nr1,s1,t1,$headsign,4711\n",
+                "stop_times.txt" to "trip_id,departure_time,stop_id,stop_sequence,stop_headsign\n" +
+                    "t1,13:20:00,terminal,10,\nt1,13:05:00,stop1,2,$stopHeadsign\n",
                 "calendar_dates.txt" to "service_id,date,exception_type\ns1,20261210,1\n"
             ).forEach { (name, text) ->
                 zip.putNextEntry(ZipEntry(name)); zip.write(text.toByteArray()); zip.closeEntry()

@@ -203,7 +203,8 @@ class LocalGtfsStore(
                     val depSeconds = cols[2].toIntOrNull() ?: return@forEach
                     val lineName = cols[3]
                     val destination = cols[4]
-                    val platform = cols[5].ifBlank { stopPlatformsById[rowStopId].orEmpty() }
+                    // Legacy indexes stored stop_headsign in column 5; it is not a platform.
+                    val platform = stopPlatformsById[rowStopId].orEmpty()
                     val tripId = cols[6]
 
                     candidateDates.forEach { serviceDate ->
@@ -349,7 +350,8 @@ class LocalGtfsStore(
             throw GtfsImportException("Der GTFS-Feed enthält keine gültigen Fahrten (trips.txt).")
         }
 
-        val stopCount = writeStopsIndex(stopsFile, File(indexDir, "stops.tsv"))
+        val stopNames = writeStopsIndex(stopsFile, File(indexDir, "stops.tsv"))
+        val stopCount = stopNames.size
         if (stopCount <= 0) {
             throw GtfsImportException("Der GTFS-Feed enthält keine gültigen Haltestellen (stops.txt).")
         }
@@ -357,6 +359,7 @@ class LocalGtfsStore(
         val stopTimeCount = writeStopTimesBuckets(
             stopTimesFile = stopTimesFile,
             trips = trips,
+            stopNames = stopNames,
             bucketsDir = File(indexDir, "buckets").apply { mkdirs() }
         )
         if (stopTimeCount <= 0) {
@@ -523,13 +526,14 @@ class LocalGtfsStore(
                 throw GtfsImportException("Zu viele Fahrten im GTFS-Feed (max. ${limits.maxTrips}).")
             }
             val line = routes[routeId] ?: routeId.ifBlank { "?" }
-            val destination = sanitizeField(row("trip_headsign").ifBlank { row("trip_short_name") }.ifBlank { line })
+            val destination = sanitizeField(row("trip_headsign"))
             trips[tripId] = TripInfo(sanitizeField(serviceId), line, destination)
         }
         return trips
     }
 
-    private fun writeStopsIndex(stopsFile: File, outFile: File): Int {
+    private fun writeStopsIndex(stopsFile: File, outFile: File): Map<String, String> {
+        val names = mutableMapOf<String, String>()
         var count = 0
         outFile.bufferedWriter(Charsets.UTF_8).use { writer ->
             readCsv(stopsFile) { row ->
@@ -539,6 +543,7 @@ class LocalGtfsStore(
                 if (++count > limits.maxStops) {
                     throw GtfsImportException("Zu viele Haltestellen im GTFS-Feed (max. ${limits.maxStops}).")
                 }
+                names[stopId] = sanitizeField(name)
                 val lat = row("stop_lat").toDoubleOrNull()
                 val lon = row("stop_lon").toDoubleOrNull()
                 val platform = sanitizeField(row("platform_code"))
@@ -551,14 +556,27 @@ class LocalGtfsStore(
                     .append(parent).append('\n')
             }
         }
-        return count
+        return names
     }
 
     private fun writeStopTimesBuckets(
         stopTimesFile: File,
         trips: Map<String, TripInfo>,
+        stopNames: Map<String, String>,
         bucketsDir: File
     ): Int {
+        // The feed may be unsorted; use stop_sequence rather than file order.
+        val terminals = mutableMapOf<String, Pair<Int, String>>()
+        if (trips.values.any { it.destination.isBlank() }) {
+            readCsv(stopTimesFile) { row ->
+                val tripId = row("trip_id")
+                if (trips[tripId]?.destination?.isBlank() != true) return@readCsv
+                val sequence = row("stop_sequence").toIntOrNull()?.takeIf { it >= 0 } ?: return@readCsv
+                if (sequence > (terminals[tripId]?.first ?: -1)) {
+                    terminals[tripId] = sequence to row("stop_id")
+                }
+            }
+        }
         val writers = Array<BufferedWriter?>(BUCKET_COUNT) { null }
         var count = 0
         try {
@@ -575,13 +593,16 @@ class LocalGtfsStore(
                     ?: File(bucketsDir, "b%02d.tsv".format(bucket)).bufferedWriter(Charsets.UTF_8).also {
                         writers[bucket] = it
                     }
-                val platform = sanitizeField(row("stop_headsign"))
+                val destination = sanitizeField(row("stop_headsign"))
+                    .ifBlank { trip.destination }
+                    .ifBlank { stopNames[terminals[tripId]?.second].orEmpty() }
+                    .ifBlank { trip.line }
                 writer.append(sanitizeField(stopId)).append('\t')
                     .append(trip.serviceId).append('\t')
                     .append(depSeconds.toString()).append('\t')
                     .append(trip.line).append('\t')
-                    .append(trip.destination).append('\t')
-                    .append(platform).append('\t')
+                    .append(destination).append('\t')
+                    .append('\t')
                     .append(sanitizeField(tripId)).append('\n')
                 count++
             }
