@@ -26,6 +26,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import de.luca.mitfahrt.data.NewLiveMap
 import kotlinx.coroutines.delay
@@ -35,8 +36,26 @@ import kotlinx.coroutines.delay
 @Composable
 fun NewLiveMapScreen(onClose: () -> Unit) {
     val context = LocalContext.current
-    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    var webView by remember { mutableStateOf<WebView?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // Plain holder instead of a mutableState: assigning the WebView must not recompose the screen.
+    val webViewHolder = remember { object { var view: WebView? = null } }
+    // Keep the WebView mounted across ON_PAUSE/ON_STOP: pause/resume it instead of destroying
+    // it (which lost scroll/zoom state whenever the app went to the background).
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> webViewHolder.view?.onPause()
+                Lifecycle.Event.ON_RESUME -> webViewHolder.view?.onResume()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            webViewHolder.view?.let { view -> runCatching { view.stopLoading(); view.destroy() } }
+            webViewHolder.view = null
+        }
+    }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
@@ -63,12 +82,12 @@ fun NewLiveMapScreen(onClose: () -> Unit) {
                 }
                 if (loading && error == null) AppLinearProgressIndicator(Modifier.fillMaxWidth())
                 Box(Modifier.fillMaxWidth().weight(1f)) {
-                    if (lifecycle.isAtLeast(Lifecycle.State.STARTED) && error == null) key(retry) {
+                    if (error == null) key(retry) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
                             factory = { viewContext ->
                                 WebView(viewContext).apply {
-                                    webView = this
+                                    webViewHolder.view = this
                                     loading = true
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
@@ -100,10 +119,12 @@ fun NewLiveMapScreen(onClose: () -> Unit) {
                                 }
                             },
                             onRelease = { view ->
+                                // Only reached when leaving this screen for good; backgrounding
+                                // now keeps the view mounted (see the lifecycle observer above).
                                 view.stopLoading()
                                 view.webViewClient = WebViewClient()
                                 view.destroy()
-                                if (webView === view) webView = null
+                                if (webViewHolder.view === view) webViewHolder.view = null
                             }
                         )
                     }

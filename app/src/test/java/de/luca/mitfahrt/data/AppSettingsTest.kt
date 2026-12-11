@@ -60,7 +60,8 @@ class AppSettingsTest {
     }
 
     @Test fun `lists cannot introduce unknown navigation destinations or repeated cards`() {
-        assertEquals("home,settings,nearby,reports", SettingsCatalog.byKey.getValue("nav_order").clean("home,settings,evil,home"))
+        // "settings" is an obsolete tab and is filtered out like unknown destinations.
+        assertEquals("home,nearby,reports", SettingsCatalog.byKey.getValue("nav_order").clean("home,settings,evil,home"))
         assertEquals("map,school", SettingsCatalog.byKey.getValue("home_cards").clean("map,unknown,school,map"))
         assertEquals("board,arrival,map", SettingsCatalog.byKey.getValue("notification_actions").clean("board,arrival,map,stop"))
     }

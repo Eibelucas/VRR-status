@@ -319,7 +319,7 @@ internal fun JourneyRow(journey: TripJourney, now: Instant, onClick: () -> Unit)
     val summary = buildString {
         append("Ab ${clockTime(departure)} an ${clockTime(arrival)}, ")
         journey.durationSeconds?.let { append("${durationLabel(it)}, ") }
-        append(if (journey.interchanges == 0) "direkt" else "${journey.interchanges} Umstiege")
+        append(if (journey.interchanges == 0) "direkt" else if (journey.interchanges == 1) "1 Umstieg" else "${journey.interchanges} Umstiege")
         append(". Linien ${journey.transit.joinToString(", ") { it.line.ifBlank { it.lineName } }}.")
         if (journey.cancelled) append(" Fahrt fällt aus.")
         if (risk == TransferRisk.MISSED) append(" Anschluss laut Live-Daten nicht erreichbar.")
@@ -528,7 +528,7 @@ private fun PlaceRow(place: TripPlace, saved: Boolean?, ownPosition: GeoPoint?, 
         PlaceKind.OTHER -> "Ort"
     }
     val distance = if (place.isMyLocation) null else placeDistanceLabel(ownPosition, place.point)
-    val iconBg = if (place.isMyLocation || place.kind == PlaceKind.STOP) Well else Well
+    val iconBg = Well
     val iconTint = when {
         place.isMyLocation -> Lime
         place.kind == PlaceKind.STOP -> Lime
@@ -567,7 +567,7 @@ private fun TripOptionsSheet(initial: TripOptions, initialStops: Map<String, Str
     var excludedStops by remember { mutableStateOf(initialStops) }
     var preferredLines by remember { mutableStateOf(initial.preferredLines.joinToString(", ")) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+        LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding().imePadding(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { Text("Suchoptionen", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
             item { OptionLabel("Verkehrsmittel") }

@@ -86,7 +86,7 @@ fun SchoolCalendarScreen(
 
         AppCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val status = SchoolCalendar.status(today, settings)
+                val status = remember(today, settings) { SchoolCalendar.status(today, settings) }
                 Text("Heute", style = MaterialTheme.typography.titleMedium)
                 Text(status.text())
                 OutlinedButton(shape = ControlShape, onClick = { pickDate { checked = it } }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -95,7 +95,8 @@ fun SchoolCalendarScreen(
                 checked?.let { date ->
                     val result = SchoolCalendar.status(date, settings)
                     Text(SchoolCalendar.dateLabel(date), style = MaterialTheme.typography.bodyLarge)
-                    Text((if (result.free) "Frei · " else "") + result.text(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // status.text() already says "Frei: …" / "Feiertag: …"; never prefix another "Frei".
+                    Text(result.text(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -103,7 +104,7 @@ fun SchoolCalendarScreen(
         if (settings.enabled) AppCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Nächste freie Tage", style = MaterialTheme.typography.titleMedium)
-                val periods = SchoolCalendar.freePeriods(today, 120, settings).take(8)
+                val periods = remember(today, settings) { SchoolCalendar.freePeriods(today, 120, settings).take(8) }
                 if (periods.isEmpty()) Text("Keine in den nächsten Monaten", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 periods.forEach { period ->
                     Row(Modifier.fillMaxWidth()) {

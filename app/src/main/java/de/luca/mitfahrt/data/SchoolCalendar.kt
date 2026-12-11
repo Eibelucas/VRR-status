@@ -169,7 +169,9 @@ object SchoolCalendar {
             val label = if (status.free && status.reason != SchoolDayReason.WEEKEND) status.text() else null
             val open = current
             when {
-                label != null && open != null && open.label == label && onlyWeekendBetween(open.end, date) ->
+                // Contiguous free days merge even when the reason label changes inside (e.g. a public
+                // holiday inside school holidays); only plain weekends may sit between two free days.
+                label != null && open != null && onlyWeekendBetween(open.end, date) ->
                     current = open.copy(end = date)
                 label != null -> { open?.let(result::add); current = FreePeriod(date, date, label) }
                 status.reason == SchoolDayReason.WEEKEND && open != null -> Unit // weekends do not split a holiday

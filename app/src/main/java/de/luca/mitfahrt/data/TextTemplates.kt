@@ -15,7 +15,7 @@ data class TemplateSlot(val key: String, val group: String, val label: String, v
  */
 object TextTemplates {
     const val SEPARATOR = " · "
-    private val placeholder = Regex("\\{([a-zäöüß_0-9]{1,24})\\}")
+    private val placeholder = Regex("\\{([a-zA-ZäöüÄÖÜß_0-9]{1,24})\\}")
 
     val variables = listOf(
         TemplateVariable("linie", "Linie", "017"),
@@ -72,7 +72,9 @@ object TextTemplates {
     val sample: Map<String, String> = variables.associate { it.name to it.sample }
 
     /** Names in [template] that are not known variables; shown to the user instead of being dropped silently. */
-    fun unknown(template: String): List<String> = placeholder.findAll(template).map { it.groupValues[1] }.filter { it !in names }.distinct().toList()
+    /** Placeholder names as written (case preserved) for reporting; recognised names are compared lower-cased. */
+    fun unknown(template: String): List<String> = placeholder.findAll(template).map { it.groupValues[1] }
+        .filter { it.lowercase(java.util.Locale.ROOT) !in names }.distinct().toList()
 
     fun clean(template: String, maxLength: Int): String = template.replace(Regex("[\\n\\r\\t]+"), " ").take(maxLength)
 
@@ -80,7 +82,7 @@ object TextTemplates {
         template.split(SEPARATOR.trim()).mapNotNull { part ->
             var missing = false
             val text = placeholder.replace(part) { match ->
-                val value = values[match.groupValues[1]]?.trim().orEmpty()
+                val value = values[match.groupValues[1].lowercase(java.util.Locale.ROOT)]?.trim().orEmpty()
                 if (value.isEmpty()) missing = true
                 value
             }.trim()
@@ -97,7 +99,7 @@ object TextTemplates {
 
     fun hasCalculation(settings: AppSettings, slots: List<String>, values: Map<String, String>): Boolean =
         slots.any { key -> custom(settings, key, values) != null && placeholder.findAll(settings.string(key)).any {
-            it.groupValues[1] in setOf("berechnet", "ankunft_berechnet", "halt_berechnet") && !values[it.groupValues[1]].isNullOrBlank()
+            it.groupValues[1].lowercase(java.util.Locale.ROOT) in setOf("berechnet", "ankunft_berechnet", "halt_berechnet") && !values[it.groupValues[1].lowercase(java.util.Locale.ROOT)].isNullOrBlank()
         } }
 
     /**

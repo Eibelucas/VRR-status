@@ -94,6 +94,8 @@ private class PlainMapController(private val context: Context) {
     private var needsFit = true
     private var points: List<GeoPoint> = emptyList()
     private var pinHandler: ((MapPin) -> Unit)? = null
+    private var lastDark: Boolean? = null
+    private val pinIconCache = mutableMapOf<PinKind, BitmapDrawable>()
     private val overlays = mutableListOf<org.osmdroid.views.overlay.Overlay>()
     val map: MapView
 
@@ -125,8 +127,11 @@ private class PlainMapController(private val context: Context) {
     fun update(lines: List<MapLine>, pins: List<MapPin>, dark: Boolean, onPin: ((MapPin) -> Unit)?) {
         if (closed) return
         pinHandler = onPin
+        val darkChanged = lastDark != dark
+        lastDark = dark
         map.overlayManager.tilesOverlay?.setColorFilter(if (dark) TilesOverlay.INVERT_COLORS else null)
-        val key = listOf(lines, pins)
+        if (darkChanged) map.invalidate()
+        val key = listOf(lines, pins, dark)
         if (key == identity) return
         identity = key
         overlays.forEach { map.overlays.remove(it) }; overlays.clear()
@@ -175,6 +180,13 @@ private class PlainMapController(private val context: Context) {
     }
 
     private fun pinIcon(kind: PinKind): BitmapDrawable {
+        pinIconCache[kind]?.let { return it }
+        val created = createPinIcon(kind)
+        pinIconCache[kind] = created
+        return created
+    }
+
+    private fun createPinIcon(kind: PinKind): BitmapDrawable {
         val sizeDp = when (kind) { PinKind.STOP -> 16; PinKind.ME -> 16; else -> 22 }
         val fill = when (kind) {
             PinKind.BOARD -> 0xFF20824B.toInt()

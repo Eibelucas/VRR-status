@@ -159,13 +159,20 @@ object RoutePlans {
             origin.id == destination.id || !plan.window.valid() || plan.windows.size > MAX_WINDOWS ||
             plan.windows.any { !it.valid() } || !validColor(plan.color) || plan.icon !in ICONS ||
             plan.walkingMinutes !in 0..60 || plan.bufferMinutes !in 0..30 || plan.order !in -1000..1000 ||
-            plan.excludedDates.size > 365 || plan.excludedDates.any { runCatching { LocalDate.parse(it).toString() != it }.getOrDefault(true) } ||
+            plan.excludedDates.any { runCatching { LocalDate.parse(it).toString() != it }.getOrDefault(true) } ||
             alternate == id || (alternate != null && alternate.length > 128)) return null
+        // Only when the 365-date cap would block a save are past hidden dates pruned
+        // (and, if still too many, the nearest future dates kept) — a handful of past
+        // dates stays untouched so hiding "today" for a supplied instant keeps working.
+        val today = LocalDate.now(ZoneId.of("Europe/Berlin"))
+        val futureExcluded = if (plan.excludedDates.size <= 365) plan.excludedDates.toSortedSet()
+            else plan.excludedDates.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }
+                .filter { !it.isBefore(today) }.sorted().take(365).map { it.toString() }.toSortedSet()
         val temp = plan.temporaryDestination?.let { cleanTemporary(it, origin.id, destination.id) }
         return plan.copy(id = id, name = name, origin = origin, destination = destination, line = line,
             window = plan.window.copy(days = plan.window.days.toSortedSet()),
             windows = plan.windows.distinct().map { it.copy(days = it.days.toSortedSet()) },
-            allowedLines = lines, excludedDates = plan.excludedDates.toSortedSet(), alternateRouteId = alternate,
+            allowedLines = lines, excludedDates = futureExcluded, alternateRouteId = alternate,
             temporaryDestination = temp)
     }
 

@@ -74,7 +74,9 @@ fun FirstTimeSetup(locationAllowed: Boolean, notificationsAllowed: Boolean,
                         else -> if (notificationsAllowed) "Los geht’s" else "Benachrichtigungen erlauben" })
                 }
                 TextButton(onClick = { if (step == 1) step++ else onFinish() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text(if (step == 1 && !locationAllowed) "Ohne Standort weiter" else if (step == 2) "App öffnen" else "Einführung überspringen", color = Soft)
+                    // On the location step the secondary action always continues to the next step
+                    // (never silently finishes the whole introduction), wording matches the action.
+                    Text(if (step == 1 && !locationAllowed) "Ohne Standort weiter" else if (step == 1) "Weiter ohne Änderung" else if (step == 2) "App öffnen" else "Einführung überspringen", color = Soft)
                 }
             }
         }

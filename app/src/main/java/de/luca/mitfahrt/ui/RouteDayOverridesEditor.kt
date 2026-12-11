@@ -66,19 +66,20 @@ fun RouteDayOverridesEditor(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Ausnahmen", style = MaterialTheme.typography.titleMedium)
             Text(routeName, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = { actionFailed = !onSave(RouteDayOverride(routeId = routeId, date = today, mode = DayOverrideMode.HIDDEN)) },
                     enabled = todayOverride?.mode != DayOverrideMode.HIDDEN,
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Outlined.EventBusy, contentDescription = null)
-                    Text("Heute ausblenden", Modifier.padding(start = 6.dp))
+                    Text("Heute ausblenden", Modifier.padding(start = 6.dp), maxLines = 2)
                 }
                 OutlinedButton(
                     onClick = { editing = RouteDayOverride(routeId = routeId, date = today.plusDays(1), mode = DayOverrideMode.TIMES,
                         windows = listOf(DayTimeWindow(9 * 60, 10 * 60))) },
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Outlined.Add, contentDescription = null)
                     Text("Ausnahme", Modifier.padding(start = 6.dp))
@@ -185,10 +186,12 @@ private fun OverrideDialog(
                             window.overnight -> Text("Endet am Folgetag", style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    if (windows.size < RouteDayOverrides.MAX_WINDOWS) {
+                    // Adding after a 23:59 end would create a 1439..1439 whole-day window; start
+                    // the new window an hour earlier in that case instead of at the degenerate end.
+                    val lastEnd = windows.lastOrNull()?.endMinute ?: (9 * 60)
+                    if (windows.size < RouteDayOverrides.MAX_WINDOWS && lastEnd < 1439) {
                         TextButton(onClick = {
-                            val last = windows.lastOrNull()?.endMinute ?: (9 * 60)
-                            windows = windows + DayTimeWindow(last, (last + 60).coerceAtMost(23 * 60 + 59))
+                            windows = windows + DayTimeWindow(lastEnd, (lastEnd + 60).coerceAtMost(1439))
                         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Zeitfenster hinzufügen") }
                     }
                 }

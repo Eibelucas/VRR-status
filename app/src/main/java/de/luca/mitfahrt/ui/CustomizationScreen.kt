@@ -30,6 +30,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import de.luca.mitfahrt.MitfahrtApplication
 import de.luca.mitfahrt.data.*
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +71,12 @@ fun CustomizationScreen(store: AppSettingsStore, onBack: () -> Unit, onNotice: (
     fun notice(message: String) { onNotice(message); scope.launch { snackbar.showSnackbar(message) } }
 
     // Automatic profile windows also switch while the screen stays open.
-    LaunchedEffect(store) { while (isActive) { store.refresh(); delay(15_000) } }
+    val customizationLifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(store, customizationLifecycle) {
+        customizationLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) { store.refresh(); delay(15_000) }
+        }
+    }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
             busy = true
@@ -248,19 +256,21 @@ fun CustomizationScreen(store: AppSettingsStore, onBack: () -> Unit, onNotice: (
 }
 
 private fun groupIcon(group: String) = when (group) {
+    // Keys must match SettingsCatalog.groups exactly.
     "appearance" -> Icons.Outlined.Palette
-    "start" -> Icons.Outlined.Home
+    "home" -> Icons.Outlined.Home
     "routes" -> Icons.Outlined.AltRoute
-    "stops" -> Icons.Outlined.DepartureBoard
-    "trips" -> Icons.Outlined.DirectionsTransit
+    "nearby" -> Icons.Outlined.DepartureBoard
+    "trip" -> Icons.Outlined.DirectionsTransit
+    "live" -> Icons.Outlined.SatelliteAlt
     "map" -> Icons.Outlined.Map
-    "ride" -> Icons.Outlined.DirectionsBus
+    "automation" -> Icons.Outlined.AutoAwesome
     "alerts" -> Icons.Outlined.NotificationsActive
     "nowbar" -> Icons.Outlined.Smartphone
     "watch" -> Icons.Outlined.Watch
     "reports" -> Icons.Outlined.Description
     "privacy" -> Icons.Outlined.Shield
-    "battery" -> Icons.Outlined.BatteryChargingFull
+    "updates" -> Icons.Outlined.SystemUpdate
     else -> Icons.Outlined.Tune
 }
 
@@ -351,7 +361,7 @@ private fun SettingEditor(definition: SettingDefinition, settings: AppSettings, 
             val time = runCatching { LocalTime.parse(text) }.getOrDefault(LocalTime.of(22, 0))
             val dialog = TimePickerDialog(context, { _, hour, minute -> onSave("%02d:%02d".format(Locale.ROOT, hour, minute)) }, time.hour, time.minute, true)
             dialog.setOnDismissListener { onDismiss() }; dialog.show()
-            onDispose { dialog.dismiss() }
+            onDispose { dialog.setOnDismissListener(null); dialog.dismiss() }
         }
         return
     }
@@ -420,9 +430,16 @@ private fun SettingEditor(definition: SettingDefinition, settings: AppSettings, 
                 }
             } else if (definition.key == "routes_free_dates") {
                 val dates = text.split(',').filter(String::isNotBlank).sorted()
+                val freeDateDialogs = remember(context) { mutableListOf<android.app.Dialog>() }
+                DisposableEffect(context, definition.key) {
+                    onDispose { freeDateDialogs.toList().forEach { it.setOnDismissListener(null); it.dismiss() }; freeDateDialogs.clear() }
+                }
                 OutlinedButton(shape = ControlShape, onClick = {
                     val today = LocalDate.now()
-                    DatePickerDialog(context, { _, year, month, day -> text = (dates + LocalDate.of(year, month + 1, day).toString()).distinct().sorted().joinToString(",") }, today.year, today.monthValue - 1, today.dayOfMonth).show()
+                    val dialog = DatePickerDialog(context, { _, year, month, day -> text = (dates + LocalDate.of(year, month + 1, day).toString()).distinct().sorted().joinToString(",") }, today.year, today.monthValue - 1, today.dayOfMonth)
+                    freeDateDialogs += dialog
+                    dialog.setOnDismissListener { freeDateDialogs.remove(dialog) }
+                    dialog.show()
                 }) { Text("Freien Tag hinzufügen") }
                 LazyColumn(Modifier.heightIn(max = 300.dp)) {
                     items(dates, key = { it }) { date ->
@@ -443,27 +460,21 @@ private fun SettingEditor(definition: SettingDefinition, settings: AppSettings, 
                 }
                 val numericRange = definition.range.takeIf { definition.kind == SettingKind.NUMBER && it.last > it.first && it.last - it.first <= 2000 }
                 if (numericRange != null) {
-                    val current = text.toIntOrNull()?.coerceIn(numericRange.first, numericRange.last) ?: numericRange.first
-                    val step = when {
-                        numericRange.last - numericRange.first >= 500 -> 50
-                        numericRange.last - numericRange.first >= 50 -> 5
-                        else -> 1
-                    }
+                    // Step 1 slider plus a direct numeric field: values like 7 or 14 days (and any
+                    // walking speed in range) are reachable; the Save button explains invalid input.
+                    val parsed = text.toIntOrNull()
+                    val current = parsed?.coerceIn(numericRange.first, numericRange.last) ?: numericRange.first
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("$current", style = MaterialTheme.typography.headlineSmall, color = Lime, modifier = Modifier.weight(1f))
-                            Text("${numericRange.first}–${numericRange.last}", style = MaterialTheme.typography.labelMedium, color = Soft)
-                        }
+                        OutlinedTextField(value = text, onValueChange = { input -> text = input.filter { it.isDigit() || it == '-' }.take(6) },
+                            modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text(definition.title) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            isError = parsed == null || parsed !in numericRange,
+                            supportingText = { Text("${numericRange.first}–${numericRange.last}${if (definition.hint.isNotBlank()) " · ${definition.hint}" else ""}") })
                         Slider(
                             value = current.toFloat(),
-                            onValueChange = { raw ->
-                                val snapped = ((raw - numericRange.first) / step).let { kotlin.math.round(it).toInt() * step + numericRange.first }
-                                    .coerceIn(numericRange.first, numericRange.last)
-                                text = snapped.toString()
-                            },
-                            valueRange = numericRange.first.toFloat()..numericRange.last.toFloat()
+                            onValueChange = { raw -> text = raw.toInt().coerceIn(numericRange.first, numericRange.last).toString() },
+                            valueRange = numericRange.first.toFloat()..numericRange.last.toFloat(), steps = (numericRange.last - numericRange.first - 1).coerceIn(0, 400)
                         )
-                        if (definition.hint.isNotBlank()) Text(definition.hint, color = Soft, style = MaterialTheme.typography.bodySmall)
                     }
                 } else {
                     OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth(),
@@ -498,6 +509,12 @@ private fun ProfileDialog(profile: SettingsProfile, onDismiss: () -> Unit, onSav
     var start by remember(profile.id) { mutableIntStateOf(profile.startMinute) }
     var end by remember(profile.id) { mutableIntStateOf(profile.endMinute) }
     var deleting by remember { mutableStateOf(false) }
+    val profileDialogs = remember(context) { mutableListOf<android.app.Dialog>() }
+    DisposableEffect(context) { onDispose { profileDialogs.toList().forEach { it.setOnDismissListener(null); it.dismiss() }; profileDialogs.clear() } }
+    fun showTimePicker(initial: Int, apply: (Int) -> Unit) {
+        val dialog = TimePickerDialog(context, { _, hour, minute -> apply(hour * 60 + minute) }, initial / 60, initial % 60, true)
+        profileDialogs += dialog; dialog.setOnDismissListener { profileDialogs.remove(dialog) }; dialog.show()
+    }
     fun time(value: Int) = "%02d:%02d".format(Locale.ROOT, value / 60, value % 60)
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Profil bearbeiten") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -510,8 +527,8 @@ private fun ProfileDialog(profile: SettingsProfile, onDismiss: () -> Unit, onSav
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(shape = ControlShape, onClick = { TimePickerDialog(context, { _, hour, minute -> start = hour * 60 + minute }, start / 60, start % 60, true).show() }) { Text("Von ${time(start)}") }
-                    OutlinedButton(shape = ControlShape, onClick = { TimePickerDialog(context, { _, hour, minute -> end = hour * 60 + minute }, end / 60, end % 60, true).show() }) { Text("Bis ${time(end)}") }
+                    OutlinedButton(shape = ControlShape, onClick = { showTimePicker(start) { start = it } }) { Text("Von ${time(start)}") }
+                    OutlinedButton(shape = ControlShape, onClick = { showTimePicker(end) { end = it } }) { Text("Bis ${time(end)}") }
                 }
                 Text("Bei gleicher Start- und Endzeit gilt das Profil ganztägig. Überlappen Zeitpläne, gilt das zuerst angelegte passende Profil.", color = Soft, style = MaterialTheme.typography.bodySmall)
             }

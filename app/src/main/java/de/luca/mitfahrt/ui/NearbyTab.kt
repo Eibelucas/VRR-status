@@ -75,7 +75,10 @@ internal fun NearbyOverview(home: HomeState, now: Instant, settings: AppSettings
         // Two compact choices instead of a wall of chips: the current value is always visible, the options sit one tap away.
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val radius = settings.int("nearby_radius", 500)
-            fun radiusLabel(value: Int) = if (value < 1000) "$value m" else "${value / 1000} km"
+            fun radiusLabel(value: Int): String = if (value < 1000) "$value m" else {
+                val km = value / 1000.0
+                if (km % 1.0 == 0.0) "${km.toInt()} km" else String.format(java.util.Locale.GERMANY, "%.1f km", km)
+            }
             MenuChip("Umkreis", radiusLabel(radius), listOf(300, 500, 1000, 2000).map { radiusLabel(it) to it.toString() }) {
                 onSetting("nearby_radius", it)
             }

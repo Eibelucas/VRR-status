@@ -54,6 +54,7 @@ internal fun PersonalModuleScreen(module: String, vm: RideViewModel, today: Loca
     val overrides by vm.dayOverrides.collectAsState()
     val calendar by vm.schoolCalendar.collectAsState()
     var selectedRoute by rememberSaveable { mutableStateOf<String?>(null) }
+    var collapsedSingle by rememberSaveable { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize(), color = Ink) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -73,8 +74,11 @@ internal fun PersonalModuleScreen(module: String, vm: RideViewModel, today: Loca
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (routes.routes.isEmpty()) item { Text("Lege zuerst eine eigene Route an.", color = Soft) }
                     routes.routes.forEach { route -> item(key = route.id) {
-                        val selected = selectedRoute == route.id || selectedRoute == null && routes.routes.size == 1
-                        AppCard(onClick = { selectedRoute = if (selected) null else route.id }, shape = RoundedCornerShape(18.dp),
+                        val selected = selectedRoute == route.id || selectedRoute == null && routes.routes.size == 1 && !collapsedSingle
+                        AppCard(onClick = {
+                            if (selected) { selectedRoute = null; if (routes.routes.size == 1) collapsedSingle = true }
+                            else { collapsedSingle = false; selectedRoute = route.id }
+                        }, shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = Panel)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(route.name, fontWeight = FontWeight.SemiBold)

@@ -86,6 +86,10 @@ fun JourneyArchiveScreen(
     startInCalendar: Boolean = false
 ) {
     val context = LocalContext.current
+    val archiveDialogs = remember(context) { mutableListOf<android.app.Dialog>() }
+    androidx.compose.runtime.DisposableEffect(context) {
+        onDispose { archiveDialogs.toList().forEach { it.setOnDismissListener(null); it.dismiss() }; archiveDialogs.clear() }
+    }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var query by remember { mutableStateOf("") }
@@ -99,10 +103,11 @@ fun JourneyArchiveScreen(
     var calendar by rememberSaveable { mutableStateOf(startInCalendar) }
     var month by remember { mutableStateOf(java.time.YearMonth.from(today)) }
 
-    val allLines = JourneyArchive.lines(state.entries)
+    val allLines = remember(state.entries) { JourneyArchive.lines(state.entries) }
     val activeLine = line?.takeIf { it in allLines }
-    val visible = JourneyArchive.filter(state.entries, JourneyArchiveFilter(query, activeLine, day, day))
-    val groups = JourneyArchive.byDay(visible)
+    val filter = remember(query, activeLine, day) { JourneyArchiveFilter(query, activeLine, day, day) }
+    val visible = remember(state.entries, filter) { JourneyArchive.filter(state.entries, filter) }
+    val groups = remember(visible) { JourneyArchive.byDay(visible) }
     LaunchedEffect(state.entries) {
         val ids = state.entries.map { it.id }.toSet()
         selected = selected.intersect(ids)
@@ -135,8 +140,11 @@ fun JourneyArchiveScreen(
                             modifier = Modifier.heightIn(min = 48.dp))
                         FilterChip(selected = day != null, onClick = {
                             val start = day ?: today
-                            DatePickerDialog(context, { _, y, m, d -> day = LocalDate.of(y, m + 1, d) },
-                                start.year, start.monthValue - 1, start.dayOfMonth).show()
+                            val dialog = DatePickerDialog(context, { _, y, m, d -> day = LocalDate.of(y, m + 1, d) },
+                                start.year, start.monthValue - 1, start.dayOfMonth)
+                            archiveDialogs += dialog
+                            dialog.setOnDismissListener { archiveDialogs.remove(dialog) }
+                            dialog.show()
                         }, label = { Text(day?.let(::dayLabelShort) ?: "Datum wählen") }, modifier = Modifier.heightIn(min = 48.dp))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -144,7 +152,7 @@ fun JourneyArchiveScreen(
                         FilterChip(selected = calendar, onClick = { calendar = true; month = java.time.YearMonth.from(day ?: today) },
                             label = { Text("Kalender") }, modifier = Modifier.heightIn(min = 48.dp))
                     }
-                    if (calendar) ArchiveCalendarView(JourneyArchive.filter(state.entries, JourneyArchiveFilter(query, activeLine)), month, today,
+                    if (calendar) ArchiveCalendarView(remember(state.entries, query, activeLine) { JourneyArchive.filter(state.entries, JourneyArchiveFilter(query, activeLine)) }, month, today,
                         onMonth = { month = it }, onDay = { chosen -> day = chosen; calendar = false })
                     val lines = allLines
                     if (lines.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -211,7 +219,7 @@ fun JourneyArchiveScreen(
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
     }
 
-    detail?.let { entry -> ArchivedJourneyDialog(entry, today, onReport?.let { open -> { open(entry.ride) } }) { detail = null } }
+    detail?.let { entry -> ArchivedJourneyDialog(entry, today, onReport?.let { open -> { detail = null; open(entry.ride) } }) { detail = null } }
 
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false },
@@ -258,8 +266,10 @@ private fun LineBadge(line: String) {
 @Composable
 private fun ArchivedJourneyDialog(entry: ArchivedJourney, today: LocalDate, onReport: (() -> Unit)?, onDismiss: () -> Unit) {
     val ride = entry.ride
-    val last = ride.exitTargetIndex() ?: ride.stops.lastIndex
-    val stops = ride.stops.subList(ride.boardingIndex.coerceIn(0, ride.stops.lastIndex), (last + 1).coerceAtMost(ride.stops.size))
+    // Guard empty/short rides: never subList with from > to (exit target before boarding).
+    val last = (ride.exitTargetIndex() ?: ride.stops.lastIndex).coerceAtLeast(ride.boardingIndex)
+    val stops = if (ride.stops.isEmpty()) emptyList() else ride.stops.subList(
+        ride.boardingIndex.coerceIn(0, ride.stops.lastIndex), (last + 1).coerceAtMost(ride.stops.size))
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Linie ${entry.line} · ${dayLabel(entry.day, today)}") },
@@ -295,7 +305,7 @@ private fun dayLabelShort(date: LocalDate): String = shortDayFormat.format(date)
 @Composable
 private fun ArchiveCalendarView(entries: List<ArchivedJourney>, month: java.time.YearMonth, today: LocalDate,
     onMonth: (java.time.YearMonth) -> Unit, onDay: (LocalDate) -> Unit) {
-    val weeks = de.luca.mitfahrt.data.ArchiveCalendar.month(entries, month)
+    val weeks = remember(entries, month) { de.luca.mitfahrt.data.ArchiveCalendar.month(entries, month) }
     val title = month.atDay(1).format(java.time.format.DateTimeFormatter.ofPattern("LLLL yyyy", java.util.Locale.GERMANY))
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -318,14 +328,15 @@ private fun ArchiveCalendarView(entries: List<ArchivedJourney>, month: java.time
                     val date = cell.day
                     Box(Modifier.weight(1f).heightIn(min = 48.dp).padding(2.dp), contentAlignment = Alignment.Center) {
                         if (date != null) {
-                            val label = "${date.dayOfMonth}. " + if (cell.rides == 0) "keine Fahrten" else "${cell.rides} Fahrten"
+                            val label = "${date.dayOfMonth}. " + if (cell.rides == 0) "keine Fahrten" else if (cell.rides == 1) "1 Fahrt" else "${cell.rides} Fahrten"
                             Surface(onClick = { onDay(date) }, enabled = cell.rides > 0, shape = ControlShape,
                                 color = if (cell.rides > 0) MaterialTheme.colorScheme.primary.copy(alpha = .14f) else androidx.compose.ui.graphics.Color.Transparent,
                                 modifier = Modifier.fillMaxSize().semantics { contentDescription = label }) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center, modifier = Modifier.padding(vertical = 6.dp)) {
                                     Text("${date.dayOfMonth}", fontWeight = if (date == today) FontWeight.Bold else FontWeight.Normal,
                                         color = if (cell.rides > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-                                    if (cell.rides > 0) Text("${cell.rides}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    if (cell.rides > 0) Text("${cell.rides}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.semantics { contentDescription = if (cell.rides == 1) "1 Fahrt" else "${cell.rides} Fahrten" })
                                 }
                             }
                         }

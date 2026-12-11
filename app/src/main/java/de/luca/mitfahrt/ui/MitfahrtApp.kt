@@ -65,6 +65,7 @@ import de.luca.mitfahrt.tracking.NowBarSupport
 import de.luca.mitfahrt.reports.DelayEvidence
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import de.luca.mitfahrt.data.BoardingPhase
 import de.luca.mitfahrt.data.BoardingState
@@ -73,10 +74,10 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** Containers that group content. */
-internal val Shape = RoundedCornerShape(20.dp)
-/** Buttons, fields and rows inside a container: clearly less round than the container. */
-internal val ControlShape = RoundedCornerShape(12.dp)
+/** Containers that group content (Material 3 Expressive: 24 dp). */
+internal val Shape = RoundedCornerShape(24.dp)
+/** Buttons, fields and rows inside a container: 14 dp, clearly less round than the container. */
+internal val ControlShape = RoundedCornerShape(14.dp)
 
 /** Page of the active ride; reached from the ride bar above the navigation, not a tab of its own. */
 private const val RIDE_PAGE = 4
@@ -233,7 +234,23 @@ fun MitfahrtApp(
             }
         }
     }
-    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { now = Instant.now(); vm.settingsStore.refresh(); delay(1000) } } }
+    // Lightweight 1 s clock: settings are NOT re-parsed every second. Scheduled ("auto")
+    // profiles are only re-evaluated on minute boundaries (profile windows are minute-based).
+    val manualProfileId = settings.manualProfileId
+    LaunchedEffect(lifecycle, manualProfileId) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var lastProfileMinute = -1L
+            while (true) {
+                now = Instant.now()
+                val minute = now.epochSecond / 60
+                if (manualProfileId == "auto" && minute != lastProfileMinute) {
+                    lastProfileMinute = minute
+                    vm.settingsStore.refresh()
+                }
+                delay(1000)
+            }
+        }
+    }
     LaunchedEffect(tracking.ride?.departure?.key) {
         val key = tracking.ride?.departure?.key
         if (key != null) {
@@ -335,7 +352,9 @@ fun MitfahrtApp(
                     }
                 // Three places for three questions: what now, what leaves here, what happened. Settings sit behind the gear.
                 HorizontalDivider(color = Hairline)
-                NavigationBar(containerColor = Ink, tonalElevation = 0.dp) {
+                val largeFont = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp,
+                    modifier = Modifier.heightIn(min = if (largeFont) 80.dp else 64.dp)) {
                     val tabs = mapOf("home" to Triple(0, "Start", Icons.Outlined.Home), "nearby" to Triple(1, "Abfahrten", Icons.Outlined.DepartureBoard),
                         "reports" to Triple(2, "Fahrten", Icons.Outlined.History))
                     (settings.csv("nav_order") + tabs.keys).distinct().mapNotNull(tabs::get).forEach { (index, title, icon) ->
@@ -343,7 +362,12 @@ fun MitfahrtApp(
                             if (index == 1 && page == 1 && search.selectedStop != null) vm.backToStops()
                             page = index
                         },
-                            icon = { Icon(icon, contentDescription = null) }, label = { Text(title) },
+                            icon = { Icon(icon, contentDescription = null) },
+                            label = { if (!largeFont) Text(title, maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 64.dp).semantics {
+                                contentDescription = title
+                                stateDescription = if (page == index) "ausgewählt" else "nicht ausgewählt"
+                            },
                             colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                 indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
                                 selectedTextColor = Paper, unselectedTextColor = Soft, unselectedIconColor = Soft))
@@ -568,7 +592,7 @@ fun MitfahrtApp(
                                 Icon(Icons.Outlined.Wifi, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (tracking.monitoring) "Suche stoppen" else "Bus finden") }
                         }
                     }
-                    if (tracking.monitoring && settings.bool("wifi_confirm", true)) item { DetectionCard(tracking, onMonitor, onStop) }
+                    if (tracking.monitoring) item { DetectionCard(tracking, onMonitor, onStop) }
                     if (tracking.candidates.isNotEmpty()) {
                         item { Text("Dein Bus?", fontSize = 21.sp, fontWeight = FontWeight.SemiBold) }
                         items(tracking.candidates, key = { it.key }) { departure ->
@@ -743,6 +767,7 @@ internal fun RideHero(
     val liveAt = resolved?.time?.liveAt
     val plannedAt = resolved?.time?.plannedAt
     val displayAt = resolved?.time?.displayAt
+    var showProvenance by remember(ride.departure.key) { mutableStateOf(false) }
     val countdownAvailable = resolved?.time?.countdownAllowed == true
     val cancelled = resolved?.cancellation?.cancelled == true
     val remaining = if (dataFresh || ride.demo) {
@@ -800,6 +825,8 @@ internal fun RideHero(
             if (!waiting) AppLinearProgressIndicator(progress = { ride.progressToTarget(now) }, modifier = Modifier.fillMaxWidth().height(5.dp),
                 color = Color.White, trackColor = Color.White.copy(alpha = 0.16f))
             Spacer(Modifier.height(14.dp))
+            if (showProvenance) TimeProvenanceDialog(
+                TimeProvenance.fromRide(ride, now, positionEstimate?.let { "Aus der Busposition berechnet" }), now) { showProvenance = false }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 val bottomAt = when {
                     positionEstimate != null -> now.plusSeconds(positionEstimate.seconds)
@@ -817,7 +844,10 @@ internal fun RideHero(
                     dataFresh && ride.displayTarget().estimated != null -> "Live"
                     dataFresh && ride.departure.estimated != null -> "Geschätzt"
                     else -> "Laut Fahrplan"
-                }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button,
+                        onClickLabel = "Woher kommt diese Zeit?") { showProvenance = true }
+                        .padding(4.dp))
             }
         }
     }
@@ -1168,11 +1198,8 @@ internal fun DepartureRow(d: Departure, now: Instant, loading: Boolean, enabled:
             }, style = BoardTime, color = if (d.cancelled) Soft else Paper,
                 textDecoration = if (d.cancelled) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
             if (!d.cancelled) DeparturePlatformLabel(d.platform, d.stopId, d.stopName, d.platformCount)
-            if (!d.cancelled) when {
-                live != null -> SourceMark(TimeSource.LIVE)
-                stale -> Text("Stand ${clockTime(d.observedAt)}", color = Soft, fontSize = 12.sp, lineHeight = 16.sp)
-                else -> SourceMark(TimeSource.PLAN)
-            }
+            // Source badge is tappable: opens "Woher kommt diese Zeit?" with the full breakdown.
+            ProvenanceBadge(rememberDepartureProvenance(d, now), now)
         }
     }
 }
@@ -1338,8 +1365,11 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
         val state = (context.applicationContext as de.luca.mitfahrt.MitfahrtApplication).store.state.value
         if (state.running && state.ride != null) RideNotifications(context).post(state)
     }
-    LaunchedEffect(Unit) {
-        while (true) { nowBarStatus = NowBarSupport.status(context); delay(2000) }
+    val settingsLifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(settingsLifecycle) {
+        settingsLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) { nowBarStatus = NowBarSupport.status(context); delay(2000) }
+        }
     }
     val quickStore = rememberAppSettingsStore()
     val quick by quickStore.state.collectAsStateWithLifecycle()
@@ -1355,7 +1385,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
         item {
             Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (onBack != null) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Zurück", tint = Paper)
                     }
                 }
@@ -1367,6 +1397,10 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
             }
         }
         item { AppearanceCard() }
+        item { PrivacyAnalyticsCard() }
+        item { HomeAssistantCard() }
+        item { CustomSourcesCard() }
+        item { AppLanguageCard() }
         item {
             SettingsGroup("Automatik während der Fahrt") {
                 SettingsSwitch(
@@ -1485,7 +1519,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                     Text("Linie, nächster Halt und Restzeit auf Wear OS. Die Fahrt wählst du am Handy.", color = Soft, fontSize = 14.sp, lineHeight = 20.sp)
                     Text("Für die Kachel auf der Uhr: Kachel hinzufügen → Fahrtstatus.", color = Soft, fontSize = 13.sp, lineHeight = 19.sp)
                     TextButton(onClick = {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("${UpdateInfo.REPOSITORY}/blob/main/WATCH.md")))
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("${UpdateInfo.REPOSITORY}/blob/main/WATCH.md"))) }
                     }) { Text("Watch-App & Installation") }
                     WatchUpdateSettings()
                     Text("Das Zifferblatt „Mitfahrt Live“ zeigt während einer Fahrt die Karte, den nächsten Halt und die Ankunft. Das untere Feld belegst du auf der Uhr selbst, etwa mit Musik: Zifferblatt lang drücken, dann „Anpassen“.", color = Soft, fontSize = 12.sp, lineHeight = 18.sp)
@@ -1503,7 +1537,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                     title = "Bus per WLAN finden"
                 ) {
                     Text("Der NEW-Hotspot und dein Standort schlagen Fahrten vor. Welche es ist, bestätigst du selbst. Die Suche läuft nur, wenn du sie startest.", color = Soft, fontSize = 14.sp, lineHeight = 20.sp)
-                    OutlinedButton(shape = ControlShape, onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) },
+                    OutlinedButton(shape = ControlShape, onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) } },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)) { Text("Berechtigungen öffnen") }
                 }
             }
@@ -1534,7 +1568,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                 SettingsLink(
                     icon = Icons.Outlined.CloudUpload,
                     title = "Sicherung",
-                    hint = "Routen und Einstellungen sichern oder importieren",
+                    hint = "Fahrten & Berichte sichern oder importieren (ZIP)",
                     onClick = { onOpenModule("backup") }
                 )
                 SettingsDivider()
@@ -1608,7 +1642,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                     }
                     if (updates.phase == UpdatePhase.ERROR && updates.info != null)
                         TextButton(onClick = onDownloadUpdate) { Text("Download erneut versuchen") }
-                    TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateInfo.REPOSITORY))) }) { Text("Projekt auf GitHub") }
+                    TextButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateInfo.REPOSITORY))) } }) { Text("Projekt auf GitHub") }
                 }
                 SettingsDivider()
                 SettingsLink(
@@ -1630,10 +1664,10 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                     title = "App teilen",
                     hint = null
                 ) {
-                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, "Mitfahrt · Busstatus für Mönchengladbach\n${UpdateInfo.REPOSITORY}/releases/latest")
-                    }, "App teilen"))
+                    }, "App teilen")) }
                 }
             }
         }

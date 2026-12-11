@@ -15,7 +15,10 @@ object HomeSections {
 
     fun visible(order: List<String>, settings: AppSettings, activePlans: List<RoutePlan>, now: Instant,
         calendar: SchoolCalendarSettings?, schoolTrips: Int, suggestions: Int, hasLastRide: Boolean): List<String> {
-        val schoolFree = calendar != null && SchoolCalendar.status(now.atZone(RouteDayOverrides.zone).toLocalDate(), calendar).free
+        val today = now.atZone(RouteDayOverrides.zone).toLocalDate()
+        // Own free dates hide school trips too, unless the day was explicitly marked as a school day.
+        val ownFree = today.toString() in settings.csv("routes_free_dates") && calendar?.schoolDays?.contains(today) != true
+        val schoolFree = ownFree || (calendar != null && SchoolCalendar.status(today, calendar).free)
         return order.filter { it in SettingsMigration.HOME_CARDS }.distinct().filter { section ->
             when (section) {
                 "planned" -> activePlans.isNotEmpty()

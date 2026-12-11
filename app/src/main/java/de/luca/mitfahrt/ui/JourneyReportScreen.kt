@@ -72,7 +72,7 @@ internal fun JourneyReportScreen(
     val guarantee = remember(report) { MobilityGuarantee.check(report) }
     val shortText = remember(report) { JourneyReportText.shortMessage(report) }
     Surface(Modifier.fillMaxSize(), color = Ink) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Zurück") }
                 Text("Fahrtbericht", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
@@ -98,7 +98,7 @@ internal fun JourneyReportScreen(
                                 clipboard.setText(AnnotatedString(shortText))
                                 Toast.makeText(context, "Kurztext kopiert", Toast.LENGTH_SHORT).show()
                             },
-                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             shape = ControlShape
                         ) {
                             Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
@@ -113,7 +113,7 @@ internal fun JourneyReportScreen(
                                 }
                                 runCatching { context.startActivity(Intent.createChooser(send, "Kurztext teilen")) }
                             },
-                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             shape = ControlShape
                         ) {
                             Icon(Icons.Outlined.Share, null, Modifier.size(16.dp))
@@ -141,7 +141,7 @@ internal fun JourneyReportScreen(
                                         clipboard.setText(AnnotatedString(guarantee.summaryBlock))
                                         Toast.makeText(context, "Datenblock kopiert", Toast.LENGTH_SHORT).show()
                                     },
-                                    modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                     shape = ControlShape
                                 ) {
                                     Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
@@ -152,7 +152,7 @@ internal fun JourneyReportScreen(
                                     onClick = {
                                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(guarantee.officialUrl))) }
                                     },
-                                    modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                     shape = ControlShape
                                 ) {
                                     Icon(Icons.Outlined.OpenInNew, null, Modifier.size(16.dp))
