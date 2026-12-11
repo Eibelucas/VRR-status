@@ -12,12 +12,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,6 +49,7 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
     val localMode = activeProfile.id == BuiltInRegionProfiles.LOCAL_ONLY.id
     val now = Instant.now()
     val modeStatus = GtfsModeStatus.resolve(localMode, metadata, now)
+    var showRemoveConfirm by remember { mutableStateOf(false) }
 
     val openGtfsZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::importGtfs)
@@ -135,6 +141,10 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
                         )
                     }
                     Text("${feed.routeCount} Linien · ${feed.stopCount} Haltestellen · ${feed.tripCount} Fahrten", fontSize = 13.sp)
+                    Text(
+                        "${feed.onDemandCount} Abfahrten mit Anmeldung / Rufbus · ${feed.noPickupCount} ohne Einstieg",
+                        color = if (feed.onDemandCount > 0) Amber else Soft, fontSize = 13.sp
+                    )
                     if (candidate.routeExamples.isNotEmpty()) {
                         Text("Linienbeispiele: ${candidate.routeExamples.joinToString(", ")}", color = Soft, fontSize = 13.sp)
                     }
@@ -201,15 +211,20 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
                         color = Soft,
                         fontSize = 13.sp
                     )
+                    Text(
+                        "${feed.onDemandCount} Abfahrten mit Anmeldung / Rufbus · ${feed.noPickupCount} ohne Einstieg",
+                        color = if (feed.onDemandCount > 0) Amber else Soft,
+                        fontSize = 13.sp
+                    )
                     if (feed.licenseInfo.isNotBlank()) {
                         Text("Lizenz / Hinweis: ${feed.licenseInfo}", color = Soft, fontSize = 12.sp)
                     }
                     Spacer(Modifier.height(4.dp))
                     OutlinedButton(
-                        onClick = vm::clearLocalGtfs,
+                        onClick = { showRemoveConfirm = true },
                         enabled = !busy,
                         shape = ControlShape,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     ) {
                         Text("Importierten Fahrplan entfernen")
                     }
@@ -222,6 +237,28 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
             color = Soft,
             fontSize = 13.sp,
             lineHeight = 18.sp
+        )
+    }
+
+    if (showRemoveConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRemoveConfirm = false },
+            title = { Text("Importierten Fahrplan entfernen?") },
+            text = {
+                Text("Der lokal importierte Fahrplan wird gelöscht. Abfahrten im lokalen Modus sind danach nicht mehr verfügbar, bis ein neuer Fahrplan importiert wird.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRemoveConfirm = false
+                        vm.clearLocalGtfs()
+                    },
+                    enabled = !busy
+                ) { Text("Entfernen") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRemoveConfirm = false }) { Text("Abbrechen") }
+            }
         )
     }
 }

@@ -931,7 +931,7 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
                     item {
                         AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Köln (KVB & VRS)", fontWeight = FontWeight.SemiBold)
+                                Text(activeProfile.displayName, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     "Aktuell ohne Live-Anbindung. Nutze einen lokal importierten GTFS-Fahrplan im Modus „Nur lokaler Fahrplan“ oder gespeicherte Offline-Fahrpläne. Ohne Fahrzeugpositionen bleibt die Livekarte aus; es erfolgt kein VRR-Rückfall.",
                                     color = Soft,
@@ -1151,6 +1151,10 @@ internal fun DepartureRow(d: Departure, now: Instant, loading: Boolean, enabled:
                 Spacer(Modifier.height(2.dp))
                 Text(detail, color = if (d.cancelled || live != null && d.delayMinutes > 0) Amber else Soft, fontSize = 13.sp, lineHeight = 18.sp)
             }
+            if (!d.cancelled && (d.bookingRequired || d.pickupMode.bookingRequired)) {
+                Spacer(Modifier.height(2.dp))
+                BookingRequiredBadge()
+            }
         }
         Spacer(Modifier.width(10.dp))
         if (loading) AppCircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -1163,7 +1167,7 @@ internal fun DepartureRow(d: Departure, now: Instant, loading: Boolean, enabled:
                 else -> minutesLabel(live, now)
             }, style = BoardTime, color = if (d.cancelled) Soft else Paper,
                 textDecoration = if (d.cancelled) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
-            if (!d.cancelled) DeparturePlatformLabel(d.platform, d.stopId, d.stopName)
+            if (!d.cancelled) DeparturePlatformLabel(d.platform, d.stopId, d.stopName, d.platformCount)
             if (!d.cancelled) when {
                 live != null -> SourceMark(TimeSource.LIVE)
                 stale -> Text("Stand ${clockTime(d.observedAt)}", color = Soft, fontSize = 12.sp, lineHeight = 16.sp)
@@ -1229,15 +1233,21 @@ private fun ResolvedDepartureRow(
                     else -> null
                 },
                 "Quelle: $sourceLabel",
-                validUntilText
+                validUntilText,
+                if (!cancelled && (entry.bookingRequired || entry.pickupMode.bookingRequired)) "Anmeldung / Rufbus" else null
             ).joinToString(" · ")
             Spacer(Modifier.height(2.dp))
             Text(
                 detail,
-                color = if (cancelled || (isLive && delayMinutes > 0) || entry.isFictionalNotLive) Amber else Soft,
+                color = if (cancelled || (isLive && delayMinutes > 0) || entry.isFictionalNotLive ||
+                    (!cancelled && entry.bookingRequired)
+                ) Amber else Soft,
                 fontSize = 13.sp,
                 lineHeight = 18.sp
             )
+            if (!cancelled && (entry.bookingRequired || entry.pickupMode.bookingRequired)) {
+                BookingRequiredBadge()
+            }
         }
         Spacer(Modifier.width(10.dp))
         if (loading) {
@@ -1260,7 +1270,7 @@ private fun ResolvedDepartureRow(
                     color = if (cancelled) Soft else Paper,
                     textDecoration = if (cancelled) androidx.compose.ui.text.style.TextDecoration.LineThrough else null
                 )
-                if (!cancelled) DeparturePlatformLabel(entry.platform, status.stopId, status.stopName)
+                if (!cancelled) DeparturePlatformLabel(entry.platform, status.stopId, status.stopName, entry.platformCount)
                 if (!cancelled) when {
                     entry.isFictionalNotLive -> Text("Test · nicht live", color = Amber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     isLive -> SourceMark(TimeSource.LIVE)
@@ -1272,13 +1282,25 @@ private fun ResolvedDepartureRow(
 }
 
 @Composable
-internal fun DeparturePlatformLabel(platform: String?, stopId: String, stopName: String) {
-    val label = PlatformHubHelper.departurePlatformLabel(platform, stopId, stopName) ?: return
+internal fun DeparturePlatformLabel(platform: String?, stopId: String, stopName: String, distinctPlatformCount: Int = 0) {
+    val label = PlatformHubHelper.departurePlatformLabel(platform, stopId, stopName, distinctPlatformCount) ?: return
     Text(
         label,
         fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold,
         color = if (platform.isNullOrBlank()) Amber else Paper
+    )
+}
+
+/** Text badge (never color-only) for departures that require booking/call before boarding. */
+@Composable
+internal fun BookingRequiredBadge() {
+    Text(
+        "Anmeldung / Rufbus",
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = Amber
     )
 }
 

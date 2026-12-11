@@ -5,6 +5,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
+import de.luca.mitfahrt.shared.transit.PickupMode
 
 class GtfsImportException(message: String) : Exception(message)
 
@@ -33,8 +35,13 @@ data class GtfsFeedMetadata(
     val stopCount: Int,
     val routeCount: Int,
     val tripCount: Int,
-    val stopTimeCount: Int
+    val stopTimeCount: Int,
+    /** Boardable stop times requiring booking/call (Rufbus/AST/`pickup_type` 2–3). */
+    val onDemandCount: Int = 0,
+    /** Stop times excluded from boards because `pickup_type == 1` (no boarding). */
+    val noPickupCount: Int = 0
 ) {
+    val bookingRequiredCount: Int get() = onDemandCount
     val zoneId: ZoneId
         get() = runCatching { ZoneId.of(timezone) }.getOrDefault(ZoneId.of("Europe/Berlin"))
 
@@ -98,7 +105,7 @@ data class GtfsStop(
 /** Prefer the structured code; only fall back to an explicitly labelled suffix in the stop name. */
 internal object GtfsPlatformCode {
     private val labelledSuffix = Regex(
-        """(?:^|\s)(Bussteig|Steig|Bstg?|Gleis)[.\s:-]*([0-9]+[a-z]?)$""",
+        """(?:^|[\s,;])(Bussteig|Steig|Bstg?|Gleis)[.\s:-]*([0-9]+[a-z]?)$""",
         RegexOption.IGNORE_CASE
     )
 
@@ -125,7 +132,26 @@ data class GtfsScheduledDeparture(
     val stopName: String,
     val platform: String,
     val departureInstant: Instant,
-    val serviceDate: LocalDate
+    val serviceDate: LocalDate,
+    /** Explicit feed pickup semantics; never inferred from the stop name. */
+    val pickupMode: PickupMode = PickupMode.REGULAR,
+    /** Number of distinct platforms known for this stop/parent station (0 = unknown). */
+    val platformCount: Int = 0,
+    val stopSequence: Int = -1
+) {
+    val bookingRequired: Boolean get() = pickupMode.bookingRequired
+}
+
+/** One retained stop of a trip, including the terminal that is not offered as a departure. */
+data class GtfsTripStop(
+    val tripId: String,
+    val sequence: Int,
+    val stopId: String,
+    val stopName: String,
+    val arrivalInstant: Instant?,
+    val departureInstant: Instant?,
+    val platform: String,
+    val pickupMode: PickupMode = PickupMode.REGULAR
 )
 
 /** Validates ZIP entry paths strictly against path traversal and unsafe characters. */
@@ -139,6 +165,7 @@ object GtfsPathSafety {
         "calendar_dates.txt",
         "feed_info.txt",
         "agency.txt",
+        "translations.txt",
         "attributions.txt",
         "licenses.txt"
     )
@@ -169,7 +196,7 @@ object GtfsPathSafety {
             throw GtfsImportException("Zu tief verschachtelter Pfad im GTFS-Archiv: $rawName")
         }
         if (rawName.endsWith("/")) return null
-        val fileName = segments.last().lowercase()
+        val fileName = segments.last().lowercase(Locale.ROOT)
         return fileName.takeIf { it in supportedFiles }
     }
 }
@@ -178,6 +205,36 @@ object GtfsPathSafety {
 object GtfsCsv {
     fun stripBom(line: String): String =
         if (line.startsWith('\uFEFF')) line.substring(1) else line
+
+    /**
+     * Reads one logical CSV record, joining physical lines while a quoted field is still open.
+     * Needed for feeds that embed newlines inside quoted stop names or headsigns.
+     */
+    fun readRecord(reader: java.io.BufferedReader): String? {
+        val record = StringBuilder()
+        while (true) {
+            val line = reader.readLine() ?: return record.toString().takeIf { it.isNotEmpty() }
+            if (record.isNotEmpty()) record.append('\n')
+            record.append(line)
+            if (isCompleteRecord(record)) return record.toString()
+        }
+    }
+
+    private fun isCompleteRecord(text: CharSequence): Boolean {
+        var inQuotes = false
+        var i = 0
+        while (i < text.length) {
+            if (text[i] == '"') {
+                if (inQuotes && i + 1 < text.length && text[i + 1] == '"') {
+                    i++
+                } else {
+                    inQuotes = !inQuotes
+                }
+            }
+            i++
+        }
+        return !inQuotes
+    }
 
     fun parseLine(rawLine: String): List<String> {
         val out = ArrayList<String>(8)

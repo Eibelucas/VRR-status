@@ -95,7 +95,9 @@ internal fun OfflineDepartureBoard(stop: Stop, now: Instant, store: OfflineBoard
                 if (saved?.reachedEnd == false) Text("Der gespeicherte Fahrplan deckt den Tag nur teilweise ab.", color = Amber)
                 if (saved?.departures?.isEmpty() == true) Text("Keine gespeicherten Abfahrten", color = Soft)
             }
-            items(board?.departures.orEmpty()) { departure ->
+            val distinctPlatforms = board?.departures.orEmpty()
+                .map { it.platform }.filter(String::isNotBlank).toSet().size
+            items(board?.departures.orEmpty(), key = { "${it.line}|${it.time}|${it.direction}|${it.platform}" }) { departure ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     LineSign(departure.line)
@@ -104,7 +106,7 @@ internal fun OfflineDepartureBoard(stop: Stop, now: Instant, store: OfflineBoard
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(clockTime(departure.time), fontWeight = FontWeight.Bold)
-                        DeparturePlatformLabel(departure.platform, stop.id, stop.name)
+                        DeparturePlatformLabel(departure.platform, stop.id, stop.name, distinctPlatforms)
                     }
                 }
             }

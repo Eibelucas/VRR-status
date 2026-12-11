@@ -24,7 +24,14 @@ data class Departure(
     val cancelled: Boolean = false, val notices: List<String> = emptyList(),
     val observedAt: Instant? = null,
     /** Operator code; empty for departures from the NEW departure board (always NEW). */
-    val operator: String = ""
+    val operator: String = "",
+    /** True only when the source explicitly requires booking/call before boarding (Rufbus/AST). */
+    val bookingRequired: Boolean = false,
+    /** Explicit feed pickup semantics; never inferred from the stop name. */
+    val pickupMode: de.luca.mitfahrt.shared.transit.PickupMode =
+        de.luca.mitfahrt.shared.transit.PickupMode.REGULAR,
+    /** Distinct platforms known for this stop/parent station (0 = unknown). */
+    val platformCount: Int = 0
 ) {
     val key: String get() = "$lineId/$tripCode/$planned"
     /** NEW live positions, vehicle detection and the NEW map only apply to NEW trips. */
@@ -138,13 +145,13 @@ fun shortName(name: String): String = name.replace(Regex("^(Mönchengladbach[, ]
 
 object DemoRide {
     fun create(now: Instant = Instant.now()): Ride {
-        val names = listOf("Hbf /Europaplatz", "Vitusbad", "Prinzenstraße", "Jahnhalle", "Anton-Kreitz-Straße", "Volksgartenstraße", "Hardterbroich Markt")
+        val names = listOf("Start", "Halt 1", "Halt 2", "Halt 3", "Halt 4", "Halt 5", "Ziel")
         val offsets = listOf(-2, 2, 3, 5, 7, 9, 12)
         val stops = names.mapIndexed { index, name ->
             val time = now.plusSeconds(offsets[index] * 60L)
             RideStop("demo:$index", name, null, time, time)
         }
-        return Ride(Departure("demo", "006", "Hardterbroich Markt", "demo:0", names[0], "demo",
+        return Ride(Departure("demo", "006", "Ziel", "demo:0", names[0], "demo",
             stops.first().planned!!, null, "6"), stops, 0, now, demo = true)
     }
 }

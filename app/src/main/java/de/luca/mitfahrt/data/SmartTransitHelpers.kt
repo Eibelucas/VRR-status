@@ -184,7 +184,21 @@ object PlatformHubHelper {
 
     /** A bare station name or numeric stop ID is not a platform assignment. */
     fun departurePlatformLabel(platform: String?, stopId: String, stopName: String): String? =
-        formatPlatform(platform.orEmpty()) ?: "Steig nicht angegeben".takeIf { isMultiPlatformHub(stopId, stopName) }
+        departurePlatformLabel(platform, stopId, stopName, distinctPlatformCount = 0)
+
+    /**
+     * Dynamic variant: with more than two distinct platforms known for the stop/board the
+     * missing assignment is shown explicitly instead of silently omitted. Supplied platforms
+     * are preserved (`"Gleis"` stays `"Gleis"`, `"Bst.13"` becomes `"Steig 13"`); never guessed.
+     */
+    fun departurePlatformLabel(
+        platform: String?,
+        stopId: String,
+        stopName: String,
+        distinctPlatformCount: Int
+    ): String? = formatPlatform(platform.orEmpty()) ?: "Steig nicht angegeben".takeIf {
+        distinctPlatformCount > 2 || isMultiPlatformHub(stopId, stopName)
+    }
 
     fun detectChange(previous: String?, current: String?): PlatformChange? {
         val old = previous?.trim().orEmpty()
