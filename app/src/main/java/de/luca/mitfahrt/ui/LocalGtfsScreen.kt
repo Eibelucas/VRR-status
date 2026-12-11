@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.luca.mitfahrt.RideViewModel
+import de.luca.mitfahrt.data.gtfs.GtfsModeStatus
 import de.luca.mitfahrt.data.regionProfile
 import de.luca.mitfahrt.shared.transit.BuiltInRegionProfiles
 import java.time.Instant
@@ -39,8 +40,10 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
     val message by vm.gtfsImportMessage.collectAsStateWithLifecycle()
     val preview by vm.gtfsImportPreview.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val activeRegionId = settings.regionProfile().id
+    val activeProfile = settings.regionProfile()
+    val localMode = activeProfile.id == BuiltInRegionProfiles.LOCAL_ONLY.id
     val now = Instant.now()
+    val modeStatus = GtfsModeStatus.resolve(localMode, metadata, now)
 
     val openGtfsZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::importGtfs)
@@ -72,14 +75,31 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
             Text("GTFS-ZIP auswählen")
         }
 
-        if (activeRegionId != BuiltInRegionProfiles.LOCAL_ONLY.id) {
-            OutlinedButton(
-                onClick = vm::switchToLocalMode,
-                enabled = !busy,
-                shape = ControlShape,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) {
-                Text("In „Nur lokaler Fahrplan“ wechseln")
+        AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Aktiver Modus: ${activeProfile.displayName}", fontWeight = FontWeight.SemiBold)
+                val statusText = when (modeStatus) {
+                    GtfsModeStatus.ONLINE_WITHOUT_IMPORT -> "Noch kein eigener Fahrplan importiert."
+                    GtfsModeStatus.STORED_IN_OTHER_MODE -> "Datei gespeichert, aber in diesem Modus nicht als Abfahrtsquelle aktiv."
+                    GtfsModeStatus.LOCAL_WITHOUT_IMPORT -> "Lokaler Modus aktiv. Importiere eine Datei, um eigene Planzeiten zu nutzen."
+                    GtfsModeStatus.LOCAL_UPCOMING -> "Lokaler Modus aktiv. Die importierte Datei gilt noch nicht."
+                    GtfsModeStatus.LOCAL_EXPIRED -> "Lokaler Modus aktiv. Die importierte Datei ist abgelaufen."
+                    GtfsModeStatus.LOCAL_CURRENT -> "Importierter Fahrplan aktiv. Die Abfahrtsliste zeigt Planzeiten ohne Live-Daten."
+                }
+                val inactiveFeed = modeStatus in setOf(
+                    GtfsModeStatus.LOCAL_UPCOMING, GtfsModeStatus.LOCAL_EXPIRED
+                )
+                Text(statusText, color = if (inactiveFeed) Amber else Soft, fontSize = 13.sp, lineHeight = 18.sp)
+                if (!localMode) {
+                    OutlinedButton(
+                        onClick = vm::switchToLocalMode,
+                        enabled = !busy,
+                        shape = ControlShape,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Text("In „Nur lokaler Fahrplan“ wechseln")
+                    }
+                }
             }
         }
 
@@ -198,7 +218,7 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
         }
 
         Text(
-            "Begrenzt auf 50 MB ZIP / 200 MB entpackt. Ein vorhandener Fahrplan wird erst ersetzt, wenn du den geprüften Fahrplan in der Vorschau bestätigst. Im Modus „Nur lokaler Fahrplan“ erfolgen keinerlei Netzabfragen.",
+            "Begrenzt auf 50 MB ZIP / 200 MB entpackt. Ein vorhandener Fahrplan wird erst ersetzt, wenn du den geprüften Fahrplan in der Vorschau bestätigst. Im Modus „Nur lokaler Fahrplan“ fragt die App für die Abfahrtsliste keine Live-Daten ab.",
             color = Soft,
             fontSize = 13.sp,
             lineHeight = 18.sp

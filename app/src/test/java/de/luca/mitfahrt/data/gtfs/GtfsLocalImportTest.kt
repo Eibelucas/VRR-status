@@ -331,8 +331,7 @@ class GtfsLocalImportTest {
         val vm = RideViewModel(app)
         shadowOf(Looper.getMainLooper()).idle()
         vm.settingsStore.set(TransitSources.SETTING_VRR_ENABLED, "true")
-        vm.switchToLocalMode()
-        awaitCondition { vm.search.value.regionId == BuiltInRegionProfiles.LOCAL_ONLY.id }
+        assertEquals(BuiltInRegionProfiles.MOENCHENGLADBACH.id, vm.search.value.regionId)
 
         vm.importGtfs(Uri.fromFile(zipFile))
         awaitCondition { !vm.gtfsImportBusy.value && vm.gtfsImportPreview.value != null }
@@ -343,6 +342,10 @@ class GtfsLocalImportTest {
         awaitCondition { !vm.gtfsImportBusy.value && vm.localGtfs.value != null }
         assertNull(vm.gtfsImportPreview.value)
         assertTrue(vm.gtfsImportMessage.value?.contains("Importiert:") == true)
+
+        assertEquals(BuiltInRegionProfiles.MOENCHENGLADBACH.id, vm.search.value.regionId)
+        vm.switchToLocalMode()
+        awaitCondition { vm.search.value.regionId == BuiltInRegionProfiles.LOCAL_ONLY.id }
 
         vm.query("Musterhalt")
         vm.search()

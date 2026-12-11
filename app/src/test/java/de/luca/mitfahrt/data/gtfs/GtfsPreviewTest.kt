@@ -120,6 +120,28 @@ class GtfsPreviewTest {
         assertFalse(currentReplacement.wouldReplaceUsableSchedule(current, now))
     }
 
+    @Test fun `mode indicator only uses confirmed timetable and checks its validity`() {
+        val store = LocalGtfsStore(folder.newFolder(), clock = { now })
+        fun status(localMode: Boolean) = GtfsModeStatus.resolve(localMode, store.currentMetadata(), now)
+        val pending = store.prepareZip(feed("Hehn Pauen"))
+        assertEquals(GtfsModeStatus.ONLINE_WITHOUT_IMPORT, status(false))
+        assertEquals(GtfsModeStatus.LOCAL_WITHOUT_IMPORT, status(true))
+
+        store.activatePreview(pending)
+        assertEquals(GtfsModeStatus.STORED_IN_OTHER_MODE, status(false))
+        assertEquals(GtfsModeStatus.LOCAL_CURRENT, status(true))
+
+        val future = store.prepareZip(feed("Neuer Halt", validity = "20261211,20261212"))
+        assertEquals(GtfsModeStatus.LOCAL_CURRENT, status(true))
+        store.activatePreview(future)
+        assertEquals(GtfsModeStatus.LOCAL_UPCOMING, status(true))
+
+        store.importZip(feed("Alter Halt", validity = "20261208,20261209"))
+        assertEquals(GtfsModeStatus.LOCAL_EXPIRED, status(true))
+        store.clear()
+        assertEquals(GtfsModeStatus.LOCAL_WITHOUT_IMPORT, status(true))
+    }
+
     private fun feed(
         name: String,
         headsign: String = "Testziel",

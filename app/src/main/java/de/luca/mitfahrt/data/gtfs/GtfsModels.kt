@@ -54,6 +54,27 @@ data class GtfsFeedMetadata(
         }
 }
 
+/** Whether the imported timetable can supply the current offline departure board. */
+enum class GtfsModeStatus {
+    ONLINE_WITHOUT_IMPORT,
+    STORED_IN_OTHER_MODE,
+    LOCAL_WITHOUT_IMPORT,
+    LOCAL_UPCOMING,
+    LOCAL_EXPIRED,
+    LOCAL_CURRENT;
+
+    companion object {
+        fun resolve(usingLocalMode: Boolean, feed: GtfsFeedMetadata?, now: Instant): GtfsModeStatus = when {
+            !usingLocalMode && feed == null -> ONLINE_WITHOUT_IMPORT
+            !usingLocalMode -> STORED_IN_OTHER_MODE
+            feed == null -> LOCAL_WITHOUT_IMPORT
+            feed.isNotYetValid(now) -> LOCAL_UPCOMING
+            feed.isExpired(now) -> LOCAL_EXPIRED
+            else -> LOCAL_CURRENT
+        }
+    }
+}
+
 /** Checked but not activated. Examples are labels only, not a second copy of the timetable. */
 data class GtfsImportPreview(
     val metadata: GtfsFeedMetadata,

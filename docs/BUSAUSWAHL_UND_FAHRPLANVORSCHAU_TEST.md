@@ -76,3 +76,14 @@ den ersten und letzten Gültigkeitstag. Beim Wechsel von einem aktuell gültigen
 zu einem noch nicht gültigen oder abgelaufenen Plan warnt die App vor dem Verlust
 der bisherigen Abfahrten und beschriftet die Bestätigung mit „Trotzdem ersetzen“.
 Abbrechen lässt den bisherigen Fahrplan unverändert.
+
+## Datei gespeichert oder lokaler Modus aktiv?
+
+1. Im Profil „Mönchengladbach (NEW & VRR)“ eine Datei importieren und
+   übernehmen. Das Profil ändert sich dabei nicht. Die Moduskarte sagt,
+   dass die Datei gespeichert, aber keine Abfahrtsquelle in diesem Profil ist.
+2. „In ‚Nur lokaler Fahrplan‘ wechseln“ drücken. Die Karte zeigt bei einer
+   gültigen Datei, dass die Abfahrtsliste Planzeiten ohne Live-Daten nutzt.
+3. Ohne bestätigte Datei sowie mit einem künftigen oder abgelaufenen Plan
+   muss die Moduskarte jeweils den richtigen Zustand zeigen. Eine bloße
+   Vorschau darf den Zustand nie ändern.
