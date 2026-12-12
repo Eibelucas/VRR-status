@@ -1,0 +1,142 @@
+package de.luca.mitfahrt.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import de.luca.mitfahrt.PlannerForm
+import de.luca.mitfahrt.R
+import de.luca.mitfahrt.data.*
+import de.luca.mitfahrt.shared.transit.*
+import de.luca.mitfahrt.widgets.WidgetPresenter
+import de.luca.mitfahrt.widgets.WidgetSnapshot
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.Instant
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], application = Application::class, qualifiers = "de-w360dp-h900dp-xhdpi")
+class ExpressiveAccessibilityTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val now = Instant.parse("2026-12-10T08:00:00Z")
+
+    private fun capture(name: String) {
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val view = compose.activity.window.decorView
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(bitmap))
+            val folder = File("build/reports/expressive").apply { mkdirs() }
+            File(folder, "$name.png").outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            bitmap.recycle()
+        }
+    }
+
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Test fun largeTypeAndLanguageSwitchKeepAreaAndAccessibleTimeAction() {
+        val store = AppSettingsStore(compose.activity)
+        try {
+            assertTrue(store.set("font_scale", "150"))
+            assertTrue(store.set("reduce_motion", "true"))
+            assertTrue(store.set("high_contrast", "true"))
+            assertTrue(store.set("app_language", "de"))
+            assertTrue(store.set(TransitSources.SETTING_REGION_ID, BuiltInRegionProfiles.LOCAL_ONLY.id))
+            assertTrue(store.set(TransitSources.SETTING_VRR_ENABLED, "false"))
+            val departure = Departure("route", "F10", "Musterstadt Nordbahnhof", "origin", "West",
+                "trip", now.plusSeconds(600), null, "7", bookingRequired = true, platformCount = 5)
+            compose.setContent {
+                MitfahrtTheme {
+                    check(LocalDensity.current.fontScale >= 1.49f)
+                    check(MaterialTheme.motionScheme === StillMotion)
+                    Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Header(stringResource(R.string.today), "", Icons.Outlined.Home)
+                        WhereToCard(PlannerForm(), emptyList(), {}, {}, {}, {})
+                        DepartureRow(departure, now, false, true) {}
+                        AppCircularProgressIndicator()
+                    }
+                }
+            }
+            compose.onNodeWithText("Heute").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            compose.onNodeWithContentDescription("Wird geladen").assertExists()
+            compose.onNodeWithText("Steig 7").assertIsDisplayed()
+            capture("de-150")
+            compose.runOnIdle { store.set("app_language", "en") }
+            compose.waitForIdle()
+            compose.onNodeWithText("Today").assertIsDisplayed()
+            compose.onNodeWithText("Where to?").assertHasClickAction()
+            compose.onNodeWithText("Platform 7").assertIsDisplayed()
+            compose.onNodeWithText("On-demand").assertExists()
+            val source = compose.onNodeWithContentDescription("Time source Schedule")
+            source.assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText("From", useUnmergedTree = true)
+                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(1, layouts.single().lineCount)
+            assertFalse(layouts.single().hasVisualOverflow)
+            capture("en-150")
+            source.performClick()
+            compose.onNodeWithText("Where does this time come from?").assertIsDisplayed()
+            compose.onNodeWithText("Scheduled time", useUnmergedTree = true).assertExists()
+            compose.onNodeWithText("Close").performClick()
+            assertFalse(store.current().vrrEnabled())
+            assertEquals(BuiltInRegionProfiles.LOCAL_ONLY.id, store.current().regionProfile().id)
+        } finally { store.close() }
+    }
+
+    @Test fun selectedPlatformShowsAllLinesAtLargeType() {
+        val store = AppSettingsStore(compose.activity)
+        store.set("font_scale", "150")
+        store.set("app_language", "de")
+        store.close()
+        val platform = PlatformInfo("p", "17", PlatformKind.BUS, null,
+            (10..15).map { "F$it" }, listOf("Musterstadt Nordbahnhof", "Südplatz"), now.plusSeconds(120))
+        compose.setContent {
+            MitfahrtTheme {
+                Column(Modifier.fillMaxSize().background(Ink).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Header("Steige", "Musterstadt Nordbahnhof", Icons.Outlined.Home)
+                    PlatformRow(platform, true) {}
+                    PlatformRow(platform.copy(id = "r", kind = PlatformKind.RAIL, name = "2",
+                        lines = listOf("F20"), directions = listOf("Südplatz")), false) {}
+                }
+            }
+        }
+        compose.onNodeWithText("Steig 17").assertIsSelected().assertHasClickAction()
+        compose.onNodeWithText("Gleis 2").assertIsNotSelected()
+        platform.lines.forEach { compose.onNodeWithText(it, useUnmergedTree = true).assertIsDisplayed() }
+        capture("platforms-150")
+    }
+
+    @Test fun widgetAndSystemReset() {
+        val context = compose.activity
+        val english = AppLocale.resources(context, "en")
+        assertEquals("Tap to configure", WidgetPresenter.present(null, WidgetSnapshot(), now, resources = english).message)
+        AppLocale.apply(context, "en")
+        val manager = context.getSystemService(android.app.LocaleManager::class.java)
+        assertEquals("en", manager.applicationLocales.toLanguageTags())
+        AppLocale.apply(context, "system")
+        assertTrue(manager.applicationLocales.isEmpty)
+    }
+}

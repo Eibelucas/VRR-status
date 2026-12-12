@@ -54,6 +54,10 @@ class TimeProvenanceSheetTest {
         val stale = TimeProvenance.fromDeparture(
             departure(estimated = planned.plusSeconds(180), observedAt = planned), now)
         assertEquals("Veraltet", stale.badge(now))
+        assertEquals(planned, stale.displayed)
+        val fetchedSchedule = TimeProvenance.fromDeparture(departure(observedAt = now), now)
+        assertFalse(fetchedSchedule.isLive(now))
+        assertEquals("Fahrplan", fetchedSchedule.badge(now))
         val cancelled = TimeProvenance.fromDeparture(departure(cancelled = true), planned)
         assertEquals("Ausfall", cancelled.badge(planned))
     }

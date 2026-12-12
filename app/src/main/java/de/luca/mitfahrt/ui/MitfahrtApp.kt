@@ -1,5 +1,7 @@
 package de.luca.mitfahrt.ui
 
+import de.luca.mitfahrt.R
+import androidx.compose.ui.res.stringResource
 import android.app.NotificationManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -353,10 +355,12 @@ fun MitfahrtApp(
                 // Three places for three questions: what now, what leaves here, what happened. Settings sit behind the gear.
                 HorizontalDivider(color = Hairline)
                 val largeFont = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
+                val selectedLabel = stringResource(R.string.selected_state)
+                val unselectedLabel = stringResource(R.string.unselected_state)
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp,
                     modifier = Modifier.heightIn(min = if (largeFont) 80.dp else 64.dp)) {
-                    val tabs = mapOf("home" to Triple(0, "Start", Icons.Outlined.Home), "nearby" to Triple(1, "Abfahrten", Icons.Outlined.DepartureBoard),
-                        "reports" to Triple(2, "Fahrten", Icons.Outlined.History))
+                    val tabs = mapOf("home" to Triple(0, stringResource(R.string.nav_home), Icons.Outlined.Home), "nearby" to Triple(1, stringResource(R.string.accessibility_departures), Icons.Outlined.DepartureBoard),
+                        "reports" to Triple(2, stringResource(R.string.nav_trips), Icons.Outlined.History))
                     (settings.csv("nav_order") + tabs.keys).distinct().mapNotNull(tabs::get).forEach { (index, title, icon) ->
                         NavigationBarItem(selected = page == index, onClick = {
                             if (index == 1 && page == 1 && search.selectedStop != null) vm.backToStops()
@@ -366,7 +370,7 @@ fun MitfahrtApp(
                             label = { if (!largeFont) Text(title, maxLines = 1) },
                             modifier = Modifier.heightIn(min = 64.dp).semantics {
                                 contentDescription = title
-                                stateDescription = if (page == index) "ausgewählt" else "nicht ausgewählt"
+                                stateDescription = if (page == index) selectedLabel else unselectedLabel
                             },
                             colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                 indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -380,7 +384,7 @@ fun MitfahrtApp(
             when (page) {
                 RIDE_PAGE -> LazyColumn(Modifier.fillMaxSize().padding(insets), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
                     item {
-                        if (tracking.ride != null) Header(if (tracking.ride.boarded) "Unterwegs" else "Deine Fahrt", "", Icons.Outlined.Close, onAction = { confirmStop = true })
+                        if (tracking.ride != null) Header(if (tracking.ride.boarded) stringResource(R.string.active_journey) else stringResource(R.string.your_ride), "", Icons.Outlined.Close, onAction = { confirmStop = true })
                         else Header("Mitfahrt", "", Icons.Outlined.DirectionsBus)
                     }
                     val ride = tracking.ride
@@ -500,8 +504,8 @@ fun MitfahrtApp(
                         if (liveMapAllowed && !ride.demo && ride.departure.newOperated) item { TextButton(onClick = { showLiveMap = true }) { Icon(Icons.Outlined.Map, null); Spacer(Modifier.width(8.dp)); Text("Livekarte") } }
                         item {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Halte", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
-                                TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Weniger" else "Alle Halte", color = Lime) }
+                                Text(stringResource(R.string.ride_stops), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
+                                TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) stringResource(R.string.fewer) else stringResource(R.string.all_stops), color = Lime) }
                             }
                         }
                         val goal = ride.exitTargetIndex() ?: ride.stops.lastIndex
@@ -518,20 +522,20 @@ fun MitfahrtApp(
                         }
                         item {
                             OutlinedButton(shape = ControlShape, onClick = { confirmStop = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                                Text("Fahrt beenden", color = Paper)
+                                Text(stringResource(R.string.end_ride), color = Paper)
                             }
                         }
-                    } else item { EmptyState("Keine aktive Fahrt", "Wähle eine Verbindung auf der Startseite.") }
+                    } else item { EmptyState(stringResource(R.string.no_ride), stringResource(R.string.choose_ride)) }
                 }
                 0 -> LazyColumn(Modifier.fillMaxSize().padding(insets), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(gap)) {
                     item {
                         // The start page answers "what is next today", so it is named after the day, not the app.
                         val today = now.atZone(ZoneId.of("Europe/Berlin"))
-                        Header("Heute", today.format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d. MMMM", java.util.Locale.GERMAN)),
+                        Header(stringResource(R.string.today), today.format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL).withLocale(androidx.compose.ui.platform.LocalResources.current.configuration.locales[0])),
                             Icons.Outlined.DirectionsBus, extra = {
                                 IconButton(onClick = { editHomeLayout = true }, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.Outlined.Tune, "Startseite anpassen", tint = Paper)
+                                    Icon(Icons.Outlined.Tune, stringResource(R.string.customize_home), tint = Paper)
                                 }
                             })
                     }
@@ -697,7 +701,7 @@ private fun LiveMapCard(onClick: () -> Unit) {
 }
 
 @Composable
-internal fun Header(title: String, subtitle: String, icon: ImageVector, actionLabel: String = "Fahrt beenden",
+internal fun Header(title: String, subtitle: String, icon: ImageVector, actionLabel: String = stringResource(R.string.end_ride),
     extra: (@Composable RowScope.() -> Unit)? = null, onAction: (() -> Unit)? = null) {
     val openSettings = LocalOpenSettings.current
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -709,7 +713,7 @@ internal fun Header(title: String, subtitle: String, icon: ImageVector, actionLa
         if (onAction != null) IconButton(onClick = onAction, modifier = Modifier.size(48.dp)) { Icon(icon, actionLabel, tint = Paper) }
         // Settings left the tab bar; every page header carries the way there instead.
         else if (openSettings != null) IconButton(onClick = openSettings, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Outlined.Settings, "Einstellungen", tint = Paper)
+            Icon(Icons.Outlined.Settings, stringResource(R.string.nav_settings), tint = Paper)
         }
     }
 }
@@ -762,6 +766,7 @@ internal fun RideHero(
         TransitSources.VRR_EFA_ID in policy.disabledSources
     val positionEstimate = ride.positionEstimateForDisplay(now, liveAllowed, policy, estimate)
     val dataFresh = resolved?.time?.state == ResolvedTimeState.LIVE || ride.demo
+    val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
     val waiting = !ride.boarded
     val boarding = ride.boardingTime()
     val liveAt = resolved?.time?.liveAt
@@ -780,7 +785,7 @@ internal fun RideHero(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LineBadge(ride.departure.line, dark = true)
                 Spacer(Modifier.width(10.dp))
-                Text("Richtung ${shortName(ride.departure.destination)}", fontSize = 13.sp,
+                Text(stringResource(R.string.direction_name, shortName(ride.departure.destination)), fontSize = 13.sp,
                     modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(28.dp))
@@ -791,25 +796,25 @@ internal fun RideHero(
                 // Whole minutes like the display at the stop; seconds suggested a precision the data does not have.
                 val minutes = if (countdownAvailable && targetTime != null && targetTime.isAfter(now)) minutesLabel(targetTime, now) else null
                 val soon = minutes == "jetzt"
-                Text(if (calculated != null) "Dein Bus kommt in etwa" else if (!countdownAvailable) "Dein Bus"
-                    else if (soon) (if (boarding.isArrival) "Dein Bus kommt" else "Abfahrt")
-                    else if (boarding.isArrival) "Dein Bus kommt in" else "Abfahrt in", fontSize = 15.sp)
+                Text(if (calculated != null) stringResource(R.string.bus_due) else if (!countdownAvailable) stringResource(R.string.your_bus)
+                    else if (soon) (if (boarding.isArrival) stringResource(R.string.bus_arriving) else "Abfahrt")
+                    else if (boarding.isArrival) stringResource(R.string.bus_in) else stringResource(R.string.departure_in), fontSize = 15.sp)
                 Spacer(Modifier.height(8.dp))
-                Text(if (cancelled) "Fällt aus" else if (calculated != null) "${calculated.minutes} Min" else if (!countdownAvailable) "Keine Live-Zeit"
-                    else minutes ?: "Wird erwartet",
+                Text(if (cancelled) "Fällt aus" else if (calculated != null) "${calculated.minutes} Min" else if (!countdownAvailable) stringResource(R.string.no_live)
+                    else minutes ?: stringResource(R.string.expected),
                     style = MaterialTheme.typography.displayMedium.copy(
-                        fontSize = if (calculated != null || minutes != null && !cancelled) 68.sp else 30.sp,
-                        lineHeight = if (calculated != null || minutes != null && !cancelled) 72.sp else 36.sp))
+                        fontSize = if (calculated != null || minutes != null && !cancelled) (if (largeText) 40.sp else 68.sp) else 30.sp,
+                        lineHeight = if (calculated != null || minutes != null && !cancelled) (if (largeText) 46.sp else 72.sp) else 36.sp))
                 Spacer(Modifier.height(12.dp))
                 Text(shortName(ride.departure.stopName), fontSize = 19.sp, fontWeight = FontWeight.Medium)
                 if (calculated != null) Text(calculated.label.replaceFirstChar { it.uppercase() } + ", keine VRR-Angabe", fontSize = 13.sp)
             } else {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text((positionEstimate?.minutes ?: remaining)?.toString() ?: "–", fontSize = 88.sp,
+                    Text((positionEstimate?.minutes ?: remaining)?.toString() ?: "–", fontSize = if (largeText) 54.sp else 88.sp,
                         fontWeight = FontWeight.Medium, letterSpacing = (-6).sp, lineHeight = 88.sp)
                     Text(" Min", fontSize = 23.sp, modifier = Modifier.padding(bottom = 10.dp), fontWeight = FontWeight.Medium)
                 }
-                Text("bis ${shortName(ride.displayTarget().name)}", fontSize = 19.sp, fontWeight = FontWeight.Medium)
+                Text(stringResource(R.string.ride_until, shortName(ride.displayTarget().name)), fontSize = 19.sp, fontWeight = FontWeight.Medium)
                 if (positionEstimate != null) Text(positionEstimate.label.replaceFirstChar { it.uppercase() } + ", keine VRR-Angabe", fontSize = 13.sp)
             }
             if (!ride.demo && !vrrDisabled) {
@@ -825,29 +830,33 @@ internal fun RideHero(
             if (!waiting) AppLinearProgressIndicator(progress = { ride.progressToTarget(now) }, modifier = Modifier.fillMaxWidth().height(5.dp),
                 color = Color.White, trackColor = Color.White.copy(alpha = 0.16f))
             Spacer(Modifier.height(14.dp))
+            val calculated = positionEstimate?.takeIf { !cancelled && (!waiting || !countdownAvailable) }
+            val bottomAt = calculated?.let { now.plusSeconds(it.seconds) }
+                ?: if (dataFresh && !cancelled) liveAt ?: displayAt ?: plannedAt else plannedAt
+            val observation = resolved?.time?.liveProvenance?.effectiveTimestamp?.takeIf { dataFresh && !vrrDisabled }
+            val source = resolved?.time?.liveProvenance?.source ?: resolved?.time?.plannedProvenance?.source
+            val basis = when {
+                calculated != null -> stringResource(R.string.time_position)
+                ride.demo -> "Beispieldaten"
+                observation != null -> stringResource(R.string.time_live)
+                else -> stringResource(R.string.nav_schedule)
+            }
             if (showProvenance) TimeProvenanceDialog(
-                TimeProvenance.fromRide(ride, now, positionEstimate?.let { "Aus der Busposition berechnet" }), now) { showProvenance = false }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                val bottomAt = when {
-                    positionEstimate != null -> now.plusSeconds(positionEstimate.seconds)
-                    waiting -> if (countdownAvailable) (liveAt ?: displayAt ?: plannedAt) else plannedAt
-                    dataFresh || ride.demo -> liveAt ?: displayAt ?: plannedAt
-                    else -> plannedAt
-                }
-                Text(if (positionEstimate != null) "Ankunft etwa ${clockTime(bottomAt)}"
-                    else if (waiting) "${if (boarding.isArrival) "Ankunft" else "Abfahrt"} ${clockTime(bottomAt)}"
-                    else "Ankunft ${clockTime(bottomAt)}", fontSize = 13.sp)
+                TimeProvenance(plannedAt, bottomAt, basis, source?.displayName.orEmpty(),
+                    source?.id.orEmpty(), observation.takeIf { calculated == null }, cancelled,
+                    estimated = calculated != null), now) { showProvenance = false }
+            val timeLabel = stringResource(if (waiting && !boarding.isArrival) R.string.departure_label else R.string.arrival_label)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button,
+                    onClickLabel = stringResource(R.string.time_source_title)) { showProvenance = true },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(timeLabel + " " + clockTime(bottomAt), fontSize = 14.sp, modifier = Modifier.weight(1f))
                 Text(when {
-                    ride.demo -> "Beispieldaten"
-                    positionEstimate != null && (!waiting || liveAt == null) -> "Berechnet"
-                    waiting -> if (liveAt != null && countdownAvailable) "Live" else "Fahrplan"
-                    dataFresh && ride.displayTarget().estimated != null -> "Live"
-                    dataFresh && ride.departure.estimated != null -> "Geschätzt"
-                    else -> "Laut Fahrplan"
-                }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button,
-                        onClickLabel = "Woher kommt diese Zeit?") { showProvenance = true }
-                        .padding(4.dp))
+                    cancelled -> stringResource(R.string.status_cancelled)
+                    calculated != null -> stringResource(R.string.time_estimated)
+                    observation != null -> stringResource(R.string.nav_live)
+                    else -> basis
+                }, modifier = Modifier.weight(1f, fill = false), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -940,14 +949,14 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
     }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (search.selectedStop == null) {
-            item { Header("Abfahrten", if (isMg) "" else activeProfile.displayName, Icons.Outlined.NearMe) }
+            item { Header(stringResource(R.string.accessibility_departures), if (isMg) "" else activeProfile.displayName, Icons.Outlined.NearMe) }
             item {
                 OutlinedTextField(value = search.query, onValueChange = { waitingNearby = false; vm.query(it) },
                     modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp),
-                    placeholder = { Text("Name der Haltestelle") }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                    placeholder = { Text(stringResource(R.string.stop_name)) }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focus.clearFocus(); waitingNearby = false; vm.search() }),
-                    trailingIcon = { if (search.query.isNotEmpty()) IconButton(onClick = { vm.query("") }) { Icon(Icons.Outlined.Close, "Suche leeren") } })
+                    trailingIcon = { if (search.query.isNotEmpty()) IconButton(onClick = { vm.query("") }) { Icon(Icons.Outlined.Close, stringResource(R.string.clear_search)) } })
             }
             if (search.query.isBlank() && !search.searched) {
                 if (isMg && settings.vrrEnabled()) {
@@ -1022,10 +1031,10 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
                 }
             }
             item { SavedStopsSection(savedStops, ::select, onFavorite, vm::removeRecentStop, query = search.query) }
-            if (search.stops.isNotEmpty()) item { Text("Suchergebnisse", color = Soft, fontSize = 13.sp) }
+            if (search.stops.isNotEmpty()) item { Text(stringResource(R.string.search_results), color = Soft, fontSize = 13.sp) }
             items(search.stops, key = { "result/${it.id}" }) { stop -> StopRow(stop) { select(stop) } }
             if (search.searched && search.stops.isEmpty() && !search.loading && search.error == null) item {
-                EmptyState("Keine Haltestelle gefunden", "Versuche einen anderen Namen.")
+                EmptyState(stringResource(R.string.no_stop), stringResource(R.string.try_name))
             }
         } else {
             val stop = search.selectedStop
@@ -1033,7 +1042,7 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
             val hasDepartures = resolvedEntries.isNotEmpty() || search.departures.isNotEmpty()
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = vm::backToStops) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Zurück zur Suche") }
+                    IconButton(onClick = vm::backToStops) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back_search)) }
                     Column(Modifier.weight(1f)) {
                         Text(shortName(stop.name), fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
                         Text(search.plannedRoute?.let { "${it.name} → ${shortName(it.destination.name)}" }
@@ -1043,26 +1052,26 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
                     }
                     IconToggleButton(checked = savedStops.isFavorite(stop), onCheckedChange = { onFavorite(stop) }) {
                         Icon(if (savedStops.isFavorite(stop)) Icons.Outlined.Star else Icons.Outlined.StarBorder,
-                            if (savedStops.isFavorite(stop)) "Favorit entfernen" else "Haltestelle merken", tint = Lime)
+                            if (savedStops.isFavorite(stop)) stringResource(R.string.remove_fav) else stringResource(R.string.add_fav), tint = Lime)
                     }
-                    IconButton(onClick = vm::reloadSelectedStop, enabled = !search.loading) { Icon(Icons.Outlined.Refresh, "Abfahrten aktualisieren") }
+                    IconButton(onClick = vm::reloadSelectedStop, enabled = !search.loading) { Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh_board)) }
                 }
             }
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextButton(onClick = { onOpenBoard("live") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                        Text("Vollbild")
+                        Text(stringResource(R.string.view_full))
                     }
                     if (savedStops.isFavorite(stop)) TextButton(onClick = { onOpenBoard("offline") },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Offline-Fahrplan") }
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.offline_schedule)) }
                 }
             }
-            if (search.routeFilter != null || search.plannedRoute != null) item { TextButton(onClick = { vm.selectStop(stop, recordVisit = false) }) { Text("Alle Linien anzeigen") } }
+            if (search.routeFilter != null || search.plannedRoute != null) item { TextButton(onClick = { vm.selectStop(stop, recordVisit = false) }) { Text(stringResource(R.string.all_lines)) } }
             if (settings.vrrEnabled() && activeProfile.entryFor(TransitSources.VRR_EFA_ID) != null &&
                 (PlatformHubHelper.isMultiPlatformHub(stop.id, stop.name) ||
                     resolvedEntries.any { it.platformCount > 2 } || search.departures.any { it.platformCount > 2 })) item {
                 OutlinedButton(shape = ControlShape, onClick = { onOpenModule("platforms:${stopKey(stop.id)}") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Steige · ${stop.name}")
+                    Text(stringResource(R.string.stop_platform_name, stop.name))
                 }
             }
             item {
@@ -1133,7 +1142,7 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
             AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Column(Modifier.padding(20.dp)) {
                     Text(message, color = Amber, fontSize = 14.sp)
-                    TextButton(onClick = { if (search.selectedStop != null) vm.reloadSelectedStop() else vm.search() }) { Text("Erneut versuchen") }
+                    TextButton(onClick = { if (search.selectedStop != null) vm.reloadSelectedStop() else vm.search() }) { Text(stringResource(R.string.action_retry)) }
                 }
             }
         } }
@@ -1155,40 +1164,61 @@ internal fun StopRow(stop: Stop, onClick: () -> Unit) {
 }
 
 @Composable
+private fun DepartureLayout(
+    modifier: Modifier, line: String, cancelled: Boolean,
+    details: @Composable ColumnScope.() -> Unit, timing: @Composable () -> Unit
+) {
+    val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
+    if (stacked) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                LineBadge(line, cancelled = cancelled)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), content = details)
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { timing() }
+        }
+    } else {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            LineBadge(line, cancelled = cancelled)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), content = details)
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.widthIn(max = 125.dp)) { timing() }
+        }
+    }
+}
+
+@Composable
 internal fun DepartureRow(d: Departure, now: Instant, loading: Boolean, enabled: Boolean, showStop: Boolean = false, distance: Int? = null,
     onBoard: Boolean = false, onClick: () -> Unit) {
     val settings = LocalAppSettings.current
     val live = d.liveEstimate(now)
-    val stale = d.estimated != null && live == null
     val rowPadding = when (settings.string("density")) { "compact" -> 10.dp; "comfortable" -> 18.dp; else -> 14.dp }
     val surface = if (onBoard) Modifier else Modifier.clip(ControlShape).background(Panel)
-    Row(Modifier.fillMaxWidth().then(surface)
+    DepartureLayout(Modifier.fillMaxWidth().then(surface)
         .clickable(enabled = enabled && !d.cancelled, onClickLabel = "Mitfahren", onClick = onClick)
-        .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = rowPadding), verticalAlignment = Alignment.CenterVertically) {
-        LineBadge(d.line, cancelled = d.cancelled)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(shortName(d.destination), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                color = if (d.cancelled) Soft else Paper)
-            val detail = if (d.cancelled) "Fällt aus" else listOfNotNull(
-                if (showStop) shortName(d.stopName) + (distance?.let { " · $it m" } ?: "") else null,
-                when {
-                    live == null -> null
-                    settings.string("delay_display") == "times" && d.delayMinutes != 0 -> "Plan ${clockTime(d.planned)}"
-                    d.delayMinutes > 0 -> "+${d.delayMinutes} Min"
-                    else -> null
-                },
-                if (settings.string("data_detail") == "full") "VRR · Stand ${clockTime(d.observedAt)}" else null).joinToString(" · ")
-            if (detail.isNotEmpty()) {
-                Spacer(Modifier.height(2.dp))
-                Text(detail, color = if (d.cancelled || live != null && d.delayMinutes > 0) Amber else Soft, fontSize = 13.sp, lineHeight = 18.sp)
-            }
-            if (!d.cancelled && (d.bookingRequired || d.pickupMode.bookingRequired)) {
-                Spacer(Modifier.height(2.dp))
-                BookingRequiredBadge()
-            }
+        .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = rowPadding), d.line, d.cancelled, details = {
+        Text(shortName(d.destination), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            color = if (d.cancelled) Soft else Paper)
+        val detail = if (d.cancelled) "Fällt aus" else listOfNotNull(
+            if (showStop) shortName(d.stopName) + (distance?.let { " · $it m" } ?: "") else null,
+            when {
+                live == null -> null
+                settings.string("delay_display") == "times" && d.delayMinutes != 0 -> "Plan ${clockTime(d.planned)}"
+                d.delayMinutes > 0 -> "+${d.delayMinutes} Min"
+                else -> null
+            },
+            if (settings.string("data_detail") == "full") d.observedAt?.let { clockTime(it) } else null).joinToString(" · ")
+        if (detail.isNotEmpty()) {
+            Spacer(Modifier.height(2.dp))
+            Text(detail, color = if (d.cancelled || live != null && d.delayMinutes > 0) Amber else Soft, fontSize = 13.sp, lineHeight = 18.sp)
         }
-        Spacer(Modifier.width(10.dp))
+        if (!d.cancelled && (d.bookingRequired || d.pickupMode.bookingRequired)) {
+            Spacer(Modifier.height(2.dp))
+            BookingRequiredBadge()
+        }
+    }) {
         if (loading) AppCircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
         // Time column of the board: whole minutes only with fresh live data, otherwise the clock time and its source.
         else Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(min = 64.dp)) {
@@ -1200,7 +1230,7 @@ internal fun DepartureRow(d: Departure, now: Instant, loading: Boolean, enabled:
             }, style = BoardTime, color = if (d.cancelled) Soft else Paper,
                 textDecoration = if (d.cancelled) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
             if (!d.cancelled) DeparturePlatformLabel(d.platform, d.stopId, d.stopName, d.platformCount)
-            // Source badge is tappable: opens "Woher kommt diese Zeit?" with the full breakdown.
+            // The badge and the visible time share the same freshness window.
             ProvenanceBadge(rememberDepartureProvenance(d, now), now)
         }
     }
@@ -1226,59 +1256,53 @@ private fun ResolvedDepartureRow(
     val delayMinutes = ((status.time.delaySeconds ?: 0L) / 60L).toInt()
     val rowPadding = when (settings.string("density")) { "compact" -> 10.dp; "comfortable" -> 18.dp; else -> 14.dp }
 
-    Row(
+    DepartureLayout(
         Modifier.fillMaxWidth()
             .clickable(enabled = enabled && !cancelled, onClickLabel = "Details", onClick = onClick)
             .heightIn(min = 56.dp)
             .padding(horizontal = 16.dp, vertical = rowPadding),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        LineBadge(status.line, cancelled = cancelled)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                shortName(status.destination),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                color = if (cancelled) Soft else Paper
-            )
-            val validUntilText = if (!isLive && !entry.isFictionalNotLive) {
-                status.time.plannedProvenance?.validUntil?.let { until ->
-                    val date = until.atZone(ZoneId.of("Europe/Berlin")).toLocalDate()
-                    "Gültig bis ${DateTimeFormatter.ofPattern("dd.MM.yyyy").format(date)}"
-                }
-            } else {
-                null
+        status.line, cancelled, details = {
+        Text(
+            shortName(status.destination),
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            color = if (cancelled) Soft else Paper
+        )
+        val validUntilText = if (!isLive && !entry.isFictionalNotLive) {
+            status.time.plannedProvenance?.validUntil?.let { until ->
+                val date = until.atZone(ZoneId.of("Europe/Berlin")).toLocalDate()
+                "Gültig bis ${DateTimeFormatter.ofPattern("dd.MM.yyyy").format(date)}"
             }
-            val detail = listOfNotNull(
-                plannedAt?.let { "Plan ${clockTime(it)}" },
-                when {
-                    cancelled -> "Fällt aus"
-                    entry.isFictionalNotLive && liveAt != null -> "Test-Ist ${clockTime(liveAt)} (nicht live)"
-                    isLive && delayMinutes > 0 -> "+$delayMinutes Min"
-                    status.time.state == ResolvedTimeState.STALE_FALLBACK_TO_SCHEDULE -> "Prognose veraltet"
-                    else -> null
-                },
-                "Quelle: $sourceLabel",
-                validUntilText,
-                if (!cancelled && (entry.bookingRequired || entry.pickupMode.bookingRequired)) "Anmeldung / Rufbus" else null
-            ).joinToString(" · ")
-            Spacer(Modifier.height(2.dp))
-            Text(
-                detail,
-                color = if (cancelled || (isLive && delayMinutes > 0) || entry.isFictionalNotLive ||
-                    (!cancelled && entry.bookingRequired)
-                ) Amber else Soft,
-                fontSize = 13.sp,
-                lineHeight = 18.sp
-            )
-            if (!cancelled && (entry.bookingRequired || entry.pickupMode.bookingRequired)) {
-                BookingRequiredBadge()
-            }
+        } else {
+            null
         }
-        Spacer(Modifier.width(10.dp))
+        val detail = listOfNotNull(
+            plannedAt?.let { "Plan ${clockTime(it)}" },
+            when {
+                cancelled -> "Fällt aus"
+                entry.isFictionalNotLive && liveAt != null -> "Test-Ist ${clockTime(liveAt)} (nicht live)"
+                isLive && delayMinutes > 0 -> "+$delayMinutes Min"
+                status.time.state == ResolvedTimeState.STALE_FALLBACK_TO_SCHEDULE -> "Prognose veraltet"
+                else -> null
+            },
+            "Quelle: $sourceLabel",
+            validUntilText
+        ).joinToString(" · ")
+        Spacer(Modifier.height(2.dp))
+        Text(
+            detail,
+            color = if (cancelled || (isLive && delayMinutes > 0) || entry.isFictionalNotLive ||
+                (!cancelled && entry.bookingRequired)
+            ) Amber else Soft,
+            fontSize = 13.sp,
+            lineHeight = 18.sp
+        )
+        if (!cancelled && (entry.bookingRequired || entry.pickupMode.bookingRequired)) {
+            BookingRequiredBadge()
+        }
+    }) {
         if (loading) {
             AppCircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
         } else {
@@ -1300,11 +1324,12 @@ private fun ResolvedDepartureRow(
                     textDecoration = if (cancelled) androidx.compose.ui.text.style.TextDecoration.LineThrough else null
                 )
                 if (!cancelled) DeparturePlatformLabel(entry.platform, status.stopId, status.stopName, entry.platformCount)
-                if (!cancelled) when {
-                    entry.isFictionalNotLive -> Text("Test · nicht live", color = Amber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    isLive -> SourceMark(TimeSource.LIVE)
-                    else -> SourceMark(TimeSource.PLAN)
-                }
+                if (entry.isFictionalNotLive) Text("Test · nicht live", color = Amber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                else ProvenanceBadge(TimeProvenance(
+                    plannedAt, mainInstant, if (isLive) "Betreiberprognose (Live)" else "Fahrplan",
+                    sourceLabel, status.tripKey.sourceId, status.time.liveProvenance?.effectiveTimestamp,
+                    cancelled, stale = status.time.state == ResolvedTimeState.STALE_FALLBACK_TO_SCHEDULE
+                ), now)
             }
         }
     }
@@ -1312,7 +1337,13 @@ private fun ResolvedDepartureRow(
 
 @Composable
 internal fun DeparturePlatformLabel(platform: String?, stopId: String, stopName: String, distinctPlatformCount: Int = 0) {
-    val label = PlatformHubHelper.departurePlatformLabel(platform, stopId, stopName, distinctPlatformCount) ?: return
+    val raw = PlatformHubHelper.departurePlatformLabel(platform, stopId, stopName, distinctPlatformCount) ?: return
+    val label = when {
+        raw == "Steig nicht angegeben" -> stringResource(R.string.missing_platform)
+        raw.startsWith("Gleis ") -> stringResource(R.string.stop_track) + raw.removePrefix("Gleis")
+        raw.startsWith("Steig ") -> stringResource(R.string.stop_platform) + raw.removePrefix("Steig")
+        else -> raw
+    }
     Text(
         label,
         fontSize = 13.sp,
@@ -1325,7 +1356,7 @@ internal fun DeparturePlatformLabel(platform: String?, stopId: String, stopName:
 @Composable
 internal fun BookingRequiredBadge() {
     Text(
-        "Anmeldung / Rufbus",
+        stringResource(R.string.status_on_demand),
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.SemiBold,
@@ -1391,7 +1422,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Zurück", tint = Paper)
                     }
                 }
-                Text("Einstellungen", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
+                Text(stringResource(R.string.nav_settings), fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
                 Surface(shape = RoundedCornerShape(10.dp), color = Well) {
                     Text("v${BuildConfig.VERSION_NAME}", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
@@ -1583,7 +1614,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
             }
         }
         item {
-            SettingsGroup("App & Erweitert") {
+            SettingsGroup(stringResource(R.string.settings_advanced)) {
                 val gtfsMeta by (context.applicationContext as de.luca.mitfahrt.MitfahrtApplication)
                     .localGtfs.metadata.collectAsStateWithLifecycle()
                 val gtfsBadge = when {
@@ -1593,7 +1624,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                 }
                 SettingsLink(
                     icon = Icons.Outlined.FolderOpen,
-                    title = "Lokaler Fahrplan (GTFS)",
+                    title = stringResource(R.string.settings_gtfs),
                     hint = gtfsMeta?.let { "${it.sourceDisplayName} · ${it.stopCount} Halte" } ?: "GTFS-ZIP lokal importieren (offline)",
                     badge = gtfsBadge,
                     onClick = { onOpenModule("gtfs") }
@@ -1601,7 +1632,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                 SettingsDivider()
                 SettingsLink(
                     icon = Icons.Outlined.Public,
-                    title = "Betriebsgebiet & Datenquellen",
+                    title = stringResource(R.string.settings_sources),
                     hint = "${quick.regionProfile().displayName} · VRR ${if (quick.vrrEnabled()) "an" else "aus"}",
                     badge = quick.regionProfile().cityLabel,
                     onClick = onCustomize
@@ -1609,7 +1640,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                 SettingsDivider()
                 SettingsLink(
                     icon = Icons.Outlined.Tune,
-                    title = "Alle Einstellungen und Profile",
+                    title = stringResource(R.string.settings_all),
                     hint = "Zeitpläne, Karte, Hinweise, Berichte, Datenschutz",
                     badge = "Alle",
                     onClick = onCustomize
@@ -1831,7 +1862,7 @@ internal fun ReportsPage(state: ReportsState, journeys: List<de.luca.mitfahrt.re
     onDeleteRide: (Ride) -> Unit, onSave: (String) -> Unit, onOpenModule: (String) -> Unit) {
     var confirmDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp)) {
-        item { Header("Fahrten", "", Icons.Outlined.Description) }
+        item { Header(stringResource(R.string.nav_trips), "", Icons.Outlined.Description) }
         if (journeys.isEmpty() && state.entries.isEmpty()) item {
             EmptyState("Noch keine Berichte", "Wenn du eine Verbindung begleitest, entsteht hier ihr Bericht.")
         }
@@ -1930,7 +1961,7 @@ internal fun BoardingControls(ride: Ride, boarding: BoardingState?, detecting: B
             Text("Dein Handy bewegt sich nicht mehr mit dem Bus.", color = Soft, fontSize = 14.sp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = onStillOnBoard, shape = ControlShape, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("Noch im Bus") }
-                Button(onClick = onEnd, shape = ControlShape, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("Fahrt beenden") }
+                Button(onClick = onEnd, shape = ControlShape, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(stringResource(R.string.end_ride)) }
             }
         } else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(listOfNotNull("Im Bus", ride.boardedAt?.let { "seit ${clockTime(it)}" },
@@ -2014,7 +2045,7 @@ private fun ActiveRideBar(
         !ride.boarded -> liveAt?.takeIf { it.isAfter(now) }?.let { at ->
             val minutes = minutesLabel(at, now)
             "${if (ride.boardingTime().isArrival) "kommt" else "fährt"} ${if (minutes == "jetzt") minutes else "in $minutes"}"
-        } ?: resolved?.time?.plannedAt?.let { "Fahrplan ${clockTime(it)}" } ?: "Keine Live-Zeit"
+        } ?: resolved?.time?.plannedAt?.let { "Fahrplan ${clockTime(it)}" } ?: stringResource(R.string.no_live)
         else -> "bis ${shortName(ride.displayTarget().name)}" +
             (liveAt?.let { " · ${minutesUntil(it, now)} Min" } ?: "")
     }

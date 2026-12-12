@@ -1,6 +1,9 @@
 package de.luca.mitfahrt.ui
 
+import de.luca.mitfahrt.R
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,8 +38,8 @@ import java.time.Instant
 @Composable
 private fun ScreenHeader(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Zurück") }
-        Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.accessibility_navigate_back)) }
+        Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.semantics { heading() })
     }
 }
@@ -70,19 +73,19 @@ internal fun StationPlatformsScreen(stopId: String, onBack: () -> Unit) {
     val shown = result?.platforms.orEmpty().filter { (it.kind == PlatformKind.RAIL) == rail }
     Surface(Modifier.fillMaxSize(), color = Ink) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            ScreenHeader(listOfNotNull("Steige", result?.stopName?.takeIf(String::isNotBlank)).joinToString(" · "), onBack)
+            ScreenHeader(listOfNotNull(stringResource(R.string.platforms), result?.stopName?.takeIf(String::isNotBlank)).joinToString(" · "), onBack)
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = !rail, onClick = { rail = false; selected = null }, label = { Text("Bus") }, modifier = Modifier.heightIn(min = 48.dp))
-                        FilterChip(selected = rail, onClick = { rail = true; selected = null }, label = { Text("Bahn") }, modifier = Modifier.heightIn(min = 48.dp))
+                        FilterChip(selected = rail, onClick = { rail = true; selected = null }, label = { Text(stringResource(R.string.rail)) }, modifier = Modifier.heightIn(min = 48.dp))
                     }
                 }
                 if (loading) item { AppLinearProgressIndicator(Modifier.fillMaxWidth()) }
                 error?.let { message -> item {
                     Text(message, color = Amber, fontSize = 14.sp)
-                    TextButton(onClick = { request++ }) { Text("Erneut versuchen") }
+                    TextButton(onClick = { request++ }) { Text(stringResource(R.string.action_retry)) }
                 } }
                 val pins = shown.mapNotNull { platform -> platform.point?.let {
                     MapPin(it, (if (rail) "Gleis " else "Steig ") + platform.name, if (platform.id == selected) PinKind.BOARD else PinKind.STOP, platform.id)
@@ -98,23 +101,39 @@ internal fun StationPlatformsScreen(stopId: String, onBack: () -> Unit) {
                     Text("In den nächsten Abfahrten kommt hier kein ${if (rail) "Gleis" else "Bussteig"} vor.", color = Soft)
                 }
                 items(shown, key = { it.id }) { platform ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { selected = platform.id }.padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(platform.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.widthIn(min = 44.dp),
-                            color = if (platform.id == selected) Lime else Paper)
-                        Column(Modifier.weight(1f)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { platform.lines.take(5).forEach { LineSign(it) } }
-                            if (platform.directions.isNotEmpty()) Text(platform.directions.joinToString(", "), color = Soft, fontSize = 13.sp,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (platform.point == null) Text("Ohne Positionsangabe", color = Soft, fontSize = 12.sp)
-                        }
-                        platform.nextDeparture?.let { Text(clockTime(it), fontSize = 15.sp) }
-                    }
+                    PlatformRow(platform, platform.id == selected) { selected = platform.id }
                 }
             }
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PlatformRow(platform: PlatformInfo, selected: Boolean, onSelect: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val kind = stringResource(if (platform.kind == PlatformKind.RAIL) R.string.stop_track else R.string.stop_platform)
+    Surface(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(selected, onClick = onSelect),
+        shape = MaterialTheme.shapes.large,
+        color = if (selected) colors.surfaceContainerHigh else colors.surfaceContainerLow,
+        border = if (selected) androidx.compose.foundation.BorderStroke(2.dp, colors.primary) else null
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("$kind ${platform.name}", style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f).semantics { heading() })
+                platform.nextDeparture?.let { Text(clockTime(it), style = BoardTime) }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                platform.lines.forEach { LineSign(it) }
+            }
+            if (platform.directions.isNotEmpty()) Text(platform.directions.joinToString(", "), style = MaterialTheme.typography.bodyMedium)
+            if (platform.point == null) Text(stringResource(R.string.no_position), color = Soft, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
 
 /** Search NEW lines by number or stop, pick a direction, see its stops and, if verified, its course. */
 @Composable
@@ -183,10 +202,10 @@ internal fun NetworkPlanScreen(onBack: () -> Unit, onStop: (Stop) -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (line == null) item {
                     OutlinedTextField(value = query, onValueChange = { query = it.take(40) }, singleLine = true,
-                        label = { Text("Linie oder Haltestelle") }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                        label = { Text(stringResource(R.string.line_or_stop)) }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { search() }),
                         modifier = Modifier.fillMaxWidth())
-                    TextButton(onClick = { search() }, enabled = query.isNotBlank() && !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Suchen") }
+                    TextButton(onClick = { search() }, enabled = query.isNotBlank() && !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_search)) }
                 }
                 if (busy) item { AppLinearProgressIndicator(Modifier.fillMaxWidth()) }
                 error?.let { item { Text(it, color = Amber, fontSize = 14.sp) } }

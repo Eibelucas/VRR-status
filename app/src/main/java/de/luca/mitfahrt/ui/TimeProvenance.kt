@@ -22,7 +22,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import de.luca.mitfahrt.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -53,11 +57,15 @@ data class TimeProvenance(
     val observedAt: Instant?,
     val cancelled: Boolean = false,
     /** Optional phone-arrival stamp for Wear OS ("Vom Handy: HH:mm"). */
-    val phoneArrivedAt: Instant? = null
+    val phoneArrivedAt: Instant? = null,
+    val estimated: Boolean = false,
+    val stale: Boolean = false
 ) {
     /** Short badge shown next to the time: Live / Geschätzt / Fahrplan / Veraltet / Ausfall. */
     fun badge(now: Instant): String = when {
         cancelled -> "Ausfall"
+        estimated -> "Geschätzt"
+        stale -> "Veraltet"
         isLive(now) -> "Live"
         observedAt != null && displayed != null && planned != null && displayed != planned && !isFresh(now) -> "Veraltet"
         displayed != null && planned != null && displayed != planned -> "Geschätzt"
@@ -65,7 +73,7 @@ data class TimeProvenance(
     }
 
     fun isLive(now: Instant): Boolean =
-        !cancelled && observedAt != null && displayed != null &&
+        !estimated && !stale && !cancelled && observedAt != null && displayed != null &&
             now.epochSecond - observedAt.epochSecond in -30..120
 
     fun isFresh(now: Instant): Boolean = isLive(now)
@@ -92,11 +100,12 @@ data class TimeProvenance(
             val sourceName = departure.operator.ifBlank { "Datenquelle" }
             return TimeProvenance(
                 planned = departure.planned,
-                displayed = live ?: departure.effective,
+                displayed = live ?: departure.planned,
                 basis = basis,
                 sourceName = sourceName,
                 sourceId = departure.lineId.ifBlank { departure.tripCode },
-                observedAt = departure.observedAt,
+                observedAt = departure.observedAt.takeIf { departure.estimated != null },
+                stale = departure.estimated != null && live == null,
                 cancelled = departure.cancelled
             )
         }
@@ -137,20 +146,29 @@ data class TimeProvenance(
 @Composable
 internal fun ProvenanceBadge(provenance: TimeProvenance, now: Instant, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
-    val badge = provenance.badge(now)
+    val status = provenance.badge(now)
+    val badge = when (status) {
+        "Ausfall" -> stringResource(R.string.status_cancelled)
+        "Veraltet" -> stringResource(R.string.status_stale)
+        "Geschätzt" -> stringResource(R.string.time_estimated)
+        "Live" -> stringResource(R.string.nav_live)
+        else -> stringResource(R.string.nav_schedule)
+    }
+    val description = stringResource(R.string.time_source_hint, badge)
     Text(
         badge,
         style = MaterialTheme.typography.labelSmall,
-        color = if (badge == "Ausfall" || badge == "Veraltet") Amber else Lime,
-        modifier = modifier.heightIn(min = 48.dp)
-            .clickable(role = Role.Button, onClickLabel = "Woher kommt diese Zeit?") { open = true }
-            .padding(horizontal = 4.dp, vertical = 6.dp)
+        color = if (status == "Ausfall" || status == "Veraltet") Amber else Lime,
+        modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.time_source_title)) { open = true }
+            .wrapContentHeight().padding(horizontal = 4.dp, vertical = 6.dp)
             .semantics {
-                contentDescription = "Zeitquelle: $badge. Antippen für Details."
+                contentDescription = description
                 stateDescription = badge
             }
     )
-    if (open) TimeProvenanceSheet(provenance, now) { open = false }
+    if (open && reduceMotion) TimeProvenanceDialog(provenance, now) { open = false }
+    else if (open) TimeProvenanceSheet(provenance, now) { open = false }
 }
 
 /** Bottom sheet (phone) explaining one displayed time in plain words. */
@@ -158,8 +176,8 @@ internal fun ProvenanceBadge(provenance: TimeProvenance, now: Instant, modifier:
 @Composable
 internal fun TimeProvenanceSheet(provenance: TimeProvenance, now: Instant, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel) {
-        ProvenanceBody(provenance, now, Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-        TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End).padding(16.dp)) { Text("Schließen") }
+        ProvenanceBody(provenance, now, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp))
+        TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End).padding(16.dp)) { Text(stringResource(R.string.close_sheet)) }
     }
 }
 
@@ -168,9 +186,9 @@ internal fun TimeProvenanceSheet(provenance: TimeProvenance, now: Instant, onDis
 internal fun TimeProvenanceDialog(provenance: TimeProvenance, now: Instant, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Woher kommt diese Zeit?") },
+        title = { Text(stringResource(R.string.time_source_title), modifier = Modifier.semantics { heading() }) },
         text = { ProvenanceBody(provenance, now, Modifier.verticalScroll(rememberScrollState()), showHeading = false) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Schließen") } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close_sheet)) } }
     )
 }
 
@@ -178,29 +196,45 @@ internal fun TimeProvenanceDialog(provenance: TimeProvenance, now: Instant, onDi
 private fun ProvenanceBody(provenance: TimeProvenance, now: Instant, modifier: Modifier = Modifier, showHeading: Boolean = true) {
     val age = provenance.ageSeconds(now)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (showHeading) Text("Woher kommt diese Zeit?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        ProvenanceRow("Geplante Zeit (Fahrplan)", clockTime(provenance.planned))
-        ProvenanceRow("Angezeigte Zeit", clockTime(provenance.displayed))
-        ProvenanceRow("Basis", provenance.basis)
-        ProvenanceRow("Datenquelle", listOf(provenance.sourceName, provenance.sourceId).filter { it.isNotBlank() }.distinct().joinToString(" · "))
-        ProvenanceRow(
-            "Datenalter",
-            provenance.observedAt?.let { "${clockTime(it)} Uhr · ${TimeProvenance.ageLabel(age)}" } ?: "Keine Live-Beobachtung"
-        )
-        ProvenanceRow("Gültigkeit", provenance.validityLabel(now))
-        if (provenance.badge(now) == "Ausfall") {
-            Text("Ausfall — bitte eine andere Fahrt wählen.", color = Amber, fontWeight = FontWeight.SemiBold)
+        if (showHeading) Text(stringResource(R.string.time_source_title), modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        ProvenanceRow(stringResource(R.string.time_planned), clockTime(provenance.planned))
+        ProvenanceRow(stringResource(R.string.time_displayed), clockTime(provenance.displayed))
+        val basis = when {
+            provenance.cancelled -> stringResource(R.string.status_cancelled)
+            provenance.estimated -> stringResource(R.string.time_position)
+            provenance.stale -> stringResource(R.string.time_old)
+            provenance.isLive(now) -> stringResource(R.string.time_live)
+            provenance.basis == "Fahrplan" -> stringResource(R.string.nav_schedule)
+            else -> provenance.basis
         }
+        ProvenanceRow(stringResource(R.string.time_basis), basis)
+        val provider = listOf(provenance.sourceName, provenance.sourceId).filter { it.isNotBlank() }.distinct()
+        ProvenanceRow(stringResource(R.string.time_provider), provider.joinToString(" · ").ifEmpty { "–" })
+        val ageText = when {
+            age == null -> stringResource(R.string.time_none)
+            age < 5 -> stringResource(R.string.time_recent)
+            age < 60 -> stringResource(R.string.time_seconds, age)
+            else -> stringResource(R.string.time_minutes, age / 60)
+        }
+        ProvenanceRow(stringResource(R.string.time_age), listOfNotNull(provenance.observedAt?.let { clockTime(it) }, ageText).joinToString(" · "))
+        ProvenanceRow(stringResource(R.string.time_valid), stringResource(when {
+            provenance.cancelled -> R.string.time_cancel
+            provenance.estimated -> R.string.time_estimated
+            provenance.isLive(now) -> R.string.time_fresh
+            provenance.stale || provenance.observedAt != null -> R.string.time_fallback
+            else -> R.string.time_static
+        }))
+        if (provenance.cancelled) Text(stringResource(R.string.time_another), color = Amber, fontWeight = FontWeight.SemiBold)
         provenance.phoneArrivedAt?.let { arrived ->
-            ProvenanceRow("Zuletzt vom Handy erhalten", "Vom Handy: ${clockTime(arrived)} Uhr")
+            ProvenanceRow(stringResource(R.string.time_phone), stringResource(R.string.time_phone_value, clockTime(arrived)))
         }
     }
 }
 
 @Composable
 private fun ProvenanceRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        Text(label, color = Soft, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).padding(end = 12.dp))
+    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+        Text(label, color = Soft, style = MaterialTheme.typography.bodySmall)
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -208,7 +242,7 @@ private fun ProvenanceRow(label: String, value: String) {
 /** Convenience for departure rows: builds provenance from a [Departure] without a badge composable. */
 @Composable
 internal fun rememberDepartureProvenance(departure: Departure, now: Instant): TimeProvenance =
-    remember(departure.key, departure.observedAt, departure.estimated) {
+    remember(departure, departure.liveEstimate(now)) {
         TimeProvenance.fromDeparture(departure, now)
     }
 

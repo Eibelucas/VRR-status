@@ -19,7 +19,7 @@ import java.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], application = Application::class)
+@Config(qualifiers = "de", sdk = [36], application = Application::class)
 class Roadmap4UiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 

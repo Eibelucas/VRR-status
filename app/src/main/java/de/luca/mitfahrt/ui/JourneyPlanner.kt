@@ -1,5 +1,7 @@
 package de.luca.mitfahrt.ui
 
+import de.luca.mitfahrt.R
+import androidx.compose.ui.res.stringResource
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
@@ -53,27 +55,27 @@ import java.util.Locale
 
 private val zone = ZoneId.of("Europe/Berlin")
 
-/** "Wohin?" at the top of the start page. */
+/** Destination search at the top of the start page. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WhereToCard(form: PlannerForm, saved: List<SavedPlace>, onOrigin: () -> Unit, onDestination: () -> Unit,
     onSwap: () -> Unit, onSaved: (TripPlace) -> Unit) {
-    AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
+    AppCard(shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PlaceLine("Von", form.origin, "Start wählen", Icons.Outlined.TripOrigin, onOrigin)
-                    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(ControlShape).background(Ink)
-                        .clickable(role = Role.Button, onClickLabel = "Ziel suchen", onClick = onDestination).padding(horizontal = 16.dp, vertical = 12.dp),
+                    PlaceLine(stringResource(R.string.origin_label), form.origin, stringResource(R.string.select_origin), Icons.Outlined.TripOrigin, onOrigin)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.primaryContainer)
+                        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.choose_dest), onClick = onDestination).padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Search, null, tint = Paper)
+                        Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                         Spacer(Modifier.width(12.dp))
-                        Text(form.destination?.let(::placeTitle) ?: "Wohin?", fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                            color = if (form.destination == null) Soft else Paper, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(form.destination?.let { localizedPlaceTitle(it) } ?: stringResource(R.string.where_to), fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 IconButton(onClick = onSwap, enabled = form.origin != null || form.destination != null, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.SwapVert, "Start und Ziel tauschen", tint = Paper)
+                    Icon(Icons.Outlined.SwapVert, stringResource(R.string.swap_direction), tint = Paper)
                 }
             }
             if (saved.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -90,15 +92,18 @@ fun WhereToCard(form: PlannerForm, saved: List<SavedPlace>, onOrigin: () -> Unit
 @Composable
 private fun PlaceLine(label: String, place: TripPlace?, empty: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
-        .clickable(role = Role.Button, onClickLabel = "$label ändern", onClick = onClick).padding(horizontal = 4.dp),
+        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.change_place, label), onClick = onClick).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(if (place?.isMyLocation == true) Icons.Outlined.MyLocation else icon, null, tint = Soft, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(10.dp))
-        Text(label, color = Soft, fontSize = 13.sp, modifier = Modifier.width(44.dp))
-        Text(place?.let(::placeTitle) ?: empty, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = if (place == null) Soft else Paper,
+        Text(label, color = Soft, fontSize = 13.sp, maxLines = 1, modifier = Modifier.widthIn(min = 44.dp).padding(end = 8.dp))
+        Text(place?.let { localizedPlaceTitle(it) } ?: empty, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = if (place == null) Soft else Paper,
             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
 }
+
+@Composable
+private fun localizedPlaceTitle(place: TripPlace) = if (place.isMyLocation) stringResource(R.string.my_location) else placeTitle(place)
 
 internal fun placeTitle(place: TripPlace): String = if (place.isMyLocation) "Mein Standort" else shortName(place.name)
 
@@ -184,17 +189,17 @@ private fun PlannerFormCard(form: PlannerForm, onField: (PlaceField) -> Unit, on
     AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                PlaceLine("Von", form.origin, "Start wählen", Icons.Outlined.TripOrigin) { onField(PlaceField.ORIGIN) }
+                PlaceLine(stringResource(R.string.origin_label), form.origin, stringResource(R.string.select_origin), Icons.Outlined.TripOrigin) { onField(PlaceField.ORIGIN) }
                 if (form.via != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { PlaceLine("Über", form.via, "", Icons.Outlined.Route) { onField(PlaceField.VIA) } }
-                    IconButton(onClick = onRemoveVia, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Close, "Zwischenhalt entfernen", tint = Soft) }
+                    Box(Modifier.weight(1f)) { PlaceLine(stringResource(R.string.via_label), form.via, "", Icons.Outlined.Route) { onField(PlaceField.VIA) } }
+                    IconButton(onClick = onRemoveVia, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Close, stringResource(R.string.remove_via), tint = Soft) }
                 }
-                PlaceLine("Nach", form.destination, "Wohin?", Icons.Outlined.LocationOn) { onField(PlaceField.DESTINATION) }
+                PlaceLine(stringResource(R.string.destination_label), form.destination, stringResource(R.string.where_to), Icons.Outlined.LocationOn) { onField(PlaceField.DESTINATION) }
                 if (form.via == null) TextButton(onClick = { onField(PlaceField.VIA) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Zwischenhalt")
+                    Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.add_via))
                 }
             }
-            IconButton(onClick = onSwap, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.SwapVert, "Start und Ziel tauschen", tint = Paper) }
+            IconButton(onClick = onSwap, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.SwapVert, stringResource(R.string.swap_direction), tint = Paper) }
         }
     }
 }
@@ -211,17 +216,17 @@ private fun TimeRow(form: PlannerForm, now: Instant, onTime: (TripTimeMode, Inst
         }, start.year, start.monthValue - 1, start.dayOfMonth).apply { datePicker.minDate = now.minusSeconds(86_400L * 30).toEpochMilli() }.show()
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(selected = form.mode == TripTimeMode.NOW, onClick = { onTime(TripTimeMode.NOW, null) }, label = { Text("Jetzt") },
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = form.mode == TripTimeMode.NOW, onClick = { onTime(TripTimeMode.NOW, null) }, label = { Text(stringResource(R.string.time_now)) },
                 modifier = Modifier.heightIn(min = 48.dp))
-            FilterChip(selected = form.mode == TripTimeMode.DEPART, onClick = { pick(TripTimeMode.DEPART) }, label = { Text("Abfahrt") },
+            FilterChip(selected = form.mode == TripTimeMode.DEPART, onClick = { pick(TripTimeMode.DEPART) }, label = { Text(stringResource(R.string.departure_label)) },
                 modifier = Modifier.heightIn(min = 48.dp))
-            FilterChip(selected = form.mode == TripTimeMode.ARRIVE, onClick = { pick(TripTimeMode.ARRIVE) }, label = { Text("Ankunft") },
+            FilterChip(selected = form.mode == TripTimeMode.ARRIVE, onClick = { pick(TripTimeMode.ARRIVE) }, label = { Text(stringResource(R.string.arrival_label)) },
                 modifier = Modifier.heightIn(min = 48.dp))
         }
         if (form.mode != TripTimeMode.NOW && form.at != null) TextButton(onClick = { pick(form.mode) }, modifier = Modifier.heightIn(min = 48.dp)) {
             Icon(Icons.Outlined.Schedule, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-            Text("${if (form.mode == TripTimeMode.ARRIVE) "Ankunft bis" else "Abfahrt ab"} ${dateTimeLabel(form.at, now)}")
+            Text("${if (form.mode == TripTimeMode.ARRIVE) stringResource(R.string.arrive_by) else stringResource(R.string.depart_from)} ${dateTimeLabel(form.at, now)}")
         }
     }
 }
