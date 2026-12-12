@@ -167,6 +167,20 @@ class WidgetPresenterTest {
         assertEquals(WidgetAction.Open(WidgetKind.ACTIVE, null, "map"), model.mapAction)
     }
 
+    @Test fun activeBoardingUsesTheOriginalObservationForExpiryAndRejectsUndatedPredictions() {
+        val tracked = ride(estimate = false, fetchedAgo = 5)
+        fun model(observed: Instant?) = WidgetPresenter.present(activeConfig, WidgetSnapshot(), now,
+            active = ActiveRideInput(tracked.copy(departure = tracked.departure.copy(
+                estimated = now.plusSeconds(420), observedAt = observed)), true, false))
+        val fresh = model(now.minusSeconds(80))
+        assertEquals(TimeKind.LIVE, fresh.rows.first().timeKind)
+        assertEquals(now.plusSeconds(41), fresh.nextRenderAt)
+        val old = model(now.minusSeconds(840))
+        assertEquals(TimeKind.PROGNOSIS, old.rows.first().timeKind)
+        assertEquals(now.plusSeconds(61), old.nextRenderAt)
+        assertEquals(TimeKind.SCHEDULE, model(null).rows.first().timeKind)
+    }
+
     @Test fun `failed tracking refresh never shows a countdown`() {
         val model = WidgetPresenter.present(activeConfig, WidgetSnapshot(), now, active = ActiveRideInput(ride(), true, true))
         assertEquals(WidgetStatus.ERROR, model.status)

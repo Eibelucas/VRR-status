@@ -41,13 +41,17 @@ internal object WidgetRenderer {
 
     private fun views(context: Context, widgetId: Int, config: WidgetConfig?, model: WidgetModel,
                       widthDp: Int, heightDp: Int): RemoteViews {
+        val settings = WidgetDefaults.settings(context)
+        val resources = de.luca.mitfahrt.data.AppLocale.resources(context, settings.string("app_language"))
         val kind = config?.kind ?: WidgetKind.STOP
         val spec = WidgetSizing.spec(widthDp, heightDp, config?.info ?: InfoLevel.NORMAL, kind, config?.rowCount ?: 3)
         val theme = (config?.theme ?: ThemeMode.SYSTEM).let { if (it == ThemeMode.SYSTEM)
-            ThemeMode.fromKey(WidgetDefaults.settings(context).string("theme", "system")) else it }
+            ThemeMode.fromKey(settings.string("theme", "system")) else it }
         val paint = Painter(theme, systemDark(context), config?.accent ?: WidgetAccent.BERRY)
         val views = RemoteViews(context.packageName, R.layout.mitfahrt_widget_root)
 
+        views.setContentDescription(R.id.mitfahrt_widget_refresh, resources.getString(R.string.mitfahrt_widget_refresh))
+        views.setContentDescription(R.id.mitfahrt_widget_map, resources.getString(R.string.mitfahrt_widget_open_map))
         paint.color(views, R.id.mitfahrt_widget_background, "setColorFilter") { it.background }
         views.setInt(R.id.mitfahrt_widget_background, "setImageAlpha", WidgetPalette.alpha(config?.opacity ?: 100))
 
@@ -94,7 +98,7 @@ internal object WidgetRenderer {
         views.removeAllViews(R.id.mitfahrt_widget_rows)
         val rows = model.rows.take(spec.rows)
         rows.forEachIndexed { index, row ->
-            views.addView(R.id.mitfahrt_widget_rows, row(context, widgetId, index, row, spec, paint))
+            views.addView(R.id.mitfahrt_widget_rows, row(context, widgetId, index, row, spec, paint, resources))
         }
         val message = model.message?.takeIf { rows.isEmpty() }
         if (message != null) {
@@ -106,7 +110,7 @@ internal object WidgetRenderer {
     }
 
     private fun row(context: Context, widgetId: Int, index: Int, row: WidgetRow, spec: WidgetLayoutSpec,
-                    paint: Painter): RemoteViews {
+                    paint: Painter, resources: android.content.res.Resources): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.mitfahrt_widget_row)
         if (row.badge.isNullOrBlank()) {
             views.setViewVisibility(R.id.mitfahrt_widget_row_badge, View.INVISIBLE)
@@ -137,7 +141,7 @@ internal object WidgetRenderer {
                 val ageMillis = (Instant.now().toEpochMilli() - source.toEpochMilli()).coerceIn(0, 365L * 86_400_000)
                 val label = row.timeLabel.replace("%", "%%")
                 views.setChronometer(R.id.mitfahrt_widget_row_label, SystemClock.elapsedRealtime() - ageMillis,
-                    "$label · vor %s", true)
+                    resources.getString(R.string.widget_age_format, label), true)
             } else {
                 views.setChronometer(R.id.mitfahrt_widget_row_label, SystemClock.elapsedRealtime(), null, false)
                 views.setTextViewText(R.id.mitfahrt_widget_row_label, row.timeLabel)

@@ -125,7 +125,7 @@ internal class WidgetRepository(
             }
             WidgetKind.SMART_ROUTE -> {
                 val plan = selectSmartRoute(now, flippedRouteId) ?: return WidgetSnapshot(
-                    fetchedAt = now, smartEmptyReason = "Heute keine geplante Fahrt"
+                    fetchedAt = now, smartEmptyReason = "no_plan"
                 )
                 offlineForPlan(plan, now, failure)
             }
@@ -190,7 +190,7 @@ internal class WidgetRepository(
         val plan = selectSmartRoute(now, flippedRouteId) ?: return WidgetSnapshot(
             fetchedAt = now,
             departures = emptyList(),
-            smartEmptyReason = "Heute keine geplante Fahrt"
+            smartEmptyReason = "no_plan"
         )
         return fetchPlan(plan, previous, now)
     }

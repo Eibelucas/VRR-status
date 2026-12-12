@@ -41,6 +41,10 @@ data class ActiveRideInput(
 object WidgetPresenter {
     private val zone = ZoneId.of("Europe/Berlin")
 
+    // Scheduling and pure JVM tests can also compute a model without an Android context.
+    private fun Resources?.word(id: Int, fallback: String, vararg args: Any): String =
+        this?.getString(id, *args) ?: String.format(java.util.Locale.GERMAN, fallback, *args)
+
     fun present(
         config: WidgetConfig?, snapshot: WidgetSnapshot, now: Instant,
         loading: Boolean = false, active: ActiveRideInput? = null, resources: Resources? = null
@@ -50,10 +54,10 @@ object WidgetPresenter {
             message = (resources?.getString(R.string.widget_tap) ?: "Tippen zum Einrichten"), open = WidgetAction.Configure)
         if (config.needsTarget && snapshot.targetMissing) return WidgetModel(
             title = shortName(config.targetName), status = WidgetStatus.TARGET_MISSING,
-            statusLine = if (config.kind == WidgetKind.ROUTE) "Route nicht mehr vorhanden" else "Haltestelle nicht gefunden",
-            message = "Tippen, um neu zu wählen", open = WidgetAction.Configure)
+            statusLine = if (config.kind == WidgetKind.ROUTE) resources.word(R.string.widget_missing_route, "Route nicht mehr vorhanden") else resources.word(R.string.widget_missing_stop, "Haltestelle nicht gefunden"),
+            message = resources.word(R.string.widget_choose_again, "Tippen, um neu zu wählen"), open = WidgetAction.Configure)
         return if (config.kind == WidgetKind.ACTIVE)
-            activeRide(config, snapshot, active ?: ActiveRideInput(null, false, false), now, loading)
+            activeRide(config, snapshot, active ?: ActiveRideInput(null, false, false), now, loading, resources)
         else board(config, snapshot, now, loading, resources)
     }
 
@@ -100,19 +104,22 @@ object WidgetPresenter {
             snapshot.failure == FetchFailure.SOURCE_DISABLED -> (resources?.getString(R.string.widget_vrr_missing) ?: "VRR ist ausgeschaltet · lokaler Fahrplan nicht vorhanden")
             status == WidgetStatus.OFFLINE -> (resources?.getString(R.string.widget_offline_retry) ?: "Offline – später aktualisieren")
             status == WidgetStatus.ERROR -> (resources?.getString(R.string.widget_error) ?: "Daten gerade nicht verfügbar")
-            config.kind == WidgetKind.SMART_ROUTE && snapshot.smartEmptyReason != null -> snapshot.smartEmptyReason
+            config.kind == WidgetKind.SMART_ROUTE && snapshot.smartEmptyReason != null -> when (snapshot.smartEmptyReason) {
+                "Heute keine geplante Fahrt", "no_plan" -> resources.word(R.string.widget_no_plan, "Heute keine geplante Fahrt")
+                else -> snapshot.smartEmptyReason
+            }
             status == WidgetStatus.STALE -> (resources?.getString(R.string.widget_refresh) ?: "Zum Laden aktualisieren")
-            config.kind == WidgetKind.ROUTE || config.kind == WidgetKind.SMART_ROUTE -> "Keine passende Abfahrt in der nächsten Stunde"
+            config.kind == WidgetKind.ROUTE || config.kind == WidgetKind.SMART_ROUTE -> resources.word(R.string.widget_empty_route, "Keine passende Abfahrt in der nächsten Stunde")
             else -> (resources?.getString(R.string.widget_no_deps) ?: "Gerade keine Abfahrten")
         }
         val title = if (config.kind == WidgetKind.SMART_ROUTE) {
-            snapshot.resolvedRouteName?.takeIf { it.isNotBlank() }?.let(::shortName) ?: "Nächste Route"
+            snapshot.resolvedRouteName?.takeIf { it.isNotBlank() }?.let(::shortName) ?: resources.word(R.string.widget_next_route, "Nächste Route")
         } else {
             shortName(config.targetName)
         }
         return WidgetModel(
             title = title, status = status,
-            statusLine = joinStatus(label, fetchedAt, now), rows = rows, message = message,
+            statusLine = joinStatus(label, fetchedAt, now, resources), rows = rows, message = message,
             open = open, nextRenderAt = nextBoardRender(snapshot, now))
     }
 
@@ -143,29 +150,51 @@ object WidgetPresenter {
             trustedEstimate != null -> { time = clockTime(trustedEstimate); label = (resources?.getString(R.string.widget_old_prediction) ?: "Ältere Prognose") + delayText; kind = TimeKind.PROGNOSIS }
             else -> { time = clockTime(departure.planned); label = (resources?.getString(R.string.widget_schedule) ?: "Plan"); kind = TimeKind.SCHEDULE }
         }
-        val baseDestination = shortName(departure.destination).ifBlank { "Ziel unbekannt" }
-        val formattedPlatform = PlatformHubHelper.formatPlatform(departure.platform)
-        val hubProminent = formattedPlatform != null && PlatformHubHelper.isMultiPlatformHub(departure.stopId, departure.stopName)
+        val baseDestination = shortName(departure.destination).ifBlank { resources.word(R.string.widget_unknown_dest, "Ziel unbekannt") }
+        val formattedPlatform = PlatformHubHelper.departurePlatformLabel(
+            departure.platform, departure.stopId, departure.stopName, departure.platformCount
+        )?.let { label ->
+            when {
+                label == "Steig nicht angegeben" -> resources?.getString(R.string.missing_platform) ?: label
+                label.startsWith("Gleis ") -> (resources?.getString(R.string.stop_track) ?: "Gleis") + label.removePrefix("Gleis")
+                label.startsWith("Steig ") -> (resources?.getString(R.string.stop_platform) ?: "Steig") + label.removePrefix("Steig")
+                else -> label
+            }
+        }
+        val hubProminent = formattedPlatform != null && (departure.platformCount > 2 || PlatformHubHelper.isMultiPlatformHub(departure.stopId, departure.stopName))
         val title = if (hubProminent && info != InfoLevel.DETAILED) "$formattedPlatform · $baseDestination" else baseDestination
         val leaveChip = if (walkMinutes != null && !departure.cancelled) {
             LeaveCountdown.compute(reference, false, now, walkMinutes, bufferMinutes)
                 ?.takeIf { it.state != ReachabilityState.DEPARTED }
-                ?.shortChip()?.takeIf { it.isNotBlank() }
+                ?.let { guidance ->
+                    val minutes = kotlin.math.ceil(guidance.secondsUntilLeave / 60.0).toInt()
+                    when (guidance.state) {
+                        ReachabilityState.TOO_LATE -> resources.word(R.string.widget_late, "Zu spät")
+                        ReachabilityState.TIGHT -> resources.word(R.string.widget_tight, "Knapp")
+                        ReachabilityState.POSSIBLE -> if (minutes <= 0) resources.word(R.string.widget_go, "Jetzt los")
+                            else resources.word(R.string.widget_leave, "Los %d Min", minutes)
+                        else -> null
+                    }
+                }
         } else null
         val detail = if (info != InfoLevel.DETAILED) null else listOfNotNull(
             formattedPlatform,
             leaveChip,
-            if (kind == TimeKind.LIVE || kind == TimeKind.PROGNOSIS) "Plan ${clockTime(departure.planned)}" else null,
+            if (kind == TimeKind.LIVE || kind == TimeKind.PROGNOSIS) resources.word(R.string.widget_plan_time, "Plan %s", clockTime(departure.planned)) else null,
             departure.notices.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
         ).joinToString(" · ").ifBlank { null }
-        val spoken = when (kind) {
-            TimeKind.CANCELLED -> "fällt aus, geplant ${clockTime(departure.planned)}"
-            TimeKind.LIVE -> "Prognose ${clockTime(live)}"
-            TimeKind.PROGNOSIS -> "Prognose ${clockTime(trustedEstimate)}"
-            TimeKind.SCHEDULE -> "laut Fahrplan ${clockTime(departure.planned)}"
-        }
+        val prefix = resources.word(R.string.widget_line_dir, "Linie %s nach %s", departure.line, baseDestination)
+        val spoken = listOfNotNull(prefix, formattedPlatform, spokenTime(resources, kind, time),
+            leaveChip, departure.notices.firstOrNull()?.takeIf { info == InfoLevel.DETAILED && it.isNotBlank() })
         return WidgetRow(departure.line.ifBlank { "?" }, title, time, label, kind, detail,
-            "Linie ${departure.line} nach $baseDestination, $spoken", action, departure.observedAt)
+            spoken.joinToString(", "), action, departure.observedAt)
+    }
+
+    private fun spokenTime(resources: Resources?, kind: TimeKind, time: String): String = when (kind) {
+        TimeKind.CANCELLED -> resources.word(R.string.widget_say_cancel, "fällt aus, geplant %s", time)
+        TimeKind.LIVE -> resources.word(R.string.widget_say_forecast, "Prognose %s", time)
+        TimeKind.PROGNOSIS -> resources.word(R.string.widget_say_old, "ältere Prognose %s", time)
+        TimeKind.SCHEDULE -> resources.word(R.string.widget_say_plan, "laut Fahrplan %s", time)
     }
 
     private fun nextBoardRender(snapshot: WidgetSnapshot, now: Instant): Instant? {
@@ -188,13 +217,13 @@ object WidgetPresenter {
     // --- Tracked ride ----------------------------------------------------------------------
 
     private fun activeRide(config: WidgetConfig, snapshot: WidgetSnapshot, input: ActiveRideInput,
-                           now: Instant, loading: Boolean): WidgetModel {
+                           now: Instant, loading: Boolean, resources: Resources?): WidgetModel {
         val stored = input.ride
         val openRide = WidgetAction.Open(WidgetKind.ACTIVE, null, config.action)
         if (stored == null) {
             return WidgetModel(
-                title = "Aktuelle Fahrt", status = if (loading) WidgetStatus.LOADING else WidgetStatus.EMPTY,
-                statusLine = "Keine Fahrt aktiv", message = "Fahrt in der App wählen", open = openRide)
+                title = resources.word(R.string.widget_active, "Aktuelle Fahrt"), status = if (loading) WidgetStatus.LOADING else WidgetStatus.EMPTY,
+                statusLine = resources.word(R.string.widget_idle, "Keine Fahrt aktiv"), message = resources.word(R.string.widget_pick_trip, "Fahrt in der App wählen"), open = openRide)
         }
         // A display refresh is only used for the same trip and only while it is newer and VRR is allowed.
         val ride = if (!input.vrrEnabled) stored.forVrrSetting(false)
@@ -215,21 +244,22 @@ object WidgetPresenter {
             val live = if (fresh && !ride.demo && !cancelled) ride.liveBoardingTime(now) else null
             val sourceAt = boarding.observedAt ?: ride.fetchedAt
             val prognosis = if (vrrAllowed) {
-                boarding.at.takeIf { boarding.live && !cancelled && age(sourceAt, now) in -30..WidgetTiming.PROGNOSIS_SECONDS }
+                boarding.at.takeIf { boarding.live && boarding.observedAt != null && !cancelled &&
+                    age(sourceAt, now) in -30..WidgetTiming.PROGNOSIS_SECONDS }
             } else null
             val name = shortName(boardingStop?.name ?: ride.departure.stopName)
-            rows += timedRow(badge, "Einstieg $name", planned, live?.at, prognosis, cancelled, now,
-                detail = if (config.info == InfoLevel.DETAILED) "Richtung ${shortName(ride.departure.destination)}" else null,
-                spokenPrefix = "Linie ${ride.departure.line}, Einstieg $name", action = openRide, sourceAt = sourceAt)
+            rows += timedRow(resources, badge, resources.word(R.string.widget_board_here, "Einstieg %s", name), planned, live?.at, prognosis, cancelled, now,
+                detail = if (config.info == InfoLevel.DETAILED) resources.word(R.string.direction_name, "Richtung %s", shortName(ride.departure.destination)) else null,
+                spokenPrefix = resources.word(R.string.widget_board_line, "Linie %s, Einstieg %s", ride.departure.line, name), action = openRide, sourceAt = sourceAt)
             val target = ride.displayTarget()
-            rows += stopRow(null, "Ziel ${shortName(target.name)}", target, fresh && !ride.demo, recent, now, openRide, sourceAt = ride.fetchedAt)
+            rows += stopRow(resources, null, resources.word(R.string.widget_goal, "Ziel %s", shortName(target.name)), target, fresh && !ride.demo, recent, now, openRide, sourceAt = ride.fetchedAt)
         } else {
             val target = ride.displayTarget()
-            rows += stopRow(badge, "Ziel ${shortName(target.name)}", target, fresh && !ride.demo, recent, now, openRide,
+            rows += stopRow(resources, badge, resources.word(R.string.widget_goal, "Ziel %s", shortName(target.name)), target, fresh && !ride.demo, recent, now, openRide,
                 cancelled = cancelled || target.cancelled,
-                detail = if (config.info == InfoLevel.DETAILED) "Richtung ${shortName(ride.departure.destination)}" else null, sourceAt = ride.fetchedAt)
+                detail = if (config.info == InfoLevel.DETAILED) resources.word(R.string.direction_name, "Richtung %s", shortName(ride.departure.destination)) else null, sourceAt = ride.fetchedAt)
             ride.nextStopToTarget(now)?.takeIf { stopKey(it.id) != stopKey(target.id) }?.let { next ->
-                rows += stopRow(null, "Nächster Halt ${shortName(next.name)}", next, fresh && !ride.demo, recent, now, openRide,
+                rows += stopRow(resources, null, resources.word(R.string.widget_next, "Nächster Halt %s", shortName(next.name)), next, fresh && !ride.demo, recent, now, openRide,
                     cancelled = cancelled || next.cancelled, sourceAt = ride.fetchedAt)
             }
         }
@@ -249,52 +279,53 @@ object WidgetPresenter {
         }
         val label = when {
             ride.demo -> "Demo"
-            status == WidgetStatus.LOADING -> "Aktualisiere …"
-            !input.vrrEnabled -> "VRR deaktiviert · Fahrplan"
-            cancelled -> "Fahrt fällt aus"
-            ended -> "Fahrt beendet"
-            status == WidgetStatus.ERROR -> "Aktualisierung fehlgeschlagen"
-            status == WidgetStatus.OFFLINE -> "Keine Verbindung"
-            status == WidgetStatus.STALE -> "Veraltet"
-            !input.tracking -> "Verfolgung pausiert"
+            status == WidgetStatus.LOADING -> resources.word(R.string.widget_loading, "Aktualisiere …")
+            !input.vrrEnabled -> resources.word(R.string.widget_disabled_schedule, "VRR deaktiviert · Fahrplan")
+            cancelled -> resources.word(R.string.widget_trip_cancel, "Fahrt fällt aus")
+            ended -> resources.word(R.string.widget_trip_done, "Fahrt beendet")
+            status == WidgetStatus.ERROR -> resources.word(R.string.widget_failed, "Aktualisierung fehlgeschlagen")
+            status == WidgetStatus.OFFLINE -> resources.word(R.string.widget_offline, "Keine Verbindung")
+            status == WidgetStatus.STALE -> resources.word(R.string.widget_stale, "Veraltet")
+            !input.tracking -> resources.word(R.string.widget_paused, "Verfolgung pausiert")
             else -> null
         }
         val candidates = mutableListOf(ride.fetchedAt.plusSeconds(WidgetTiming.PROGNOSIS_SECONDS + 1))
-        if (rows.any { it.timeKind == TimeKind.LIVE }) {
-            candidates += ride.fetchedAt.plusSeconds(WidgetTiming.LIVE_SECONDS + 1)
+        rows.forEach { row ->
+            val at = row.sourceAt ?: return@forEach
+            if (row.timeKind == TimeKind.LIVE) {
+                candidates += minOf(at, ride.fetchedAt).plusSeconds(WidgetTiming.LIVE_SECONDS + 1)
+            }
+            if (row.timeKind == TimeKind.LIVE || row.timeKind == TimeKind.PROGNOSIS) {
+                candidates += at.plusSeconds(WidgetTiming.PROGNOSIS_SECONDS + 1)
+            }
         }
         return WidgetModel(
-            title = "Aktuelle Fahrt", status = status, statusLine = joinStatus(label, ride.fetchedAt, now),
+            title = resources.word(R.string.widget_active, "Aktuelle Fahrt"), status = status, statusLine = joinStatus(label, ride.fetchedAt, now, resources),
             rows = rows, open = openRide,
             mapAction = if (ride.demo || ended) null else WidgetAction.Open(WidgetKind.ACTIVE, null, "map"),
             nextRenderAt = earliest(candidates, now))
     }
 
-    private fun stopRow(badge: String?, title: String, stop: RideStop, live: Boolean, recent: Boolean, now: Instant,
+    private fun stopRow(resources: Resources?, badge: String?, title: String, stop: RideStop, live: Boolean, recent: Boolean, now: Instant,
                         action: WidgetAction, cancelled: Boolean = stop.cancelled, detail: String? = null, sourceAt: Instant? = null): WidgetRow {
         val estimate = stop.estimated?.takeIf { !cancelled }
-        return timedRow(badge, title, stop.planned, estimate?.takeIf { live }, estimate?.takeIf { recent },
+        return timedRow(resources, badge, title, stop.planned, estimate?.takeIf { live }, estimate?.takeIf { recent },
             cancelled, now, detail, title, action, sourceAt)
     }
 
-    private fun timedRow(badge: String?, title: String, planned: Instant?, live: Instant?, prognosis: Instant?,
+    private fun timedRow(resources: Resources?, badge: String?, title: String, planned: Instant?, live: Instant?, prognosis: Instant?,
                          cancelled: Boolean, now: Instant, detail: String?, spokenPrefix: String,
                          action: WidgetAction, sourceAt: Instant? = null): WidgetRow {
         val time: String
         val label: String
         val kind: TimeKind
         when {
-            cancelled -> { time = clockTime(planned); label = "Ausfall"; kind = TimeKind.CANCELLED }
-            live != null -> { time = clockTime(live); label = "Prognose"; kind = TimeKind.LIVE }
-            prognosis != null -> { time = clockTime(prognosis); label = "Ältere Prognose"; kind = TimeKind.PROGNOSIS }
-            else -> { time = clockTime(planned); label = "Plan"; kind = TimeKind.SCHEDULE }
+            cancelled -> { time = clockTime(planned); label = resources.word(R.string.widget_cancelled, "Ausfall"); kind = TimeKind.CANCELLED }
+            live != null -> { time = clockTime(live); label = resources.word(R.string.widget_prediction, "Prognose"); kind = TimeKind.LIVE }
+            prognosis != null -> { time = clockTime(prognosis); label = resources.word(R.string.widget_old_prediction, "Ältere Prognose"); kind = TimeKind.PROGNOSIS }
+            else -> { time = clockTime(planned); label = resources.word(R.string.widget_schedule, "Plan"); kind = TimeKind.SCHEDULE }
         }
-        val spoken = when (kind) {
-            TimeKind.CANCELLED -> "fällt aus"
-            TimeKind.LIVE -> "Prognose ${clockTime(live)}"
-            TimeKind.PROGNOSIS -> "Prognose $time"
-            TimeKind.SCHEDULE -> "laut Fahrplan $time"
-        }
+        val spoken = spokenTime(resources, kind, time)
         return WidgetRow(badge, title, time, label, kind, detail, "$spokenPrefix, $spoken", action, sourceAt)
     }
 
@@ -302,14 +333,15 @@ object WidgetPresenter {
 
     private fun age(at: Instant, now: Instant): Long = now.epochSecond - at.epochSecond
 
-    internal fun dataStand(fetchedAt: Instant, now: Instant): String {
+    internal fun dataStand(fetchedAt: Instant, now: Instant, resources: Resources? = null): String {
         val day = fetchedAt.atZone(zone).toLocalDate()
-        return if (day == now.atZone(zone).toLocalDate()) "Stand ${clockTime(fetchedAt)}"
-        else "Stand " + fetchedAt.atZone(zone).format(DateTimeFormatter.ofPattern("dd.MM. HH:mm"))
+        val time = if (day == now.atZone(zone).toLocalDate()) clockTime(fetchedAt)
+            else fetchedAt.atZone(zone).format(DateTimeFormatter.ofPattern("dd.MM. HH:mm"))
+        return resources.word(R.string.widget_last_update, "Stand %s", time)
     }
 
-    private fun joinStatus(label: String?, fetchedAt: Instant?, now: Instant): String? =
-        listOfNotNull(label, fetchedAt?.let { dataStand(it, now) }).joinToString(" · ").ifBlank { null }
+    private fun joinStatus(label: String?, fetchedAt: Instant?, now: Instant, resources: Resources?): String? =
+        listOfNotNull(label, fetchedAt?.let { dataStand(it, now, resources) }).joinToString(" · ").ifBlank { null }
 
     private fun earliest(candidates: List<Instant>, now: Instant): Instant? =
         candidates.filter { it.isAfter(now) }.minOrNull()
