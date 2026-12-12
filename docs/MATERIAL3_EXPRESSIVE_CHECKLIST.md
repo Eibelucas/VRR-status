@@ -1,31 +1,52 @@
-# Material 3 Expressive — Compliance-Checkliste
+# Material 3 Expressive in Mitfahrt 26.12.1
 
-Versionierte Prüfliste für Phone (Compose Material 3, BOM 2025.04.01) und Wear OS
-(Compose Material 3, Version 1.5.0). Grundlage sind die offiziellen Android-Entwickler-Dokumentationen zu Material 3,
-Wear OS Compose und Barrierefreiheit.
+Stand 12. Dezember 2026 auf dem lokalen Testzweig. Die Prüfliste trennt Komponenten,
+automatisierte Nachweise und die noch ausstehende Geräteabnahme.
 
-Upgrade-Hinweis: Ein Upgrade auf eine neuere Material-3-Version wurde geprüft und bewusst
-**nicht** vorgenommen — BOM 2025.04.01 bleibt, damit Robolectric 4.17 und die vorhandene
-Kompilierung stabil bleiben. Alle Expressive-Tokens (tonale Container-Hierarchie, Shape-Skala,
-Spring-Motion, Tabular-Zahlen) werden daher über die vorhandenen Rollen abgebildet.
+## Abhängigkeiten und Entscheidung
 
-| Bereich | Anforderung | Bildschirme | Status | Nachweis |
-|---|---|---|---|---|
-| Telefon · Designsystem | Material 3 (Expressive) Farbschema aus dynamischen/Systemfarben ableiten, Kontraste gegen WCAG prüfen | Alle Phone-Screens | [x] Umgesetzt (Code + Tests) | `AppAppearance.kt` (tonale Hierarchie `surfaceContainerLowest…Highest`, Expressive-Shapes 6/14/24/28, `tnum`), `AppAppearanceThemesTest` (WCAG-AA-Paare) |
-| Telefon · Navigation | Navigation-Bar mit Icons + Labels, Touch-Ziele ≥ 48 dp | Start, In der Nähe, Berichte, Einstellungen | [x] Umgesetzt (Code) | `MitfahrtApp.kt`: aktive Indikator-Pille (`secondaryContainer`), `heightIn(min=64.dp)`, bei `fontScale > 1.25` Label stapeln/ausblenden, TalkBack-`stateDescription` |
-| Telefon · Listen & Karten | Karten/Listen in M3-Shapes, Status-Chips (`Live`, `Veraltet`, `Ausfall`) mit Text statt nur Farbe | Abfahrten, Karte, Fahrt | [x] Umgesetzt (Code + Tests) | `DepartureRow`/`RideHero` mit Steig/Gleis neben der Zeit, Buchungs-Badge „Anmeldung / Rufbus“, Zeitquellen-Badge; `TimeProvenanceSheetTest` |
-| Telefon · Barrierefreiheit | TalkBack-Beschriftungen, Schriftgrößen-Skalierung respektieren, reduzierte Bewegung respektieren | Alle Phone-Screens | [x] Teilweise umgesetzt (Code) | `reduceMotion` → Snap statt Spring (`expressiveSpring`), `heading()`/`contentDescription`/`stateDescription` an Navigation, Boards und Provenance; kein vollständiger TalkBack-Durchlauf im Emulator in dieser Welle |
-| Telefon · „Woher kommt diese Zeit?“ | Zeit + Quelle antippen → Fahrplan, Prognose/Basis, Quelle+Kennung, Datenalter, Gültigkeit | Abfahrten, Fahrt | [x] Umgesetzt (Code + Tests) | `ui/TimeProvenance.kt` (`ModalBottomSheet`/`AlertDialog`), `Roadmap4UiTest` |
-| Telefon · Themen | Mehr Akzentfarben (`new`/`system`/`ocean`/`forest`/`amber`/`mono`/`custom`), Live-Vorschau aller Status | Einstellungen → Darstellung | [x] Umgesetzt (Code + Tests) | `AppSettings.kt`, `AppAppearance.kt` (`ThemePreviewCard`, benannte Akzent-Chips), `AppAppearanceThemesTest` |
-| Telefon · App-Symbole | 4 `<activity-alias>`-Icons (Standard/Dunkel/Minimal/Retro), genau eines aktiv, Adaptive + Monochrome Icons | Launcher, Einstellungen → Darstellung | [x] Umgesetzt (Code + Tests) | `AndroidManifest.xml`, `res/mipmap-anydpi-v26/ic_launcher_*.xml`, `AppIconManager`, `AppIconManagerTest`; kein Screenshot auf echter Hardware in dieser Welle |
-| Wear OS · M3 1.5.0 | Wear-M3-Komponenten (`AppScaffold`, `ScreenScaffold`, `FilledTonalButton`) in der Version 1.5.0-API verwenden | Watch: Fahrt, Routen, Favoriten | [x] Umgesetzt (Code) | `WatchScreen.kt` (`AppScaffold`/`ScreenScaffold`, expressive Button-Hierarchie), `:wear:assembleDebug` |
-| Wear OS · Lesbarkeit | Status immer als Text (`Live`, `Fahrplan`, `Gleis`), nicht nur über Farbe; große Touch-Ziele rundem Display angepasst; „Woher kommt diese Zeit?“ inkl. „Vom Handy: HH:mm“ | Watch: Fahrt/Abfahrten | [x] Umgesetzt (Code + Tests) | `WatchProvenance.kt` + Karte in `WatchScreen.kt`, Tabular-Zahlen in der Fahrten-Headline, `WatchProvenanceTest` |
-| Wear OS · Hardware | Galaxy-Watch-Verhalten (u. a. One-UI-Watch-Besonderheiten) auf echter Hardware prüfen | Watch gesamt | [ ] Offen | Hardware-gated, kein Emulator-Ersatz — bewusst nicht als erledigt markiert |
-| Plattformübergreifend | String-Ressourcen statt hartcodierter Texte (siehe `docs/TRANSLATIONS.md`), Fallback Deutsch | Phone + Wear | [x] Scaffolding vorhanden | `values*/strings.xml` in App und Wear |
+- **Handy** verwendet die Compose BOM `2025.10.01` und explizit
+  `androidx.compose.material3:material3:1.5.0-alpha06`. Die Expressive-APIs sind
+  experimentell. Die gleiche BOM gilt für die UI-Tests mit Robolectric 4.17.
+- Zwei lokale Versuche mit Material 3 `1.5.0` und BOM `2026.12.00` bzw.
+  `2026.03.00` scheiterten bei `:app:checkDebugAarMetadata`. Die aufgelösten
+  Bibliotheken verlangen AGP ab 9.1 und compileSdk ab 37. Das Projekt bleibt bei
+  AGP 8.13.2 und compileSdk 36. Vor einem Wechsel der Werkzeugkette sind erneut
+  die vollständigen Tests, R8 und ein installiertes Update zu prüfen.
+- **Uhr** verwendet `androidx.wear.compose:compose-material3:1.5.0`. Das Zifferblatt
+  ist ein eigenes Watch-Face-Format-Paket ohne Compose-Code.
 
-## Bewertungsmaßstab
+Referenzen für die API-Auswahl sind die [Material-3-Versionshinweise](https://developer.android.com/jetpack/androidx/releases/compose-material3),
+die [Compose-Referenz für MaterialExpressiveTheme und Komponenten](https://developer.android.com/reference/kotlin/androidx/compose/material3/package-summary),
+[MotionScheme](https://developer.android.com/reference/kotlin/androidx/compose/material3/MotionScheme),
+[Wear Compose 1.5.0](https://developer.android.com/jetpack/androidx/releases/wear-compose#1.5.0)
+und die [Compose-Semantik](https://developer.android.com/develop/ui/compose/accessibility/semantics).
 
-- `[x]` nur mit Code- und (wo möglich) Testnachweis in dieser Welle.
-- Hardware-Nachweise (echte Galaxy Watch, Launcher-Screenshot, vollständiger TalkBack-Durchlauf)
-  sind ausdrücklich als offen markiert und werden nicht als „erledigt“ ausgegeben.
-- `[ ] Offen` heißt: geplant, aber noch nicht umgesetzt.
+## Umgesetzt und überprüfbar
+
+| Bereich | Umsetzung | Nachweis und Grenze |
+|---|---|---|
+| Theme und Bewegung | `MaterialExpressiveTheme`, `MotionScheme.expressive()`, abgeleitete Flächen, Formen, tabellarische Ziffern. Bei reduzierter Bewegung verwendet `StillMotion` sechs sofortige Übergänge und ein statisches Ladesymbol ersetzt `LoadingIndicator`. | `ExpressiveAccessibilityTest` prüft die aktive Einstellung und die zugängliche Ladeanzeige. Systemweite Animator-Skala auf einem Gerät offen. |
+| Start und Suche | Hervorgehobene Zielaktion, Startort bei großer Schrift unter dem Label, umbrechende Zeitwahl. | Deutsch und Englisch bei 360 dp Breite und 150 % Schrift. Der Text „From“ muss vollständig und einzeilig bleiben. |
+| Steige und Abfahrten | Ausgewählter Steig mit Umrandung und Auswahlzustand, umbrechende Linien, getrennte Bezeichnungen für Steig und Gleis. | Sechs fiktive Linien, zwei Bahnsteigtypen, Buchungshinweis und bedienbare Quellenangabe. Der echte Knoten muss mit aktuellem Fahrplan geprüft werden. |
+| Aktive Fahrt | Aufgelöste Zeit und Herkunft, zugänglicher Auslöser und scrollbare Detailansicht. | `TimeProvenanceSheetTest` und `Roadmap4UiTest` prüfen Herkunft und veraltete Werte. Bei 150 % öffnet und schließt der Test die Erklärung direkt aus der Fahrtkarte. |
+| Einstellungen | Sieben Akzentoptionen, Statusvorschau, adaptive Symbolvorschau und Auswahlgruppe, Sprachwahl unabhängig vom Gebiet. | `AppIconManagerTest` prüft alle vier Aliaswechsel bei API 35 und 36. Der Komponententest wählt das dunkle Symbol aus und prüft Auswahlzustand und Sprache bei 150 % Schrift. Die tatsächliche Launcher-Darstellung ist offen. |
+| Lokaler Fahrplan | Vorschau mit getrennten Schaltflächen für Bestätigung und Abbruch. | Robolectric API 35 mit echtem fiktivem ZIP und Wiederöffnen des Speichers. Die Android-Dateiauswahl bleibt offen. |
+| Kontrast | Vordergrundwahl für Akzente und hoher Kontrast. | `AppAppearanceThemesTest` prüft ausgewählte Hell-/Dunkel- und Statuspaare sowie 256 Graustufen auf mindestens 4,5 zu 1. Keine vollständige WCAG-AA-Abnahme. |
+| Wear | `AppScaffold`, `ScreenScaffold`, `TransformingLazyColumn` und `EdgeButton` zum Aktualisieren. Schätzungen und veraltete Meldungen haben Textkennzeichnungen. | `WatchProvenanceTest` und Paritätstests prüfen die Zeitbasis, keine Messung auf dem runden Display. |
+
+Die Symbolwahl ist eine exklusive Auswahlgruppe mit Radio-Semantik. Bestätigung und
+Abbruch beim Import bleiben eigenständig zugänglich. `ButtonGroup` und `SplitButton`
+wurden dafür nicht eingeführt. Die App verwendet weiterhin auch bestehende Komponenten.
+
+## Ausstehende Abnahme
+
+- [ ] Headless-Android-35 mit installierter Release-APK, Update, Prozessneustart und Systemanimationen.
+- [ ] TalkBack-Fokus, Ansagen und Bedienbarkeit über vollständige Abläufe, auch in kleinen Fenstern.
+- [ ] Dynamische Systempaletten, Fehlerzustände und Kontraste aller übrigen Screens.
+- [ ] Samsung One UI und zweiter Launcher, physische Galaxy Watch 5 Pro mit Kachel und Komplikationen.
+
+Die PNGs in `app/build/reports/expressive/` sind native Robolectric-Renderings einzelner
+Produktionskomponenten mit fiktiven Daten. Sie entstehen bei einem ausgeführten
+`ExpressiveAccessibilityTest`. Der Android-35-Emulator erreichte in diesem Prüflauf
+keinen nutzbaren ADB-Zustand.

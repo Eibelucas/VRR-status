@@ -25,9 +25,11 @@ Ressourcen auch auf älteren Android-Versionen.
 
 Die Uhr übernimmt `app_language` über die Begleitdaten. Bei „System“ verwendet sie
 die Sprache der Uhr. Navigation, Kernaktionen und Zeitauskunft sind übersetzt.
+Die Vorschauen der Komplikationen folgen der Gerätesprache. In App und Wear ist die
+Aufteilung nach Sprache für Bundles deaktiviert, damit beide Übersetzungen lokal
+verfügbar bleiben. Geprüft wurden die APKs. Die Bundle-Installation bleibt offen.
 Einzelne Detailtexte, Fehler, Quellenbezeichnungen, Karten, Widget-Zeilen und
-Komplikationen bleiben teilweise deutsch. Schlüsselgleichheit der XML-Dateien
-belegt nur die vorhandenen Ressourcen.
+Komplikationen bleiben teilweise deutsch. Die Hauptdateien `strings.xml` enthalten auf dem Handy 226 und auf der Uhr 68 Schlüssel, jeweils deckungsgleich für Deutsch und Englisch. Das belegt nur die vorhandenen Ressourcen.
 
 `ExpressiveAccessibilityTest` wechselt bei konstantem lokalem Betriebsgebiet
 und ausgeschaltetem VRR von Deutsch auf Englisch. Der Test prüft auch den
