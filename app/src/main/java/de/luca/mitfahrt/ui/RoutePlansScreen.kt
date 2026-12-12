@@ -1,5 +1,7 @@
 package de.luca.mitfahrt.ui
 
+import de.luca.mitfahrt.R
+import androidx.compose.ui.res.stringResource
 import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -336,7 +338,7 @@ private fun RoutePlanEditor(draft: RouteDraft, editing: Boolean, savedStops: Sav
                         }
                         if (draft.match == RouteMatch.LINE) OutlinedTextField(value = draft.line,
                             onValueChange = { change(draft.copy(line = it.take(360))) }, modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Erlaubte Linien") }, placeholder = { Text("006, SB81") }, singleLine = true,
+                            label = { Text(stringResource(R.string.route_lines_label)) }, placeholder = { Text(stringResource(R.string.route_lines_hint)) }, singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { keyboard?.hide(); focus.clearFocus() }))
                         Text(if (draft.match == RouteMatch.STOP) "Alle passenden Linien ab deinem Start." else "Mehrere Linien mit Komma trennen.", color = Soft, fontSize = 13.sp)
@@ -410,7 +412,7 @@ private fun RoutePlanEditor(draft: RouteDraft, editing: Boolean, savedStops: Sav
                             }
                             OutlinedTextField(value = draft.color.takeIf { it.startsWith("#") }.orEmpty(),
                                 onValueChange = { change(draft.copy(color = if (it.isBlank()) "new" else it.take(7))) },
-                                label = { Text("Eigene Farbe") }, placeholder = { Text("#80C72B") }, singleLine = true,
+                                label = { Text("Eigene Farbe") }, placeholder = { Text(stringResource(R.string.route_color_hint)) }, singleLine = true,
                                 supportingText = { Text("Optionaler Hex-Farbwert.") }, modifier = Modifier.fillMaxWidth())
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 RoutePlans.ICONS.forEach { icon ->
@@ -435,7 +437,7 @@ private fun RoutePlanEditor(draft: RouteDraft, editing: Boolean, savedStops: Sav
                             RouteSwitch("Schulroute", "Im Ferienmodus und an deinen freien Tagen ausblenden.", draft.schoolOnly) { change(draft.copy(schoolOnly = it)) }
                             RouteSwitch("Morgen-Check", "Vor dem Zeitfenster still prüfen und melden, wann du los musst oder ob der Bus ausfällt.", draft.morningCheck) { change(draft.copy(morningCheck = it)) }
                             OutlinedTextField(value = draft.excludedDates, onValueChange = { change(draft.copy(excludedDates = it.take(4400))) },
-                                label = { Text("Zusätzliche freie Tage") }, placeholder = { Text("2026-11-16, 2026-11-17") },
+                                label = { Text(stringResource(R.string.route_days_off)) }, placeholder = { Text(stringResource(R.string.route_days_hint)) },
                                 supportingText = { Text("Datum als JJJJ-MM-TT, mehrere mit Komma trennen.") }, modifier = Modifier.fillMaxWidth())
                         }
                     }
@@ -793,7 +795,7 @@ private fun TemporaryDestinationDialog(
                     value = label,
                     onValueChange = { label = it.take(40) },
                     label = { Text("Hinweis (optional)") },
-                    placeholder = { Text("z. B. Praktikum") },
+                    placeholder = { Text(stringResource(R.string.route_name_hint)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

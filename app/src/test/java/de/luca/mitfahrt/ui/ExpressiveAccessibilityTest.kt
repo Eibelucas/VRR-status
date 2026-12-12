@@ -223,6 +223,21 @@ class ExpressiveAccessibilityTest {
         compose.onNodeWithText("Close").performClick()
     }
 
+    @Test fun simulatedRideUsesTranslatedRolesWithoutAnOperatorLineOrPlatform() {
+        val en = simulatedRide(AppLocale.resources(compose.activity, "en"), now)
+        val de = simulatedRide(AppLocale.resources(compose.activity, "de"), now)
+        assertTrue(en.demo && de.demo)
+        assertFalse(en.departure.newOperated)
+        assertEquals("Demo", en.departure.line)
+        assertTrue(en.departure.platform.isEmpty())
+        assertEquals("Boarding", en.departure.stopName)
+        assertEquals("Einstieg", de.departure.stopName)
+        assertEquals("Stop 1 of 5", en.stops[1].name)
+        assertEquals(de.stops.map { it.planned }, en.stops.map { it.planned })
+        assertEquals("Destination", en.terminal.name)
+        assertTrue(en.stops.all { it.point == null })
+    }
+
     @Test fun widgetAndSystemReset() {
         val context = compose.activity
         val english = AppLocale.resources(context, "en")

@@ -202,7 +202,7 @@ class MainActivity : ComponentActivity() {
             else MitfahrtApp(tracking, search, vm, notice, updateState,
                 onCheckUpdate = updates::check, onDownloadUpdate = updates::download, onInstallUpdate = ::installUpdate,
                 onDismissNotice = { notice = null }, onMonitor = { begin(null) },
-                onDemo = { selectRide(DemoRide.create()) },
+                onDemo = { selectRide(simulatedRide(AppLocale.resources(context, settings.string("app_language")))) },
                 onResume = { tracking.ride?.let { begin(it) } },
                 onStop = { RideService.stop(context) }, onNearbyLocation = ::requestNearbyLocation,
                 onIntro = { showIntro = true })

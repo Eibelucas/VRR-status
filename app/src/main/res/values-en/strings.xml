@@ -218,4 +218,13 @@
     <string name="preview_prediction">Prediction</string>
     <string name="preview_plan">Schedule</string>
     <string name="preview_bus">Bus</string>
+    <string name="simulation_start">Boarding</string>
+    <string name="simulation_step">Stop %1$d of %2$d</string>
+    <string name="simulation_badge">Demo</string>
+    <string name="route_lines_label">Allowed lines</string>
+    <string name="route_lines_hint">Separate lines with commas</string>
+    <string name="route_days_off">Additional days off</string>
+    <string name="route_days_hint">YYYY-MM-DD, separated by commas</string>
+    <string name="route_color_hint">Hex colour code</string>
+    <string name="route_name_hint">Label</string>
 </resources>

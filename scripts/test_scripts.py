@@ -25,6 +25,17 @@ BADGING = (
 
 
 class PreviewResources(unittest.TestCase):
+    def test_no_fixed_journey_or_server_address_in_production(self):
+        import re
+        root = Path(__file__).resolve().parents[1]
+        example = re.compile(r'\b(?:006|SB81|Halt [1-5]|Linie [A-Z]|Line [A-Z])\b|192\.168\.1\.20')
+        for area in ("app/src/main", "wear/src/main", "watchface/src/main", "shared/src/main",
+                     "server/mitfahrt_server", "homeassistant/custom_components"):
+            for path in (root / area).rglob("*"):
+                if path.suffix in {".kt", ".xml", ".py", ".json"} and path.is_file():
+                    match = example.search(path.read_text(encoding="utf-8"))
+                    self.assertIsNone(match, str(path.relative_to(root)))
+
     def test_previews_use_no_sample_line_or_fake_countdown(self):
         import re
         import xml.etree.ElementTree as ET

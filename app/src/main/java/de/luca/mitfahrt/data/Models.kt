@@ -143,15 +143,21 @@ fun clockTime(instant: Instant?): String = instant?.atZone(ZoneId.of("Europe/Ber
     ?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "–"
 fun shortName(name: String): String = name.replace(Regex("^(Mönchengladbach[, ]+|Mönchengl\\.?[, ]+|MG )"), "")
 
-object DemoRide {
-    fun create(now: Instant = Instant.now()): Ride {
-        val names = listOf("Start", "Halt 1", "Halt 2", "Halt 3", "Halt 4", "Halt 5", "Ziel")
-        val offsets = listOf(-2, 2, 3, 5, 7, 9, 12)
-        val stops = names.mapIndexed { index, name ->
-            val time = now.plusSeconds(offsets[index] * 60L)
-            RideStop("demo:$index", name, null, time, time)
+/** Local simulation with relative timing and translated roles, independent of any operator. */
+internal fun simulatedRide(labels: android.content.res.Resources, now: Instant = Instant.now()): Ride {
+    val intervalMinutes = intArrayOf(-2, 2, 3, 5, 7, 9, 12)
+    val stops = intervalMinutes.mapIndexed { index, minutes ->
+        val at = now.plusSeconds(minutes * 60L)
+        val label = when (index) {
+            0 -> labels.getString(de.luca.mitfahrt.R.string.simulation_start)
+            intervalMinutes.lastIndex -> labels.getString(de.luca.mitfahrt.R.string.preview_dest_name)
+            else -> labels.getString(de.luca.mitfahrt.R.string.simulation_step, index, intervalMinutes.size - 2)
         }
-        return Ride(Departure("demo", "006", "Ziel", "demo:0", names[0], "demo",
-            stops.first().planned!!, null, "6"), stops, 0, now, demo = true)
+        RideStop("demo:$index", label, null, at, at)
     }
+    val start = stops.first()
+    val departure = Departure("demo", labels.getString(de.luca.mitfahrt.R.string.simulation_badge),
+        stops.last().name, start.id, start.name, "demo", requireNotNull(start.departure), null, "",
+        operator = "demo")
+    return Ride(departure, stops, boardingIndex = 0, fetchedAt = now, demo = true)
 }
