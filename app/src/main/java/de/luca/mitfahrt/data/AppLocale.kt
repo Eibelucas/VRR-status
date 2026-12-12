@@ -45,11 +45,19 @@ object AppLocale {
     /** Applies the per-app locale on API 33+; on older versions callers use [wrap] instead. */
     fun apply(context: Context, settingValue: String?) {
         if (Build.VERSION.SDK_INT < 33) return
-        val locale = resolveLocale(settingValue)
+        val locales = if (settingValue == null || settingValue == TAG_SYSTEM) LocaleList.getEmptyLocaleList()
+            else LocaleList(resolveLocale(settingValue))
         runCatching {
             val manager = context.getSystemService(android.app.LocaleManager::class.java) ?: return
-            manager.applicationLocales = LocaleList(locale)
+            if (manager.applicationLocales != locales) manager.applicationLocales = locales
         }
+    }
+
+    fun resources(context: Context, settingValue: String?): android.content.res.Resources {
+        val system = android.content.res.Resources.getSystem().configuration.locales[0].language
+        val language = resolveTag(settingValue, system)
+        if (context.resources.configuration.locales[0].language == language) return context.resources
+        return wrap(context, language).resources
     }
 
     /** Configuration-context wrapper for API 29–32 (and a safe fallback everywhere below 33). */

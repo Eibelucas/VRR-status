@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 import java.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(qualifiers = "de", sdk = [36])
 class RideNotificationsTest {
     private val now = Instant.parse("2026-11-06T08:00:00Z")
     private val context: Context get() = RuntimeEnvironment.getApplication()

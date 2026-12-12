@@ -1,5 +1,7 @@
 package de.luca.mitfahrt.ui
 
+import de.luca.mitfahrt.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,7 +37,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.luca.mitfahrt.MitfahrtApplication
 import de.luca.mitfahrt.analytics.OptInAnalytics
-import de.luca.mitfahrt.data.AppLocale
 import de.luca.mitfahrt.data.CustomSourceProfilesStore
 import de.luca.mitfahrt.tracking.HomeAssistantWebhook
 import org.json.JSONObject
@@ -222,19 +223,17 @@ internal fun CustomSourcesCard() {
 
 @Composable
 internal fun AppLanguageCard() {
-    val context = LocalContext.current
     val store = rememberAppSettingsStore()
     val settings by store.state.collectAsStateWithLifecycle()
     val current = settings.string("app_language", "system")
     AppCard(Modifier.fillMaxWidth(), shape = Shape, colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("App-Sprache", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            Text("Unabhängig von der Betriebsregion. Wirkt sofort.", color = Soft, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("system" to "System", "de" to "Deutsch", "en" to "English").forEach { (key, label) ->
+            Text(stringResource(R.string.settings_language), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+            Text(stringResource(R.string.language_help), color = Soft, fontSize = 13.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                listOf("system" to stringResource(R.string.settings_language_system), "de" to "Deutsch", "en" to "English").forEach { (key, label) ->
                     FilterChip(selected = current == key, onClick = {
                         store.set("app_language", key)
-                        AppLocale.apply(context, key)
                     }, label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }

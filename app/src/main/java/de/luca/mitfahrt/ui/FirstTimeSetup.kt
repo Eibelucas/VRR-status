@@ -1,5 +1,7 @@
 package de.luca.mitfahrt.ui
 
+import de.luca.mitfahrt.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -38,25 +40,25 @@ fun FirstTimeSetup(locationAllowed: Boolean, notificationsAllowed: Boolean,
                             null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(38.dp))
                     }
                     Spacer(Modifier.height(28.dp))
-                    Text(when (step) { 0 -> "Deine Busfahrt\nim Blick"; 1 -> "Was fährt\nin deiner Nähe?"; else -> "Auch bei\ngesperrtem Handy" },
+                    Text(when (step) { 0 -> stringResource(R.string.intro_ride); 1 -> stringResource(R.string.intro_nearby); else -> stringResource(R.string.intro_locked) },
                         fontSize = 33.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
                     Spacer(Modifier.height(20.dp))
                     if (step == 0) {
-                        SetupFeature("Bus-Countdown und nächster Halt", Icons.Outlined.Schedule)
-                        SetupFeature("Verspätungsberichte für die Schule", Icons.Outlined.Description)
-                        SetupFeature("Optional auch auf deiner Wear-OS-Uhr", Icons.Outlined.Watch)
-                    } else Text(if (step == 1) "Mit deinem Standort findest du Haltestellen und passende Strecken direkt beim Öffnen."
-                        else "Erhalte Linie, nächsten Halt und Restzeit als laufende Benachrichtigung.", color = Soft, fontSize = 16.sp, lineHeight = 24.sp)
+                        SetupFeature(stringResource(R.string.intro_countdown), Icons.Outlined.Schedule)
+                        SetupFeature(stringResource(R.string.intro_reports), Icons.Outlined.Description)
+                        SetupFeature(stringResource(R.string.intro_watch), Icons.Outlined.Watch)
+                    } else Text(if (step == 1) stringResource(R.string.intro_location)
+                        else stringResource(R.string.intro_notification), color = Soft, fontSize = 16.sp, lineHeight = 24.sp)
                     if (step == 1 && locationAllowed) {
-                        Spacer(Modifier.height(16.dp)); Text("Standort ist freigegeben", color = Lime, fontSize = 14.sp)
+                        Spacer(Modifier.height(16.dp)); Text(stringResource(R.string.intro_location_ok), color = Lime, fontSize = 14.sp)
                     }
                     if (step == 2) {
                         Spacer(Modifier.height(16.dp))
-                        Text(if (notificationsAllowed) "Benachrichtigungen sind freigegeben" else "Du kannst das auch später einrichten.",
+                        Text(if (notificationsAllowed) stringResource(R.string.intro_notify_ok) else stringResource(R.string.intro_later),
                             color = if (notificationsAllowed) Lime else Soft, fontSize = 14.sp)
                         if (Build.MANUFACTURER.equals("samsung", true) && Build.VERSION.SDK_INT >= 36) {
                             Spacer(Modifier.height(12.dp))
-                            Text("Die Now Bar richtest du unter Einstellungen ein.", color = Soft, fontSize = 13.sp, lineHeight = 20.sp)
+                            Text(stringResource(R.string.intro_bar), color = Soft, fontSize = 13.sp, lineHeight = 20.sp)
                         }
                     }
                     Spacer(Modifier.height(32.dp))
@@ -70,13 +72,13 @@ fun FirstTimeSetup(locationAllowed: Boolean, notificationsAllowed: Boolean,
                         else -> onFinish()
                     }
                 }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                    Text(when { step == 0 -> "Weiter"; step == 1 -> if (locationAllowed) "Weiter" else "Standort erlauben"
-                        else -> if (notificationsAllowed) "Los geht’s" else "Benachrichtigungen erlauben" })
+                    Text(when { step == 0 -> stringResource(R.string.intro_continue); step == 1 -> if (locationAllowed) stringResource(R.string.intro_continue) else stringResource(R.string.intro_allow_location)
+                        else -> if (notificationsAllowed) stringResource(R.string.intro_start) else stringResource(R.string.intro_allow_notifications) })
                 }
                 TextButton(onClick = { if (step == 1) step++ else onFinish() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     // On the location step the secondary action always continues to the next step
                     // (never silently finishes the whole introduction), wording matches the action.
-                    Text(if (step == 1 && !locationAllowed) "Ohne Standort weiter" else if (step == 1) "Weiter ohne Änderung" else if (step == 2) "App öffnen" else "Einführung überspringen", color = Soft)
+                    Text(if (step == 1 && !locationAllowed) stringResource(R.string.intro_no_location) else if (step == 1) stringResource(R.string.intro_unchanged) else if (step == 2) stringResource(R.string.intro_open) else stringResource(R.string.intro_skip), color = Soft)
                 }
             }
         }

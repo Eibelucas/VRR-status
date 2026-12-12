@@ -15,6 +15,8 @@ import de.luca.mitfahrt.data.nextStopToTarget
 import de.luca.mitfahrt.data.shortName
 import de.luca.mitfahrt.data.stopKey
 import java.time.Instant
+import de.luca.mitfahrt.R
+import android.content.res.Resources
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -40,23 +42,23 @@ object WidgetPresenter {
 
     fun present(
         config: WidgetConfig?, snapshot: WidgetSnapshot, now: Instant,
-        loading: Boolean = false, active: ActiveRideInput? = null
+        loading: Boolean = false, active: ActiveRideInput? = null, resources: Resources? = null
     ): WidgetModel {
         if (config == null || !config.isComplete()) return WidgetModel(
-            title = "Mitfahrt", status = WidgetStatus.NOT_CONFIGURED, statusLine = "Nicht eingerichtet",
-            message = "Tippen zum Einrichten", open = WidgetAction.Configure)
+            title = "Mitfahrt", status = WidgetStatus.NOT_CONFIGURED, statusLine = (resources?.getString(R.string.widget_setup) ?: "Nicht eingerichtet"),
+            message = (resources?.getString(R.string.widget_tap) ?: "Tippen zum Einrichten"), open = WidgetAction.Configure)
         if (config.needsTarget && snapshot.targetMissing) return WidgetModel(
             title = shortName(config.targetName), status = WidgetStatus.TARGET_MISSING,
             statusLine = if (config.kind == WidgetKind.ROUTE) "Route nicht mehr vorhanden" else "Haltestelle nicht gefunden",
             message = "Tippen, um neu zu wählen", open = WidgetAction.Configure)
         return if (config.kind == WidgetKind.ACTIVE)
             activeRide(config, snapshot, active ?: ActiveRideInput(null, false, false), now, loading)
-        else board(config, snapshot, now, loading)
+        else board(config, snapshot, now, loading, resources)
     }
 
     // --- Stop, route, and smart-route boards -----------------------------------------------
 
-    private fun board(config: WidgetConfig, snapshot: WidgetSnapshot, now: Instant, loading: Boolean): WidgetModel {
+    private fun board(config: WidgetConfig, snapshot: WidgetSnapshot, now: Instant, loading: Boolean, resources: Resources?): WidgetModel {
         val open = if (config.kind == WidgetKind.SMART_ROUTE && !snapshot.resolvedRouteId.isNullOrBlank()) {
             WidgetAction.Open(WidgetKind.ROUTE, snapshot.resolvedRouteId, config.action)
         } else {
@@ -66,7 +68,7 @@ object WidgetPresenter {
         val walkMinutes = snapshot.resolvedWalkMinutes
         val bufferMinutes = snapshot.resolvedBufferMinutes ?: 2
         val sourceDepartures = if (snapshot.failure == FetchFailure.SOURCE_DISABLED && !snapshot.offlineFallback) emptyList() else snapshot.departures
-        val rows = sourceDepartures.mapNotNull { departureRow(it, now, config.info, rowAction, walkMinutes, bufferMinutes) }
+        val rows = sourceDepartures.mapNotNull { departureRow(it, now, config.info, rowAction, walkMinutes, bufferMinutes, resources) }
             .map { it.copy(sourceAt = it.sourceAt ?: snapshot.fetchedAt) }
         val fetchedAt = snapshot.fetchedAt
         val stale = fetchedAt == null || age(fetchedAt, now) !in -30..WidgetTiming.PROGNOSIS_SECONDS
@@ -82,25 +84,25 @@ object WidgetPresenter {
             else -> WidgetStatus.READY
         }
         val label = when {
-            status == WidgetStatus.LOADING -> "Aktualisiere …"
-            snapshot.failure == FetchFailure.SOURCE_DISABLED && snapshot.offlineFallback && rows.isNotEmpty() -> "Fahrplan (lokal)"
-            snapshot.offlineFallback && rows.isNotEmpty() -> "Fahrplan (offline)"
-            snapshot.failure == FetchFailure.SOURCE_DISABLED -> "VRR deaktiviert"
-            status == WidgetStatus.OFFLINE -> "Keine Verbindung"
-            status == WidgetStatus.ERROR -> "VRR nicht erreichbar"
-            status == WidgetStatus.STALE -> if (fetchedAt == null) "Noch keine Daten" else "Veraltet"
-            snapshot.partial -> "Teilweise geprüft"
+            status == WidgetStatus.LOADING -> (resources?.getString(R.string.widget_loading) ?: "Aktualisiere …")
+            snapshot.failure == FetchFailure.SOURCE_DISABLED && snapshot.offlineFallback && rows.isNotEmpty() -> (resources?.getString(R.string.widget_local) ?: "Fahrplan (lokal)")
+            snapshot.offlineFallback && rows.isNotEmpty() -> (resources?.getString(R.string.widget_saved) ?: "Fahrplan (offline)")
+            snapshot.failure == FetchFailure.SOURCE_DISABLED -> (resources?.getString(R.string.widget_vrr_off) ?: "VRR deaktiviert")
+            status == WidgetStatus.OFFLINE -> (resources?.getString(R.string.widget_offline) ?: "Keine Verbindung")
+            status == WidgetStatus.ERROR -> (resources?.getString(R.string.widget_vrr_error) ?: "VRR nicht erreichbar")
+            status == WidgetStatus.STALE -> if (fetchedAt == null) (resources?.getString(R.string.widget_no_data) ?: "Noch keine Daten") else (resources?.getString(R.string.widget_stale) ?: "Veraltet")
+            snapshot.partial -> (resources?.getString(R.string.widget_partial) ?: "Teilweise geprüft")
             else -> null
         }
         val message = if (rows.isNotEmpty()) null else when {
-            status == WidgetStatus.LOADING -> "Abfahrten werden geladen"
-            snapshot.failure == FetchFailure.SOURCE_DISABLED -> "VRR ist ausgeschaltet · lokaler Fahrplan nicht vorhanden"
-            status == WidgetStatus.OFFLINE -> "Offline – später aktualisieren"
-            status == WidgetStatus.ERROR -> "Daten gerade nicht verfügbar"
+            status == WidgetStatus.LOADING -> (resources?.getString(R.string.widget_wait) ?: "Abfahrten werden geladen")
+            snapshot.failure == FetchFailure.SOURCE_DISABLED -> (resources?.getString(R.string.widget_vrr_missing) ?: "VRR ist ausgeschaltet · lokaler Fahrplan nicht vorhanden")
+            status == WidgetStatus.OFFLINE -> (resources?.getString(R.string.widget_offline_retry) ?: "Offline – später aktualisieren")
+            status == WidgetStatus.ERROR -> (resources?.getString(R.string.widget_error) ?: "Daten gerade nicht verfügbar")
             config.kind == WidgetKind.SMART_ROUTE && snapshot.smartEmptyReason != null -> snapshot.smartEmptyReason
-            status == WidgetStatus.STALE -> "Zum Laden aktualisieren"
+            status == WidgetStatus.STALE -> (resources?.getString(R.string.widget_refresh) ?: "Zum Laden aktualisieren")
             config.kind == WidgetKind.ROUTE || config.kind == WidgetKind.SMART_ROUTE -> "Keine passende Abfahrt in der nächsten Stunde"
-            else -> "Gerade keine Abfahrten"
+            else -> (resources?.getString(R.string.widget_no_deps) ?: "Gerade keine Abfahrten")
         }
         val title = if (config.kind == WidgetKind.SMART_ROUTE) {
             snapshot.resolvedRouteName?.takeIf { it.isNotBlank() }?.let(::shortName) ?: "Nächste Route"
@@ -119,7 +121,8 @@ object WidgetPresenter {
         info: InfoLevel,
         action: WidgetAction,
         walkMinutes: Int? = null,
-        bufferMinutes: Int = 2
+        bufferMinutes: Int = 2,
+        resources: Resources? = null
     ): WidgetRow? {
         val sourceAge = departure.observedAt?.let { age(it, now) }
         val trustedEstimate = departure.estimated?.takeIf {
@@ -134,10 +137,10 @@ object WidgetPresenter {
         val label: String
         val kind: TimeKind
         when {
-            departure.cancelled -> { time = clockTime(departure.planned); label = "Ausfall"; kind = TimeKind.CANCELLED }
-            live != null -> { time = clockTime(live); label = "Prognose$delayText"; kind = TimeKind.LIVE }
-            trustedEstimate != null -> { time = clockTime(trustedEstimate); label = "Ältere Prognose$delayText"; kind = TimeKind.PROGNOSIS }
-            else -> { time = clockTime(departure.planned); label = "Plan"; kind = TimeKind.SCHEDULE }
+            departure.cancelled -> { time = clockTime(departure.planned); label = (resources?.getString(R.string.widget_cancelled) ?: "Ausfall"); kind = TimeKind.CANCELLED }
+            live != null -> { time = clockTime(live); label = (resources?.getString(R.string.widget_prediction) ?: "Prognose") + delayText; kind = TimeKind.LIVE }
+            trustedEstimate != null -> { time = clockTime(trustedEstimate); label = (resources?.getString(R.string.widget_old_prediction) ?: "Ältere Prognose") + delayText; kind = TimeKind.PROGNOSIS }
+            else -> { time = clockTime(departure.planned); label = (resources?.getString(R.string.widget_schedule) ?: "Plan"); kind = TimeKind.SCHEDULE }
         }
         val baseDestination = shortName(departure.destination).ifBlank { "Ziel unbekannt" }
         val formattedPlatform = PlatformHubHelper.formatPlatform(departure.platform)
@@ -187,9 +190,11 @@ object WidgetPresenter {
                            now: Instant, loading: Boolean): WidgetModel {
         val stored = input.ride
         val openRide = WidgetAction.Open(WidgetKind.ACTIVE, null, config.action)
-        if (stored == null) return WidgetModel(
-            title = "Aktuelle Fahrt", status = if (loading) WidgetStatus.LOADING else WidgetStatus.EMPTY,
-            statusLine = "Keine Fahrt aktiv", message = "Fahrt in der App wählen", open = openRide)
+        if (stored == null) {
+            return WidgetModel(
+                title = "Aktuelle Fahrt", status = if (loading) WidgetStatus.LOADING else WidgetStatus.EMPTY,
+                statusLine = "Keine Fahrt aktiv", message = "Fahrt in der App wählen", open = openRide)
+        }
         // A display refresh is only used for the same trip and only while it is newer and VRR is allowed.
         val ride = if (!input.vrrEnabled) stored
         else snapshot.ride?.takeIf { it.fetchedAt.isAfter(stored.fetchedAt) }

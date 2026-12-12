@@ -93,7 +93,8 @@ object MitfahrtWidgets {
                         ?: WidgetSnapshot(failure = FetchFailure.SOURCE_DISABLED)
                 } else store.snapshot(id)
                 val model = WidgetPresenter.present(config, snapshot, now, loading = id in loading,
-                    active = if (config?.kind == WidgetKind.ACTIVE) active else null)
+                    active = if (config?.kind == WidgetKind.ACTIVE) active else null,
+                    resources = de.luca.mitfahrt.data.AppLocale.resources(app, WidgetDefaults.settings(app).string("app_language")))
                 manager.updateAppWidget(id, WidgetRenderer.build(app, id, config, model, manager.getAppWidgetOptions(id)))
             }
         }

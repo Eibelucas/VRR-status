@@ -26,6 +26,11 @@ import java.time.Instant
 import java.util.concurrent.Executors
 
 class RideNotifications(private val context: Context) {
+    private fun text(id: Int): String {
+        val settings = (context.applicationContext as? de.luca.mitfahrt.MitfahrtApplication)?.settingsStore?.state?.value
+        return AppLocale.resources(context, settings?.string(AppLocale.SETTING_KEY)).getString(id)
+    }
+
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     /** Single-threaded: map rendering and tile prefetches can never race or block the service thread. */
@@ -48,18 +53,18 @@ class RideNotifications(private val context: Context) {
     }
 
     init {
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Aktuelle Busfahrt", NotificationManager.IMPORTANCE_DEFAULT).apply {
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, text(R.string.ride_channel), NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "Fahrtstatus auf dem Sperrbildschirm und in der Now Bar"
             setSound(null, null)
             enableVibration(false)
         })
-        manager.createNotificationChannel(NotificationChannel(MAP_CHANNEL, "Live-Buskarte (Sperrbildschirm)", NotificationManager.IMPORTANCE_LOW).apply {
+        manager.createNotificationChannel(NotificationChannel(MAP_CHANNEL, text(R.string.map_channel), NotificationManager.IMPORTANCE_LOW).apply {
             description = "Große Live-Buskarte auf dem Sperrbildschirm und in der Benachrichtigungsleiste"
             setSound(null, null)
             enableVibration(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         })
-        manager.createNotificationChannel(NotificationChannel(HINT_CHANNEL, "Fahrt-Erinnerungen", NotificationManager.IMPORTANCE_DEFAULT).apply {
+        manager.createNotificationChannel(NotificationChannel(HINT_CHANNEL, text(R.string.hints_channel), NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "Busankunft, Ausstieg, Verspätungen und Ausfälle"
             setSound(null, null)
             enableVibration(false)
@@ -84,7 +89,7 @@ class RideNotifications(private val context: Context) {
             .setDeleteIntent(stop)
             .setColor(Color.rgb(180, 0, 85))
         if (!lockscreenDetails) builder.setPublicVersion(Notification.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_bus).setContentTitle("Mitfahrt").setContentText("Aktive Fahrt")
+            .setSmallIcon(R.drawable.ic_bus).setContentTitle("Mitfahrt").setContentText(text(R.string.ride_active))
             .setVisibility(Notification.VISIBILITY_PUBLIC).build())
         val app = context.applicationContext as? de.luca.mitfahrt.MitfahrtApplication
         val handoff = state.transferHandoff
@@ -94,7 +99,7 @@ class RideNotifications(private val context: Context) {
             val dep = handoff.nextDepartureAt?.let { "um ${clockTime(it)}" }
             val info = listOfNotNull("ab ${handoff.nextStopName}", dep, platform).joinToString(" · ")
             builder.addAction(Notification.Action.Builder(null, handoff.label, nextLegIntent).build())
-            builder.addAction(Notification.Action.Builder(null, "Beenden", stop).build())
+            builder.addAction(Notification.Action.Builder(null, text(R.string.finish_action), stop).build())
             return builder.setContentTitle("Umstieg: ${handoff.nextLine} -> ${handoff.nextDestination}")
                 .setContentText(info)
                 .setStyle(Notification.BigTextStyle().bigText("$info\nTippe auf „${handoff.label}“, um den nächsten Abschnitt direkt zu begleiten."))
@@ -104,9 +109,9 @@ class RideNotifications(private val context: Context) {
         if (ride != null && !ride.boarded && !ride.demo && !ride.departure.cancelled && state.missedBusPrompt) {
             val passed = serviceAction(RideService.MISSED_PASSED, 8)
             val full = serviceAction(RideService.MISSED_FULL, 9)
-            builder.addAction(Notification.Action.Builder(null, "Durchgefahren", passed).build())
-            builder.addAction(Notification.Action.Builder(null, "Zu voll", full).build())
-            builder.addAction(Notification.Action.Builder(null, "Beenden", stop).build())
+            builder.addAction(Notification.Action.Builder(null, text(R.string.passed_action), passed).build())
+            builder.addAction(Notification.Action.Builder(null, text(R.string.full_action), full).build())
+            builder.addAction(Notification.Action.Builder(null, text(R.string.finish_action), stop).build())
             stopAdded = true
         } else {
             settings.string("notification_actions", "board,arrival,stop").split(',').map(String::trim)
@@ -114,25 +119,25 @@ class RideNotifications(private val context: Context) {
                     when (action) {
                         "board" -> if (ride != null && !ride.boarded && !ride.departure.cancelled) {
                             val pending = serviceAction(RideService.BOARD, 2)
-                            builder.addAction(Notification.Action.Builder(null, "Bin im Bus", pending).build())
+                            builder.addAction(Notification.Action.Builder(null, text(R.string.board_action), pending).build())
                         }
                         "arrival" -> if (ride != null && !ride.demo) {
                             val pending = serviceAction(RideService.MARK_ARRIVAL, 3)
-                            builder.addAction(Notification.Action.Builder(null, "Ankunft merken", pending).build())
+                            builder.addAction(Notification.Action.Builder(null, text(R.string.mark_action), pending).build())
                         }
                         "map" -> if (ride != null && !ride.demo) {
                             val pending = PendingIntent.getActivity(context, 4, openAppIntent()
                                 .putExtra("open_live_map", true), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                            builder.addAction(Notification.Action.Builder(null, "Karte", pending).build())
+                            builder.addAction(Notification.Action.Builder(null, text(R.string.map_action), pending).build())
                         }
                         "stop" -> {
                             stopAdded = true
-                            builder.addAction(Notification.Action.Builder(null, "Beenden", stop).build())
+                            builder.addAction(Notification.Action.Builder(null, text(R.string.finish_action), stop).build())
                         }
                     }
                 }
         }
-        if (ride == null && !stopAdded) builder.addAction(Notification.Action.Builder(null, "Beenden", stop).build())
+        if (ride == null && !stopAdded) builder.addAction(Notification.Action.Builder(null, text(R.string.finish_action), stop).build())
         if (ride == null) {
             val title = when (state.wifi) {
                 WifiSignal.CONNECTED -> "NEW-Hotspot verbunden"
