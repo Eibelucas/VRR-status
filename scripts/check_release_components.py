@@ -7,8 +7,6 @@ import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-AAPT = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"]) / "build-tools" / "36.0.0" / (
-    "aapt2.exe" if os.name == "nt" else "aapt2")
 
 
 def defined_classes(dex):
@@ -28,12 +26,40 @@ def defined_classes(dex):
             yield raw[1:-1].decode("utf-8", "replace").replace("/", ".")
 
 
+def check_launchers(tree):
+    """Check each merged intent filter, including accidental extra launcher entries."""
+    icons = set()
+    launchers = []
+    component = re.compile(r"(?m)^( *)E: (activity(?:-alias)?) ")
+    entries = list(component.finditer(tree))
+    for match in entries:
+        indent, kind = match.groups()
+        tail = tree[match.end():]
+        body = re.split(r"(?m)^ {0," + str(len(indent)) + r"}E: ", tail, maxsplit=1)[0]
+        if "android.intent.category.LAUNCHER" not in body:
+            continue
+        attributes, *filters = re.split(r"(?m)^ +E: intent-filter ", body)
+        if kind != "activity-alias" or not re.search(r"android:exported\(0x[0-9a-f]+\)=true", attributes):
+            raise ValueError("Unexpected or non-exported launcher")
+        if not any("android.intent.action.MAIN" in f and "android.intent.category.LAUNCHER" in f
+                   for f in filters):
+            raise ValueError("Missing MAIN/LAUNCHER intent filter")
+        icons.update(re.findall(r"android:icon\(0x[0-9a-f]+\)=(@0x[0-9a-f]+)", attributes))
+        launchers.append(match.start())
+    if len(launchers) != 4 or len(icons) != 4:
+        raise ValueError("Expected four exported launcher aliases with distinct icons")
+
+
 def check(module):
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    if not sdk:
+        raise ValueError("Set ANDROID_HOME or ANDROID_SDK_ROOT")
+    aapt = Path(sdk) / "build-tools" / "36.0.0" / ("aapt2.exe" if os.name == "nt" else "aapt2")
     apk = ROOT / module / "build" / "outputs" / "apk" / "release" / f"{module}-release.apk"
     tree = subprocess.check_output(
-        [AAPT, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"], encoding="utf-8")
+        [aapt, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"], encoding="utf-8")
     if module == "watchface":
-        resources = subprocess.check_output([AAPT, "dump", "resources", apk], encoding="utf-8")
+        resources = subprocess.check_output([aapt, "dump", "resources", apk], encoding="utf-8")
         if not re.search(r"android:hasCode\(0x[0-9a-f]+\)=false", tree) or (
             "com.google.wear.watchface.format.version" not in tree or "raw/watchface" not in resources
         ):
@@ -59,7 +85,8 @@ def check(module):
         activity = "de.luca.mitfahrt.MainActivity"
         expected = {activity + suffix: (activity, str(suffix == "Default").lower())
                     for suffix in ("Default", "Dark", "Minimal", "Retro")}
-        if aliases != expected or tree.count("android.intent.category.LAUNCHER") < 4:
+        check_launchers(tree)
+        if aliases != expected:
             raise ValueError(f"Launcher manifest mismatch: {aliases}")
         required.update("de.luca.mitfahrt.tracking." + name for name in
                         ["MorningCheckReceiver", "RideNotificationActionReceiver", "RideService"])

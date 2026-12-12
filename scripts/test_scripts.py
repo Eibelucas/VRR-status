@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 import zipfile
 
+import check_release_components
 import create_update_manifest
 import gtfs_subset
 import verify_prebuilt
@@ -21,6 +22,24 @@ BADGING = (
     "targetSdkVersion:'35'\n"
     "application-label:'Mitfahrt'\n"
 )
+
+
+class LauncherChecks(unittest.TestCase):
+    def test_requires_matching_filter_export_and_individual_icon(self):
+        manifest = "".join(f"""  E: activity-alias (line=1)
+    A: android:exported(0x1)=true
+    A: android:icon(0x2)=@0x{index}
+    E: intent-filter (line=2)
+      E: action (line=3)
+        A: android:name(0x3)="android.intent.action.MAIN"
+      E: category (line=4)
+        A: android:name(0x3)="android.intent.category.LAUNCHER"
+""" for index in range(4))
+        check_release_components.check_launchers(manifest)
+        for old, new in (("MAIN", "VIEW"), ("LAUNCHER", "DEFAULT"), ("true", "false"),
+                         ("@0x1", "@0x2"), ("activity-alias", "activity")):
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                check_release_components.check_launchers(manifest.replace(old, new, 1))
 
 
 def _badging(target_first=False):
