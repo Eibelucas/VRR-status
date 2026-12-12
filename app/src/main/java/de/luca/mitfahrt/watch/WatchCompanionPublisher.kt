@@ -79,7 +79,7 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
             }
         }
 
-        val leaveLabel = if ((vrrAllowed || snapshot.independentSchedule) && ride != null && !ride.boarded && !ride.departure.cancelled) {
+        val leave = if ((vrrAllowed || snapshot.independentSchedule) && ride != null && !ride.boarded && !ride.departure.cancelled) {
             val matchedRoute = LeaveCountdown.matchingRoute(ride, allRoutes)
             val stopPoint = ride.stops.getOrNull(ride.boardingIndex)?.point
             val boardingAt = ride.liveBoardingTime(now)?.at ?: ride.boardingTime().at
@@ -92,8 +92,8 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
                 liveLocation = tracking.location?.takeIf { tracking.locationAt?.let { at -> now.epochSecond - at.epochSecond in -30..120 } == true },
                 stopPoint = stopPoint,
                 walkSpeedCmPerSec = config.int("walk_speed_cm", 120)
-            )?.chipLabel().orEmpty()
-        } else ""
+            )
+        } else null
         val hubPlatform = if ((vrrAllowed || snapshot.independentSchedule) && ride != null && !ride.boarded && (ride.departure.platformCount > 2 ||
                 PlatformHubHelper.isMultiPlatformHub(ride.departure.stopId, ride.departure.stopName))) {
             val dep = ride.departure
@@ -102,7 +102,7 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
         val handoff = tracking.transferHandoff?.takeIf { vrrAllowed }?.currentAt(now)
         val altBus = tracking.alternateBus
 
-        val preferenceKeys = listOf("app_language", "watch_start", "watch_detail", "watch_show_connection", "watch_actions", "watch_tile", "watch_tile_id",
+        val preferenceKeys = listOf("app_language", "reduce_motion", "watch_start", "watch_detail", "watch_show_connection", "watch_actions", "watch_tile", "watch_tile_id",
             "alert_target", "quiet_enabled", "quiet_start", "quiet_end", "quiet_critical", "vibration_arrival", "vibration_exit",
             "vibration_walking", "vibration_delay", "vibration_cancelled", "watch_avoid_duplicates")
         val preferences = preferenceKeys.associateWith { config.string(it) } +
@@ -110,7 +110,10 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
                 "journey_key" to (ride?.departure?.key ?: ""),
                 "stops_revision" to (ride?.let(::stopsRevision) ?: ""),
                 "watch_map_mode" to WatchFaceMapPublisher.modeName(app),
-                "leave_label" to leaveLabel,
+                "leave_label" to leave?.chipLabel().orEmpty(),
+                "leave_at" to leave?.leaveAt?.toEpochMilli()?.toString().orEmpty(),
+                "leave_state" to leave?.state?.name.orEmpty(),
+                "leave_approx" to (leave?.approximate == true).toString(),
                 "hub_platform" to hubPlatform,
                 "missed_prompt" to if (tracking.missedBusPrompt) "true" else "",
                 "handoff_until" to handoff?.actionId.orEmpty(),

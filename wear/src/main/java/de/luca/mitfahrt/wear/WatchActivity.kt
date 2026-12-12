@@ -1,7 +1,8 @@
 package de.luca.mitfahrt.wear
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
+import androidx.compose.runtime.mutableIntStateOf
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,11 +20,12 @@ import kotlinx.coroutines.tasks.await
 
 class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
     private val store get() = (application as WatchApplication).store
+    private val labels get() = watchResources(store.library.value)
     private val client by lazy { Wearable.getDataClient(this) }
     private var refreshJob: Job? = null
     private var commandSequence = 0L
     private val requestedView = mutableStateOf<String?>(null)
-    private val requestedViewToken = mutableStateOf(0)
+    private val requestedViewToken = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,13 +83,13 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
             store.commandBusy.value = true; store.commandFeedback.value = null
             try {
                 val nodes = Wearable.getNodeClient(this@WatchActivity).connectedNodes.await()
-                require(nodes.isNotEmpty()) { "Handy nicht verbunden." }
+                require(nodes.isNotEmpty()) { labels.getString(R.string.phone_offline) }
                 Wearable.getMessageClient(this@WatchActivity).sendMessage(nodes.first().id, WatchCompanion.COMMAND,
                     WatchCompanion.encodeCommand(command)).await()
                 delay(20_000)
-                if (sequence == commandSequence && store.commandBusy.value) store.commandFeedback.value = "Keine Antwort. Mitfahrt am Handy öffnen."
+                if (sequence == commandSequence && store.commandBusy.value) store.commandFeedback.value = labels.getString(R.string.phone_open_retry)
             } catch (cancelled: CancellationException) { throw cancelled
-            } catch (error: Exception) { store.commandFeedback.value = error.message ?: "Handy nicht erreichbar."
+            } catch (error: Exception) { store.commandFeedback.value = error.message ?: labels.getString(R.string.phone_unreachable)
             } finally { if (sequence == commandSequence) store.commandBusy.value = false }
         }
     }
@@ -98,20 +100,20 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
             store.refreshing.value = true
             store.syncMessage.value = null
             try {
-                val library = client.getDataItems(Uri.parse("wear://*${WatchCompanion.LIBRARY}"), DataClient.FILTER_LITERAL).await()
+                val library = client.getDataItems("wear://*${WatchCompanion.LIBRARY}".toUri(), DataClient.FILTER_LITERAL).await()
                 try { for (item in library) store.receiveLibrary(item.data) } finally { library.release() }
                 for (path in listOf(WatchProtocol.PATH_V2, WatchProtocol.PATH)) {
-                    val buffer = client.getDataItems(Uri.parse("wear://*$path"), DataClient.FILTER_LITERAL).await()
+                    val buffer = client.getDataItems("wear://*$path".toUri(), DataClient.FILTER_LITERAL).await()
                     try { for (item in buffer) store.receive(item.data) } finally { buffer.release() }
                 }
-                val mapItems = client.getDataItems(Uri.parse("wear://*${WatchFaceMapProtocol.PATH}"), DataClient.FILTER_LITERAL).await()
+                val mapItems = client.getDataItems("wear://*${WatchFaceMapProtocol.PATH}".toUri(), DataClient.FILTER_LITERAL).await()
                 try { for (item in mapItems) store.receiveWatchFaceMap(item.data) } finally { mapItems.release() }
                 val nodes = Wearable.getNodeClient(this@WatchActivity).connectedNodes.await()
-                if (nodes.isEmpty()) store.syncMessage.value = "Handy nicht verbunden."
+                if (nodes.isEmpty()) store.syncMessage.value = labels.getString(R.string.phone_offline)
                 for (node in nodes) Wearable.getMessageClient(this@WatchActivity)
                     .sendMessage(node.id, WatchProtocol.REQUEST, byteArrayOf()).await()
             } catch (cancelled: CancellationException) { throw cancelled
-            } catch (_: Exception) { store.syncMessage.value = "Mitfahrt am Handy öffnen."
+            } catch (_: Exception) { store.syncMessage.value = labels.getString(R.string.phone_open)
             } finally { store.refreshing.value = false }
         }
     }

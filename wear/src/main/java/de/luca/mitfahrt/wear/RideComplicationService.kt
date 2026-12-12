@@ -36,9 +36,9 @@ class RideComplicationService : ComplicationDataSourceService() {
         val store = (application as WatchApplication).store
         val library = store.library.value
         val ride = selectActiveWatchRide(store.ride.value, library)
-        val face = ComplicationFace.of(ride, library.tile, Instant.now())
-        val tap = PendingIntent.getActivity(this, 0, Intent(this, WatchActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val now = Instant.now()
+        val face = ComplicationFace.of(watchResources(library), ride, library.tile, now)
+        val tap = PendingIntent.getActivity(this, 0, Intent(this, WatchActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         // A live countdown is drawn by the watch face itself; no extra updates are needed for it.
         val countdown = face.countdownTo?.takeIf { it.isAfter(now) }?.let {
             TimeDifferenceComplicationText.Builder(TimeDifferenceStyle.SHORT_SINGLE_UNIT, CountDownTimeReference(it)).build()

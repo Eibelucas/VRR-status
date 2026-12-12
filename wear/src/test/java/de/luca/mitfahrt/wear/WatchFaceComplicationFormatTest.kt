@@ -6,10 +6,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.time.Instant
 import java.time.ZoneId
 
+@RunWith(RobolectricTestRunner::class)
+@Config(application = android.app.Application::class, sdk = [35], qualifiers = "de")
 class WatchFaceComplicationFormatTest {
+    private val res get() = RuntimeEnvironment.getApplication().resources
 
     private val berlin = ZoneId.of("Europe/Berlin")
 
@@ -31,7 +38,7 @@ class WatchFaceComplicationFormatTest {
             progressPercent = 50
         )
 
-        val copy = WatchFaceTransitFormat.format(snapshot, null, now, berlin)
+        val copy = WatchFaceTransitFormat.format(res, snapshot, null, now, berlin)
         assertTrue(copy.active)
         assertEquals("Halt Mitte · in 2 Min", copy.primaryText)
         assertEquals("009 · Ankunft 14:35 · 4 Halte", copy.secondaryTitle)
@@ -54,7 +61,7 @@ class WatchFaceComplicationFormatTest {
             boarded = false
         )
 
-        val copy = WatchFaceTransitFormat.format(snapshot, null, now, berlin)
+        val copy = WatchFaceTransitFormat.format(res, snapshot, null, now, berlin)
         assertTrue(copy.active)
         assertEquals("017 in 4 Min · Halt 1", copy.primaryText)
         assertEquals("Ankunft 14:40 · Halt Nord", copy.secondaryTitle)
@@ -75,7 +82,7 @@ class WatchFaceComplicationFormatTest {
             terminalAt = now.plusSeconds(600) // 14:30 CET
         )
 
-        val copy = WatchFaceTransitFormat.format(null, ride, now, berlin)
+        val copy = WatchFaceTransitFormat.format(res, null, ride, now, berlin)
         assertTrue(copy.active)
         assertEquals("Halt 3", copy.primaryText)
         assertEquals("006 · Ankunft 14:30", copy.secondaryTitle)
@@ -84,7 +91,7 @@ class WatchFaceComplicationFormatTest {
     @Test
     fun formatsIdleStateCleanlyWithoutEmDash() {
         val now = Instant.parse("2026-11-20T13:20:00Z")
-        val copy = WatchFaceTransitFormat.format(null, null, now, berlin)
+        val copy = WatchFaceTransitFormat.format(res, null, null, now, berlin)
         assertFalse(copy.active)
         assertEquals("Keine aktive Fahrt", copy.primaryText)
         assertEquals("Mitfahrt öffnen", copy.secondaryTitle)

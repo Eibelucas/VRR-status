@@ -42,6 +42,7 @@ data class WatchProvenance(
                     it + (now.epochSecond - ride.sentAt.epochSecond).coerceAtLeast(0)
                 }
             val (basis, badge) = when {
+                state == WatchDataState.EXPIRED -> R.string.source_expired to R.string.status_stale
                 ride.cancelled -> R.string.source_cancel to R.string.status_cancelled
                 displayed == null -> R.string.source_expired to R.string.status_stale
                 ride.demo -> R.string.source_demo to R.string.source_demo
@@ -52,7 +53,7 @@ data class WatchProvenance(
                 else -> R.string.nav_schedule to R.string.nav_schedule
             }
             val source = listOf(ride.source, ride.sourceId).filter(String::isNotBlank).distinct().joinToString(" · ")
-            return WatchProvenance(planned, displayed, basis, source, age, badge, ride.sentAt)
+            return WatchProvenance(planned.takeUnless { state == WatchDataState.EXPIRED }, displayed, basis, source, age, badge, ride.sentAt)
         }
 
         fun clock(at: Instant?): String =

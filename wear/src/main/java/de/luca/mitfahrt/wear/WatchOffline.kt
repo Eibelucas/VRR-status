@@ -14,7 +14,6 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
-import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -27,18 +26,22 @@ object WatchFreshness {
     /** A stored snapshot is shown for this long, clearly as an old state, then hidden. */
     const val USABLE_MINUTES = 30L
 
-    fun state(ride: WatchRide, now: Instant): WatchDataState {
-        if (!ride.stale(now)) return WatchDataState.LIVE
-        val age = Duration.between(ride.sentAt, now).toMinutes()
-        val referenceTarget = ride.liveTargetAt() ?: ride.plannedTargetAt()
-        val over = referenceTarget?.let { now.isAfter(it.plusSeconds(15 * 60)) } == true
-        return if (age in 0..USABLE_MINUTES && !over) WatchDataState.OFFLINE else WatchDataState.EXPIRED
+    fun usableUntil(ride: WatchRide): Instant {
+        val maxAge = ride.sentAt.plusSeconds(USABLE_MINUTES * 60)
+        val target = ride.liveTargetAt() ?: ride.plannedTargetAt()
+        return minOf(maxAge, target?.plusSeconds(15 * 60) ?: maxAge)
     }
 
-    fun label(ride: WatchRide, now: Instant): String = when (state(ride, now)) {
+    fun state(ride: WatchRide, now: Instant): WatchDataState = when {
+        now < ride.sentAt.minusSeconds(60) || now >= usableUntil(ride) -> WatchDataState.EXPIRED
+        !ride.stale(now) -> WatchDataState.LIVE
+        else -> WatchDataState.OFFLINE
+    }
+
+    fun label(res: android.content.res.Resources, ride: WatchRide, now: Instant): String = when (state(ride, now)) {
         WatchDataState.LIVE -> ""
-        WatchDataState.OFFLINE -> "Offline · Stand ${clock(ride.fetchedAt ?: ride.sentAt)}"
-        WatchDataState.EXPIRED -> "Letzter Stand zu alt"
+        WatchDataState.OFFLINE -> res.getString(R.string.watch_offline, clock(ride.fetchedAt ?: ride.sentAt))
+        WatchDataState.EXPIRED -> res.getString(R.string.source_expired)
     }
 
     fun clock(at: Instant): String = at.atZone(ZoneId.of("Europe/Berlin")).format(DateTimeFormatter.ofPattern("HH:mm"))
@@ -182,48 +185,54 @@ object WatchStartFlow {
 data class ComplicationFace(val title: String, val value: String, val description: String,
     val countdownTo: Instant?, val validUntil: Instant?, val longValue: String? = null) {
     companion object {
-        fun of(ride: WatchRide?, tile: de.luca.mitfahrt.shared.WatchTile?, now: Instant): ComplicationFace {
+        fun of(res: android.content.res.Resources, ride: WatchRide?, tile: de.luca.mitfahrt.shared.WatchTile?,
+            now: Instant): ComplicationFace {
             val current = ride?.takeIf { it.active }
             if (current != null) {
                 val state = WatchFreshness.state(current, now)
-                val resolvedState = current.resolvedTimeState()
+                val resolved = current.resolvedTimeState()
                 val liveTarget = current.liveTargetAt()?.takeIf {
-                    resolvedState == null || resolvedState == ResolvedTimeState.LIVE || resolvedState == ResolvedTimeState.DEMO
+                    resolved == null || resolved == ResolvedTimeState.LIVE || resolved == ResolvedTimeState.DEMO
                 }
-                val plannedTarget = current.plannedTargetAt()
-                val title = current.line.take(7).ifBlank { "Bus" }
+                val planned = current.plannedTargetAt()
+                val title = current.line.take(7).ifBlank { res.getString(R.string.map_bus) }
+                val end = WatchFreshness.usableUntil(current)
+                val liveEnd = current.freshnessAnchor().plusSeconds(120)
+                val unavailable = ComplicationFace(title, "–", res.getString(R.string.face_no_time), null, null)
                 return when {
-                    current.cancelled -> ComplicationFace(title, "Ausfall", "Linie ${current.line} fällt aus", null, null)
-                    state == WatchDataState.EXPIRED ->
-                        ComplicationFace(title, "–", "Mitfahrt · keine aktuelle Zeit", null, null)
-                    state == WatchDataState.LIVE && liveTarget != null -> ComplicationFace(
-                        title, WatchFreshness.clock(liveTarget),
-                        "Linie ${current.line} · ${if (current.boarded) "Ankunft" else "Abfahrt"} ${WatchFreshness.clock(liveTarget)}",
-                        liveTarget, current.freshnessAnchor().plusSeconds(120),
-                        "${current.line} · ${WatchFreshness.clock(liveTarget)}"
-                    )
-                    plannedTarget != null -> {
-                        val clock = WatchFreshness.clock(plannedTarget)
-                        val note = if (state == WatchDataState.OFFLINE) "Stand veraltet" else "keine Live-Zeit"
-                        ComplicationFace(
-                            title, clock,
-                            "Linie ${current.line} · Plan $clock · $note",
-                            null, current.sentAt.plusSeconds(WatchFreshness.USABLE_MINUTES * 60),
-                            "${current.line} · Plan $clock"
-                        )
+                    state == WatchDataState.EXPIRED -> unavailable
+                    current.cancelled -> ComplicationFace(title, res.getString(R.string.status_cancelled),
+                        res.getString(R.string.face_line_cancel, current.line), null, end)
+                    state == WatchDataState.LIVE && liveTarget != null && liveEnd > now -> {
+                        val clock = WatchFreshness.clock(liveTarget)
+                        val event = res.getString(if (current.boarded) R.string.preview_arrival else R.string.face_departure)
+                        ComplicationFace(title, clock, res.getString(R.string.face_line_live, current.line, event, clock),
+                            liveTarget, minOf(end, liveEnd), "${current.line} · $clock")
                     }
-                    state == WatchDataState.OFFLINE -> ComplicationFace("Stand", WatchFreshness.clock(current.fetchedAt ?: current.sentAt),
-                        "Offline · letzter Stand ${WatchFreshness.clock(current.fetchedAt ?: current.sentAt)}", null,
-                        current.sentAt.plusSeconds(WatchFreshness.USABLE_MINUTES * 60))
-                    else -> ComplicationFace(title, "–", "Mitfahrt · keine aktuelle Zeit", null, null)
+                    planned != null -> {
+                        val clock = WatchFreshness.clock(planned)
+                        val note = res.getString(if (state == WatchDataState.OFFLINE) R.string.data_old else R.string.face_no_live)
+                        ComplicationFace(title, clock, res.getString(R.string.face_schedule_detail, current.line, clock, note),
+                            null, end, current.line + " · " + res.getString(R.string.face_schedule, clock))
+                    }
+                    state == WatchDataState.OFFLINE && current.fetchedAt != null -> {
+                        val stamp = WatchFreshness.clock(current.fetchedAt ?: current.sentAt)
+                        ComplicationFace(res.getString(R.string.face_title_stale), stamp,
+                            res.getString(R.string.face_last_updated, stamp), null, end)
+                    }
+                    else -> unavailable
                 }
             }
-            val chosen = tile?.takeIf { now.epochSecond - it.fetchedAt.epochSecond in -60..120 }
+            val chosen = tile?.takeIf { it.fetchedAt <= now.plusSeconds(30) && it.fetchedAt.plusSeconds(120) > now }
             val at = chosen?.at?.takeIf { it.isAfter(now) }
-            if (chosen != null && at != null) return ComplicationFace(chosen.line.take(7).ifBlank { "Bus" }, WatchFreshness.clock(at),
-                "${chosen.title} · ${chosen.line} ${if (chosen.live) "live" else "laut Fahrplan"} ${WatchFreshness.clock(at)}",
-                at.takeIf { chosen.live }, chosen.fetchedAt.plusSeconds(120), "${chosen.line} · ${WatchFreshness.clock(at)}")
-            return ComplicationFace("Mitfahrt", "–", "Mitfahrt · keine Fahrt", null, null)
+            if (chosen != null && at != null) {
+                val clock = WatchFreshness.clock(at)
+                val source = res.getString(if (chosen.live) R.string.nav_live else R.string.face_planned)
+                return ComplicationFace(chosen.line.take(7).ifBlank { res.getString(R.string.map_bus) }, clock,
+                    "${chosen.title} · ${chosen.line} $source $clock", at.takeIf { chosen.live },
+                    minOf(at, chosen.fetchedAt.plusSeconds(120)), "${chosen.line} · $clock")
+            }
+            return ComplicationFace(res.getString(R.string.app_name), "–", res.getString(R.string.face_no_ride), null, null)
         }
     }
 }

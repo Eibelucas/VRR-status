@@ -4,9 +4,16 @@ import de.luca.mitfahrt.shared.WatchRide
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.time.Instant
 
+@RunWith(RobolectricTestRunner::class)
+@Config(application = android.app.Application::class, sdk = [35], qualifiers = "de")
 class WatchProvenanceTest {
+    private val res get() = RuntimeEnvironment.getApplication().resources
     private val planned = Instant.parse("2026-11-10T06:00:00Z")
 
     @Test fun `live ride reports Live basis and phone arrival`() {
@@ -43,11 +50,11 @@ class WatchProvenanceTest {
         assertEquals(planned, info.displayedAt)
         assertEquals(R.string.nav_schedule, info.badge)
         assertEquals(121L, info.ageSeconds)
-        assertEquals("07:00", rideTimeDisplay(ride, now).value)
-        assertEquals(null, ComplicationFace.of(ride, null, now).countdownTo)
+        assertEquals("07:00", rideTimeDisplay(res, ride, now).value)
+        assertEquals(null, ComplicationFace.of(res, ride, null, now).countdownTo)
         assertEquals(null, WatchProvenance.from(ride, now.plusSeconds(3600)).displayedAt)
         val fresh = ride.copy(liveObservedAt = now.minusSeconds(100))
-        assertEquals(now.plusSeconds(20), ComplicationFace.of(fresh, null, now).validUntil)
+        assertEquals(now.plusSeconds(20), ComplicationFace.of(res, fresh, null, now).validUntil)
         assertTrue(rideTileWindows(fresh, now).first().endMillis <= now.plusSeconds(21).toEpochMilli())
     }
 

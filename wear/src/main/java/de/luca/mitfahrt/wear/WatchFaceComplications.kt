@@ -2,6 +2,7 @@ package de.luca.mitfahrt.wear
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -24,6 +25,7 @@ import androidx.wear.watchface.complications.datasource.ComplicationDataSourceSe
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import de.luca.mitfahrt.shared.WatchFaceMapSnapshot
 import de.luca.mitfahrt.shared.WatchRide
+import de.luca.mitfahrt.shared.transit.ResolvedTimeState
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -48,145 +50,99 @@ object WatchFaceTransitFormat {
     private val clockFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
     fun format(
+        res: Resources,
         map: WatchFaceMapSnapshot?,
         ride: WatchRide?,
         now: Instant,
         zone: ZoneId = ZoneId.of("Europe/Berlin")
     ): WatchFaceTransitCopy {
-        val activeMap = map?.takeIf { it.active }
+        fun clock(at: Instant) = at.atZone(zone).format(clockFormatter)
         val activeRide = ride?.takeIf { it.active }
-        if (activeMap == null && activeRide == null) {
+        val state = activeRide?.let { WatchFreshness.state(it, now) }
+        val activeMap = map?.forRide(ride)?.takeUnless { it.stale(now) || it.sentAt.plusSeconds(180) <= now }
+        if (state == WatchDataState.EXPIRED || activeMap == null && activeRide == null) {
             return WatchFaceTransitCopy(
-                primaryText = "Keine aktive Fahrt",
-                secondaryTitle = "Mitfahrt öffnen",
-                shortText = "Keine",
-                shortTitle = "Fahrt",
-                description = "Mitfahrt: Keine aktive Fahrt",
+                primaryText = res.getString(if (state == WatchDataState.EXPIRED) R.string.source_expired else R.string.map_no_ride),
+                secondaryTitle = res.getString(R.string.tile_open),
+                shortText = res.getString(R.string.face_none),
+                shortTitle = res.getString(R.string.map_trip),
+                description = res.getString(if (state == WatchDataState.EXPIRED) R.string.face_no_time else R.string.face_inactive),
                 active = false
             )
         }
 
-        val line = (activeMap?.line?.ifBlank { null } ?: activeRide?.line).orEmpty().ifBlank { "Bus" }
-        val destination = (activeMap?.destination?.ifBlank { null } ?: activeRide?.destination).orEmpty()
-        val nextStop = (activeMap?.nextStop?.ifBlank { null } ?: activeRide?.nextStop).orEmpty()
-            .ifBlank { destination.ifBlank { "Nächster Halt" } }
-        val boarded = activeMap?.boarded ?: activeRide?.boarded ?: false
-        val nextStopAt = activeMap?.nextStopAt ?: if (!boarded) activeRide?.boardingAt else null
-        val arrivalAt = activeMap?.arrivalAt ?: activeRide?.terminalAt
-        val remainingStops = activeMap?.remainingStops ?: 0
-
-        val arrivalClock = arrivalAt?.atZone(zone)?.format(clockFormatter)
-        // A fresh phone snapshot alone may count down. Cancelled, paused or stale rides never
-        // show "jetzt" / "in X Min": they fall back to the planned clock time or a plain label.
-        val rideLive = activeRide != null && !activeRide.cancelled && !activeRide.stale(now)
-        val mapLive = activeMap != null && !activeMap.stale(now)
-        val liveAllowed = if (activeRide != null) rideLive else mapLive
-        val estimate = if (liveAllowed) activeRide?.usablePositionEstimate(now) else null
-        val plannedClock = (activeRide?.plannedTargetAt() ?: arrivalAt)?.atZone(zone)?.format(clockFormatter)
-        val validUntil: Instant? = when {
-            activeRide != null && activeRide.cancelled -> null
-            liveAllowed -> listOfNotNull(activeRide?.freshnessAnchor(), activeMap?.sentAt)
-                .minOrNull()?.plusSeconds(120)
-            activeRide != null && WatchFreshness.state(activeRide, now) == WatchDataState.OFFLINE ->
-                activeRide.sentAt.plusSeconds(WatchFreshness.USABLE_MINUTES * 60)
-            activeMap != null && !activeMap.stale(now) -> activeMap.sentAt.plusSeconds(180)
+        val line = (activeRide?.line ?: activeMap?.line).orEmpty().ifBlank { res.getString(R.string.map_bus) }
+        val destination = (activeRide?.destination ?: activeMap?.destination).orEmpty()
+        val nextStop = (activeRide?.nextStop ?: activeMap?.nextStop).orEmpty()
+            .ifBlank { destination.ifBlank { res.getString(R.string.next_stop) } }
+        val boarded = activeRide?.boarded ?: activeMap?.boarded ?: false
+        val stops = activeMap?.remainingStops ?: 0
+        val valid = validUntil(activeMap, ride, now)
+        if (activeRide?.cancelled == true) {
+            return WatchFaceTransitCopy(res.getString(R.string.face_cancelled, line, nextStop), line.take(7),
+                res.getString(R.string.status_cancelled), line.take(7),
+                res.getString(R.string.face_cancel_detail, line, nextStop), true, validUntil = valid)
+        }
+        val estimate = activeRide?.usablePositionEstimate(now)
+        val resolved = activeRide?.resolvedTimeState()
+        val live = activeRide == null || state == WatchDataState.LIVE &&
+            activeRide.freshnessAnchor().plusSeconds(120) > now &&
+            (resolved == null || resolved == ResolvedTimeState.LIVE || resolved == ResolvedTimeState.DEMO)
+        val arrival = when {
+            live -> activeRide?.terminalAt ?: activeMap?.arrivalAt
+            activeRide?.plannedTerminalAt != null -> activeRide.plannedTerminalAt
+            // Legacy boarded snapshots only exposed a terminal clock.
+            activeRide?.hasV2Metadata() == false && activeRide.boarded && activeRide.fetchedAt == null -> activeRide.terminalAt
             else -> null
         }
-        if (activeRide?.cancelled == true) {
-            val label = "$line fällt aus · $nextStop"
-            return WatchFaceTransitCopy(
-                primaryText = label,
-                secondaryTitle = line.take(7),
-                shortText = "Ausfall",
-                shortTitle = line.take(7),
-                description = "Linie $line fällt aus, $nextStop",
-                active = true
-            )
+        val arrivalClock = arrival?.let(::clock)
+        val secondary = buildList {
+            if (boarded || !live) add(line)
+            if (arrivalClock != null) add(res.getString(R.string.face_arrival, arrivalClock))
+            if (destination.isNotBlank() && (arrivalClock == null || !boarded && live)) add(destination)
+            if (boarded || !live) {
+                if (stops > 0) add(res.counted(R.plurals.face_stops, stops))
+            }
+        }.joinToString(" · ").ifBlank { res.getString(R.string.face_tracking) }
+        if (!live && estimate == null) {
+            val note = res.getString(when {
+                activeRide?.running == false -> R.string.face_paused
+                state == WatchDataState.LIVE && resolved == ResolvedTimeState.SCHEDULE_ONLY -> R.string.face_no_live
+                else -> R.string.data_old
+            })
+            val plan = activeRide?.plannedTargetAt()?.let(::clock)
+            val summary = if (boarded) nextStop else "$line · $nextStop"
+            val primary = if (plan == null) summary else summary + " · " + res.getString(R.string.face_schedule, plan) + " · " + note
+            return WatchFaceTransitCopy(primary, secondary, plan ?: line.take(7), line.take(7),
+                if (plan != null) primary else "$primary, $note", true, validUntil = valid)
         }
-        if (!liveAllowed) {
-            val staleNote = when {
-                activeRide?.running == false || activeMap?.running == false -> "pausiert"
-                else -> "Stand veraltet"
-            }
-            val plannedTarget = activeRide?.plannedTargetAt()
-            val planSuffix = plannedTarget?.let { " · Plan ${it.atZone(zone).format(clockFormatter)} · $staleNote" } ?: ""
-            val primary = if (boarded) "$nextStop$planSuffix" else "$line · $nextStop$planSuffix"
-            val secondary = buildList {
-                add(line)
-                if (arrivalClock != null) add("Ankunft $arrivalClock")
-                else if (destination.isNotBlank()) add(destination)
-                if (remainingStops == 1) add("1 Halt") else if (remainingStops > 1) add("$remainingStops Halte")
-            }.joinToString(" · ")
-            return WatchFaceTransitCopy(
-                primaryText = primary,
-                secondaryTitle = secondary,
-                shortText = plannedClock ?: line.take(7),
-                shortTitle = line.take(7),
-                description = "$primary, $staleNote",
-                active = true,
-                validUntil = validUntil
-            )
+        // A position estimate is a fixed observation, never a self-decrementing countdown.
+        val nextAt = when {
+            estimate != null -> null
+            activeRide == null || boarded -> activeMap?.nextStopAt
+            else -> activeRide.boardingAt
         }
-        val liveTarget = estimate?.let { now.plusSeconds(it.seconds.toLong()) } ?: nextStopAt
-        val nextMin = estimate?.minutes?.toInt() ?: nextStopAt?.let { minutesUntil(it, now) }
-
-        return if (boarded) {
-            val nextLabel = when {
-                nextMin == null -> nextStop
-                nextMin <= 0 -> "$nextStop · jetzt"
-                else -> "$nextStop · in $nextMin Min"
-            }
-            val titleParts = buildList {
-                add(line)
-                if (arrivalClock != null) add("Ankunft $arrivalClock")
-                else if (destination.isNotBlank()) add(destination)
-                if (remainingStops == 1) add("1 Halt") else if (remainingStops > 1) add("$remainingStops Halte")
-            }
-            val secondary = titleParts.joinToString(" · ")
-            WatchFaceTransitCopy(
-                primaryText = nextLabel,
-                secondaryTitle = secondary,
-                shortText = when {
-                    nextMin != null && nextMin <= 0 -> "jetzt"
-                    nextMin != null -> "$nextMin Min"
-                    arrivalClock != null -> arrivalClock
-                    else -> line.take(7)
-                },
-                shortTitle = line.take(7),
-                description = "Linie $line, nächster Halt $nextLabel, $secondary" +
-                    (estimate?.let { ", geschätzt · ${if (it.basis == "bus") "Busposition" else "GPS"}" } ?: ""),
-                active = true,
-                liveTargetAt = liveTarget,
-                validUntil = validUntil
-            )
-        } else {
-            val waitLabel = when {
-                nextMin == null -> "$line · $nextStop"
-                nextMin <= 0 -> "$line jetzt · $nextStop"
-                else -> "$line in $nextMin Min · $nextStop"
-            }
-            val titleParts = buildList {
-                if (arrivalClock != null) add("Ankunft $arrivalClock")
-                if (destination.isNotBlank()) add(destination)
-            }
-            val secondary = titleParts.joinToString(" · ").ifBlank { "Abfahrt verfolgt" }
-            WatchFaceTransitCopy(
-                primaryText = waitLabel,
-                secondaryTitle = secondary,
-                shortText = when {
-                    nextMin != null && nextMin <= 0 -> "jetzt"
-                    nextMin != null -> "$nextMin Min"
-                    arrivalClock != null -> arrivalClock
-                    else -> line.take(7)
-                },
-                shortTitle = line.take(7),
-                description = "$waitLabel, $secondary" +
-                    (estimate?.let { ", geschätzt · ${if (it.basis == "bus") "Busposition" else "GPS"}" } ?: ""),
-                active = true,
-                liveTargetAt = liveTarget,
-                validUntil = validUntil
-            )
+        val minutes = estimate?.minutes?.toInt() ?: nextAt?.let { minutesUntil(it, now) }
+        val duration = when {
+            minutes == null -> null
+            minutes <= 0 -> res.getString(R.string.face_due)
+            else -> res.counted(R.plurals.face_in_minutes, minutes)
         }
+        val primary = when {
+            boarded -> listOfNotNull(nextStop, duration).joinToString(" · ")
+            else -> listOfNotNull(line, duration).joinToString(" ") + " · " + nextStop
+        }
+        val short = when {
+            minutes == null -> arrivalClock ?: line.take(7)
+            minutes <= 0 -> res.getString(R.string.face_due)
+            else -> res.counted(R.plurals.trip_minutes, minutes)
+        }
+        val description = if (boarded) res.getString(R.string.face_line_next, line, primary, secondary) else "$primary, $secondary"
+        val basis = estimate?.let {
+            ", " + res.getString(if (it.basis == "bus") R.string.trip_bus_estimate else R.string.trip_gps_estimate)
+        }.orEmpty()
+        return WatchFaceTransitCopy(primary, secondary, short, line.take(7), description + basis,
+            true, liveTargetAt = nextAt, validUntil = valid)
     }
 
     internal fun minutesUntil(target: Instant, now: Instant): Int =
@@ -194,17 +150,19 @@ object WatchFaceTransitFormat {
 
     /** Expiry handed to Wear OS so stale snapshots disappear instead of freezing as live. */
     internal fun validUntil(map: WatchFaceMapSnapshot?, ride: WatchRide?, now: Instant): Instant? {
-        val activeRide = ride?.takeIf { it.active }
-        val activeMap = map?.takeIf { it.active }
-        return when {
-            activeRide?.cancelled == true -> null
-            activeRide != null && !activeRide.stale(now) ->
-                listOfNotNull(activeRide.freshnessAnchor(), activeMap?.sentAt).minOrNull()?.plusSeconds(120)
-            activeRide != null && WatchFreshness.state(activeRide, now) == WatchDataState.OFFLINE ->
-                activeRide.sentAt.plusSeconds(WatchFreshness.USABLE_MINUTES * 60)
-            activeMap != null && !activeMap.stale(now) -> activeMap.sentAt.plusSeconds(180)
-            else -> null
-        }
+        val current = ride?.takeIf { it.active }
+        val frame = map?.forRide(ride)?.takeUnless { it.stale(now) }
+        if (current == null) return frame?.sentAt?.plusSeconds(180)?.takeIf { it > now }
+        if (WatchFreshness.state(current, now) == WatchDataState.EXPIRED) return null
+        val limit = WatchFreshness.usableUntil(current)
+        if (current.cancelled) return limit
+        val estimate = current.usablePositionEstimate(now)
+        return listOfNotNull(
+            limit,
+            estimate?.expiresAt,
+            frame?.sentAt?.plusSeconds(180)?.takeIf { it > now },
+            current.freshnessAnchor().plusSeconds(120).takeIf { !current.stale(now) && it > now }
+        ).minOrNull()
     }
 }
 
@@ -221,7 +179,7 @@ class RideMapComplicationService : ComplicationDataSourceService() {
         val map = store.watchFaceMap.value?.forRide(ride)
         val mapIntent = Intent(this, WatchActivity::class.java).apply {
             putExtra(WatchActivity.EXTRA_VIEW, WatchActivity.VIEW_MAP)
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val tap = PendingIntent.getActivity(
             this,
@@ -231,7 +189,7 @@ class RideMapComplicationService : ComplicationDataSourceService() {
         )
 
         val now = Instant.now()
-        val bitmap = WatchFaceFallbackMapRenderer.rideImage(map, ride, now)
+        val bitmap = WatchFaceFallbackMapRenderer.rideImage(watchResources(library), map, ride, now)
         if (bitmap == null) {
             listener.onComplicationData(NoDataComplicationData())
             RideTileUpdates.requestPhone(this)
@@ -251,7 +209,7 @@ class RideMapComplicationService : ComplicationDataSourceService() {
 
     override fun getPreviewData(type: ComplicationType): ComplicationData {
         if (type != ComplicationType.PHOTO_IMAGE) return NoDataComplicationData()
-        val bitmap = WatchFaceFallbackMapRenderer.renderPreview(getString(R.string.preview_line), getString(R.string.preview_destination))
+        val bitmap = WatchFaceFallbackMapRenderer.renderPreview(resources, getString(R.string.preview_line), getString(R.string.preview_destination))
         return PhotoImageComplicationData.Builder(
             Icon.createWithBitmap(bitmap),
             PlainComplicationText.Builder(getString(R.string.preview_bus_map)).build()
@@ -269,18 +227,18 @@ class RideDetailComplicationService : ComplicationDataSourceService() {
         val library = store.library.value
         val ride = selectActiveWatchRide(store.ride.value, library)
         val map = store.watchFaceMap.value?.forRide(ride)
-        val copy = WatchFaceTransitFormat.format(map, ride, Instant.now())
+        val now = Instant.now()
+        val copy = WatchFaceTransitFormat.format(watchResources(library), map, ride, now)
         val tap = PendingIntent.getActivity(
             this,
             102,
             Intent(this, WatchActivity::class.java).apply {
                 putExtra(WatchActivity.EXTRA_VIEW, WatchActivity.VIEW_ACTIVE)
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val now = Instant.now()
         val liveTarget = copy.liveTargetAt?.takeIf { it.isAfter(now) }
         val countdown = liveTarget?.let {
             TimeDifferenceComplicationText.Builder(TimeDifferenceStyle.SHORT_SINGLE_UNIT, CountDownTimeReference(it)).build()
@@ -351,24 +309,26 @@ internal object WatchFaceFallbackMapRenderer {
     private val track = Color.rgb(102, 92, 108)
 
     /** The phone's map tile when one arrived, otherwise the route diagram; null without an active ride. */
-    fun rideImage(map: WatchFaceMapSnapshot?, ride: WatchRide?, now: Instant = Instant.now()): Bitmap? {
-        if (map?.active != true && ride?.active != true) return null
+    fun rideImage(res: Resources, map: WatchFaceMapSnapshot?, ride: WatchRide?, now: Instant = Instant.now()): Bitmap? {
+        val frame = map?.forRide(ride)?.takeUnless { it.stale(now) || it.sentAt.plusSeconds(180) <= now }
+        if (frame == null && ride?.active != true) return null
         if (ride?.cancelled == true) return null
         val stale = ride?.takeIf { it.active }?.stale(now) == true || map?.takeIf { it.active }?.stale(now) == true
         val expired = ride?.takeIf { it.active }?.let { WatchFreshness.state(it, now) == WatchDataState.EXPIRED } == true
         if (expired) return null
-        return map?.takeIf { it.active && it.mapPng.isNotEmpty() }?.let { snapshot ->
+        return frame?.takeIf { !stale && it.mapPng.isNotEmpty() }?.let { snapshot ->
             runCatching { BitmapFactory.decodeByteArray(snapshot.mapPng, 0, snapshot.mapPng.size) }.getOrNull()
-        } ?: renderActive(map, ride, stale)
+        } ?: renderActive(res, frame, ride, stale)
     }
 
-    fun renderPreview(line: String, destination: String): Bitmap = render(line = line, destination = destination, boarded = true,
+    fun renderPreview(res: Resources, line: String, destination: String): Bitmap = render(res, line = line, destination = destination, boarded = true,
         progress = 0.54f, totalStops = 8, remainingStops = 4)
 
-    private fun renderActive(map: WatchFaceMapSnapshot?, ride: WatchRide?, stale: Boolean = false): Bitmap {
+    private fun renderActive(res: Resources, map: WatchFaceMapSnapshot?, ride: WatchRide?, stale: Boolean = false): Bitmap {
         val activeMap = map?.takeIf { it.active }
         val boarded = activeMap?.boarded ?: ride?.boarded ?: false
         return render(
+            res,
             line = (activeMap?.line?.ifBlank { null } ?: ride?.line).orEmpty().ifBlank { "Bus" },
             destination = (activeMap?.destination?.ifBlank { null } ?: ride?.destination).orEmpty(),
             boarded = boarded,
@@ -378,14 +338,14 @@ internal object WatchFaceFallbackMapRenderer {
             totalStops = activeMap?.totalStops ?: 0,
             remainingStops = activeMap?.remainingStops ?: 0,
             staleLabel = when {
-                ride?.running == false -> "Fahrt pausiert"
-                stale -> "Stand veraltet"
+                ride?.running == false -> res.getString(R.string.trip_paused)
+                stale -> res.getString(R.string.data_old)
                 else -> null
             }
         )
     }
 
-    private fun render(line: String, destination: String, boarded: Boolean, progress: Float?,
+    private fun render(res: Resources, line: String, destination: String, boarded: Boolean, progress: Float?,
         totalStops: Int, remainingStops: Int, staleLabel: String? = null): Bitmap {
         val bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -454,14 +414,13 @@ internal object WatchFaceFallbackMapRenderer {
         paint.color = soft
         paint.textAlign = Paint.Align.LEFT
         canvas.drawText(staleLabel ?: when {
-            !boarded -> "Wartet auf Einstieg"
-            remainingStops == 1 -> "Noch 1 Halt"
-            remainingStops > 1 -> "Noch $remainingStops Halte"
-            else -> "Unterwegs"
+            !boarded -> res.getString(R.string.map_boarding)
+            remainingStops > 0 -> res.counted(R.plurals.map_remaining, remainingStops)
+            else -> res.getString(R.string.map_on_route)
         }, LEFT, 262f, paint)
         // Says plainly that this is a diagram, so nobody reads the straight line as a street.
         paint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("Ohne Karte", RIGHT, 262f, paint)
+        canvas.drawText(res.getString(R.string.map_no_base), RIGHT, 262f, paint)
         return bitmap
     }
 

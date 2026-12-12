@@ -37,7 +37,7 @@ fun WatchLibrary.restrictSources(): WatchLibrary {
     val withoutRemote = settings.filterKeys { key ->
         !key.startsWith("handoff_") && !key.startsWith("alt_bus_") && !key.startsWith("quick_route_") &&
             key !in remoteRideFields &&
-            (hasSchedule || key != "leave_label" && key != "hub_platform")
+            (hasSchedule || !key.startsWith("leave_") && key != "hub_platform")
     }
     val local = departures.filter { !it.live && !it.cancelled &&
         (it.id.startsWith("offline:") || it.id.startsWith("gtfs:")) }
