@@ -1,6 +1,8 @@
 package de.luca.mitfahrt.wear
 
 import de.luca.mitfahrt.shared.WatchLibrary
+import de.luca.mitfahrt.shared.restrictSources
+import de.luca.mitfahrt.shared.watchVrrAllowed
 import de.luca.mitfahrt.shared.WatchRide
 import de.luca.mitfahrt.shared.transit.ResolvedTimeState
 import de.luca.mitfahrt.shared.transit.SourceDisabledException
@@ -60,8 +62,7 @@ data class DirectDeparture(val at: Instant, val live: Boolean, val cancelled: Bo
  * Only an event with the same line, trip and planned time is used; anything else is no result.
  */
 object DirectVrr {
-    fun isAllowed(settings: Map<String, String>): Boolean =
-        settings[TransitSources.SETTING_VRR_ENABLED] != "false"
+    fun isAllowed(settings: Map<String, String>): Boolean = watchVrrAllowed(settings)
 
     fun parse(root: JSONObject, identity: DepartureIdentity, fetchedAt: Instant): DirectDeparture? {
         val events = root.optJSONArray("stopEvents") ?: return null
@@ -190,14 +191,16 @@ data class ComplicationFace(val title: String, val value: String, val descriptio
  * estimate from the optional channel: both were generated from the same captured phone state.
  */
 internal fun selectActiveWatchRide(ride: WatchRide?, library: WatchLibrary): WatchRide? {
+    if (!watchVrrAllowed(library.settings)) return library.restrictSources().ride
     val libRide = if (library.sentAt != Instant.EPOCH) library.ride else null
     if (libRide == null) return ride
     if (ride == null) return libRide
     return when {
         ride.sentAt.isAfter(libRide.sentAt) -> ride
         libRide.sentAt.isAfter(ride.sentAt) -> libRide
+        ride.active != libRide.active || ride.line != libRide.line || ride.destination != libRide.destination ||
+            ride.boarded != libRide.boarded || ride.nextStop != libRide.nextStop -> libRide
         ride.hasV2Metadata() -> ride.copy(positionEstimate = libRide.positionEstimate)
-        libRide.hasV2Metadata() -> libRide
         else -> libRide
     }
 }

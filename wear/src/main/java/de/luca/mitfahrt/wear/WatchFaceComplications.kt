@@ -216,9 +216,9 @@ class RideMapComplicationService : ComplicationDataSourceService() {
             return
         }
         val store = (application as WatchApplication).store
-        val map = store.watchFaceMap.value
         val library = store.library.value
         val ride = selectActiveWatchRide(store.ride.value, library)
+        val map = store.watchFaceMap.value?.forRide(ride)
         val mapIntent = Intent(this, WatchActivity::class.java).apply {
             putExtra(WatchActivity.EXTRA_VIEW, WatchActivity.VIEW_MAP)
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -266,9 +266,9 @@ class RideMapComplicationService : ComplicationDataSourceService() {
 class RideDetailComplicationService : ComplicationDataSourceService() {
     override fun onComplicationRequest(request: ComplicationRequest, listener: ComplicationRequestListener) {
         val store = (application as WatchApplication).store
-        val map = store.watchFaceMap.value
         val library = store.library.value
         val ride = selectActiveWatchRide(store.ride.value, library)
+        val map = store.watchFaceMap.value?.forRide(ride)
         val copy = WatchFaceTransitFormat.format(map, ride, Instant.now())
         val tap = PendingIntent.getActivity(
             this,

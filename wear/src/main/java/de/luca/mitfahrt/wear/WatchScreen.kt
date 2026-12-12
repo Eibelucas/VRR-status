@@ -124,7 +124,7 @@ fun WatchScreen(
         if (view == WatchActivity.VIEW_MAP) {
             val mapMode = library.settings["watch_map_mode"] ?: "focus"
             WatchLiveMapView(
-                map = watchFaceMap,
+                map = watchFaceMap?.forRide(activeRide),
                 ride = activeRide,
                 now = now,
                 mapMode = mapMode,
