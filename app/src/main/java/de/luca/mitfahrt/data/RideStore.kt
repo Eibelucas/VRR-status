@@ -54,7 +54,8 @@ internal fun Ride.forVrrSetting(enabled: Boolean): Ride {
 
 internal fun TrackingState.forVrrSetting(enabled: Boolean): TrackingState =
     if (enabled) this else copy(ride = ride?.forVrrSetting(false), candidates = emptyList(),
-        routeShape = null, alternateBus = null, forecastDivergence = null, transferHandoff = null)
+        routeShape = null, alternateBus = null, forecastDivergence = null, transferHandoff = null,
+        message = message.takeIf { transferHandoff == null })
 
 class RideStore(context: Context, private val onRideUpdated: (Ride) -> Unit = {}) {
     private val settings = AppSettingsStore(context)

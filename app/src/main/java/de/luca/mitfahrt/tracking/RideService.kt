@@ -14,6 +14,7 @@ import android.net.Network
 import android.net.wifi.WifiManager
 import android.os.*
 import de.luca.mitfahrt.MitfahrtApplication
+import de.luca.mitfahrt.R
 import de.luca.mitfahrt.data.*
 import de.luca.mitfahrt.shared.transit.SourceDisabledException
 import de.luca.mitfahrt.widgets.WidgetTilePrefetcher
@@ -294,7 +295,11 @@ class RideService : Service(), LocationListener {
         if (loop == null) {
             sessionStart = SystemClock.elapsedRealtime()
             startSensors()
-            observer = scope.launch { store.state.collect { notifications.post(it) } }
+            observer = scope.launch {
+                kotlinx.coroutines.flow.combine(store.state, customization.state, app.companion.state, app.companionNext) {
+                    state, _, _, _ -> state
+                }.collect { notifications.post(it) }
+            }
             liveLoop = scope.launch {
                 while (isActive) {
                     ensureRouteShape()
@@ -418,19 +423,20 @@ class RideService : Service(), LocationListener {
                     if (ArrivalAlertPolicy.exitDue(current, alertOptions, checkNow) && currentRide != null) {
                         val id = ExitAlarm.id(currentRide)
                         val gpsBased = current.lastRefreshFailed || checkNow.epochSecond - currentRide.fetchedAt.epochSecond !in -30..120
-                        val comp = app.companion.state.value?.takeIf { it.trackedKey == currentRide.departure.key }
-                        val liveNext = app.companionNext.value
-                        val transfer = comp?.let { companionTransferHint(it, liveNext, checkNow) ?: JourneyCompanions.transferHint(it) }
-                        val emitted = id != null && emitAlert(id, "exit", if (transfer != null) "Bald umsteigen" else "Bald aussteigen",
-                            "Nächster Ausstieg: ${shortName(currentRide.exitTargetStop()?.name.orEmpty())}" +
-                                (if (gpsBased) " · per GPS erkannt" else "") + (transfer?.let { " · $it" } ?: ""),
+                        val currentSettings = customization.current()
+                        val res = AppLocale.resources(this@RideService, currentSettings.string(AppLocale.SETTING_KEY))
+                        val comp = app.companion.state.value?.takeIf { currentSettings.vrrEnabled() && it.trackedKey == currentRide.departure.key }
+                        val transfer = comp?.let { res.connectionText(it, currentRide, app.companionNext.value, checkNow, currentSettings.vrrEnabled()) }
+                        val exitTitle = res.getString(if (transfer != null) R.string.ride_transfer_alert else R.string.ride_exit_alert)
+                        val exitAt = res.getString(R.string.ride_exit_at, shortName(currentRide.exitTargetStop()?.name.orEmpty()))
+                        val emitted = id != null && emitAlert(id, "exit", exitTitle,
+                            listOfNotNull(exitAt, res.getString(R.string.ride_gps).takeIf { gpsBased }, transfer).joinToString(" · "),
                             currentRide.exitTargetStop()?.estimated?.takeIf { it > checkNow } ?: checkNow.plusSeconds(60), runtime)
                         if (emitted) fireHomeAssistantWebhook(HomeAssistantWebhook.EVENT_EXIT_APPROACHING, currentRide.departure.line)
                         // Spoken only together with the vibration it accompanies, so it never repeats.
                         val exitRoute = SpeechRoute.of(settings.string("exit_audio", "off"))
                         if (emitted && exitRoute != SpeechRoute.OFF) speechFor().speak(
-                            (if (transfer != null) "Bald umsteigen. " else "Bald aussteigen. ") +
-                                "Nächster Ausstieg: ${shortName(currentRide.exitTargetStop()?.name.orEmpty())}.", exitRoute) {
+                            "$exitTitle. $exitAt.", exitRoute) {
                             val active = store.state.value
                             active.running && active.ride?.let(ExitAlarm::id) == id &&
                                 SpeechRoute.of(customization.current().string("exit_audio", "off")) == exitRoute
@@ -695,31 +701,35 @@ class RideService : Service(), LocationListener {
                 .getOrElse { if (it is CancellationException) throw it; null } ?: return@launch
             if (!customization.current().vrrEnabled()) return@launch
             val active = app.companion.state.value
-            if (active?.journey?.key != comp.journey.key || active.legIndex != comp.legIndex) return@launch
-            app.companionNext.value = nextRide
+            if (active?.journey?.key != comp.journey.key || active.legIndex != comp.legIndex ||
+                active.startedAt != comp.startedAt || active.trackedKey != store.state.value.ride?.departure?.key) return@launch
             val checkNow = Instant.now()
+            if (JourneyCompanions.freshConnection(active, nextRide, checkNow) == null) return@launch
+            val settings = customization.current()
+            if (!settings.vrrEnabled()) return@launch
+            val res = AppLocale.resources(this@RideService, settings.string(AppLocale.SETTING_KEY))
+            app.companionNext.value = nextRide
             val evaluation = JourneyCompanions.transfer(active, store.state.value.ride, nextRide, checkNow)
             val line = nextLeg.line.ifBlank { nextLeg.lineName }
+            val from = "$line " + res.getString(R.string.leg_from, shortName(nextLeg.origin.name))
             if (evaluation != null) {
                 when {
                     evaluation.outgoingCancelled -> emitAlert(
                         "transfer_cancel/${nextRide.departure.key}", "cancelled",
-                        "Anschluss fällt aus: $line",
-                        "${shortName(nextLeg.origin.name)} · Bitte Alternative prüfen",
+                        res.getString(R.string.leg_transfer_info, line, res.getString(R.string.leg_hint_cancel)),
+                        shortName(nextLeg.origin.name) + " · " + res.getString(R.string.ride_alt_check),
                         checkNow.plusSeconds(180), runtime
                     )
                     evaluation.risk == TransferRisk.MISSED -> emitAlert(
                         "transfer_missed/${nextRide.departure.key}", "delay",
-                        "Anschluss voraussichtlich verpasst",
-                        "$line ab ${shortName(nextLeg.origin.name)} nicht mehr erreichbar",
+                        res.getString(R.string.leg_missed), from,
                         checkNow.plusSeconds(180), runtime
                     )
                     evaluation.risk == TransferRisk.TIGHT -> {
                         val mins = (evaluation.slackSeconds / 60).coerceAtLeast(0)
                         emitAlert(
                             "transfer_tight/${nextRide.departure.key}", "delay",
-                            "Knapper Umstieg ($mins Min)",
-                            "$line ab ${shortName(nextLeg.origin.name)}",
+                            res.getString(R.string.leg_hint_tight, res.getString(R.string.departure_minutes, mins)), from,
                             checkNow.plusSeconds(180), runtime
                         )
                     }
@@ -734,26 +744,14 @@ class RideService : Service(), LocationListener {
                 if (change != null) {
                     emitAlert(
                         "transfer_platform/${nextRide.departure.key}/$livePlatform", "delay",
-                        "Anschluss-Steig geändert: ${change.previous} -> ${change.current}",
-                        "$line ab ${shortName(nextLeg.origin.name)}",
+                        res.getString(R.string.ride_platform_change,
+                            PlatformHubHelper.formatPlatform(change.previous)?.let(res::platformText) ?: change.previous,
+                            PlatformHubHelper.formatPlatform(change.current)?.let(res::platformText) ?: change.current), from,
                         checkNow.plusSeconds(180), runtime
                     )
                 }
             }
         }
-    }
-
-    private fun companionTransferHint(comp: JourneyCompanion, nextRide: Ride?, now: Instant): String? {
-        val nextLeg = comp.nextLeg ?: return null
-        val freshNext = nextRide?.takeIf {
-            it.departure.key == nextLeg.asDeparture(comp.journey.fetchedAt)?.key &&
-                now.epochSecond - it.fetchedAt.epochSecond in -30..180
-        } ?: return null
-        val line = nextLeg.line.ifBlank { nextLeg.lineName }
-        val depTime = freshNext.stops.getOrNull(freshNext.boardingIndex)?.estimatedDeparture ?: freshNext.departure.effective
-        val platform = PlatformHubHelper.formatPlatform(freshNext.departure.platform.ifBlank { nextLeg.origin.platform })
-        val status = if (freshNext.departure.cancelled) "fällt aus" else "um ${clockTime(depTime)} (Live)"
-        return listOfNotNull("Umstieg: $line $status", platform).joinToString(", ")
     }
 
     /** Records an own observation (ReportSource.OWN) and switches straight to the next bus reaching the same exit target. */
@@ -1064,22 +1062,22 @@ class RideService : Service(), LocationListener {
         }
         if (next.phase == BoardingPhase.ENDED && state.boarding?.phase != BoardingPhase.ENDED && next.exitAtTarget && ride.boarded) {
             app.journeyReports.noteEnd(de.luca.mitfahrt.reports.RideEnd.GPS_EXIT)
-            val comp = app.companion.state.value?.takeIf { it.trackedKey == ride.departure.key && it.nextLeg != null }
+            val enabled = customization.current().vrrEnabled()
+            val comp = app.companion.state.value?.takeIf { enabled && it.trackedKey == ride.departure.key }
             val nextLeg = comp?.nextLeg
-            if (comp != null && nextLeg != null) {
-                val liveNext = app.companionNext.value?.takeIf {
-                    it.departure.key == nextLeg.asDeparture(comp.journey.fetchedAt)?.key
-                }
+            val liveNext = comp?.let { JourneyCompanions.freshConnection(it, app.companionNext.value, now) }
+            val status = comp?.let { JourneyCompanions.nextStatus(it, liveNext, now, enabled) }
+            if (nextLeg != null && status != null && !status.cancelled) {
                 val handoff = TransferHandoff(
-                    nextLine = nextLeg.line.ifBlank { nextLeg.lineName },
+                    nextLine = status.line,
                     nextDestination = shortName(nextLeg.destination.name),
                     nextStopName = shortName(nextLeg.origin.name),
-                    nextPlatform = liveNext?.departure?.platform?.ifBlank { nextLeg.origin.platform } ?: nextLeg.origin.platform,
-                    nextDepartureAt = liveNext?.stops?.getOrNull(liveNext.boardingIndex)?.estimatedDeparture
-                        ?: liveNext?.departure?.effective
-                        ?: nextLeg.origin.estimatedDeparture
-                        ?: nextLeg.origin.plannedDeparture,
-                    expiresAt = now.plusSeconds(300)
+                    nextPlatform = status.platform,
+                    nextDepartureAt = status.planned,
+                    expiresAt = now.plusSeconds(300),
+                    forecastAt = status.forecast,
+                    observedAt = liveNext?.fetchedAt,
+                    scheduledPlatform = nextLeg.origin.platform
                 )
                 store.setRide(null)
                 store.update { it.copy(running = true, monitoring = false, transferHandoff = handoff,

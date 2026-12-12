@@ -93,7 +93,7 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
         val hubPlatform = if (ride != null && !ride.boarded && PlatformHubHelper.isMultiPlatformHub(ride.departure.stopId, ride.departure.stopName)) {
             PlatformHubHelper.formatPlatform(ride.departure.platform).orEmpty()
         } else ""
-        val handoff = tracking.transferHandoff?.takeIf { it.expiresAt.isAfter(now) }
+        val handoff = tracking.transferHandoff?.currentAt(now)
         val altBus = tracking.alternateBus
 
         val preferenceKeys = listOf("app_language", "watch_start", "watch_detail", "watch_show_connection", "watch_actions", "watch_tile", "watch_tile_id",

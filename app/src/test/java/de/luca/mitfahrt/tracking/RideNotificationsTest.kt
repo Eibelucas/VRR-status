@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.provider.Settings
 import de.luca.mitfahrt.data.*
+import de.luca.mitfahrt.shared.transit.TransitSources
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -121,7 +122,74 @@ class RideNotificationsTest {
             if (i == 0) stop.copy(estimatedArrival = now.plusSeconds(180), cancelled = true) else stop })
         val notification = RideNotifications(context).build(TrackingState(r, running = true), now)
         assertFalse(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
-        assertTrue(notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Keine Live-Zeit"))
+        assertTrue(notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Bus fällt aus"))
+        assertFalse(notification.actions.any { it.title == "Bin im Bus" })
+    }
+
+    @Test fun englishBoardingUsesTheDepartureAndNeverRepeatsAnOldDelay() {
+        val settings = AppSettingsStore(context)
+        try {
+            settings.set("app_language", "en")
+            settings.set("notification_map", "false")
+            val notifications = RideNotifications(context)
+            val dep = Departure("route", "F10", "Nordplatz", "a", "Westplatz", "trip",
+                now.plusSeconds(240), now.plusSeconds(360), "Bstg.7", observedAt = now, platformCount = 4)
+            val stop = RideStop("a", "Westplatz", null, now.plusSeconds(180), dep.planned)
+            val ride = Ride(dep, listOf(stop, RideStop("b", "Nordplatz", null, now.plusSeconds(600), null)), 0, now, boarded = false)
+            val state = TrackingState(ride, running = true)
+            val live = notifications.build(state, now)
+            assertTrue(live.extras.getCharSequence(Notification.EXTRA_TITLE).toString().startsWith("Platform 7"))
+            assertTrue(live.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Departs in 6:00"))
+            assertTrue(live.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("+2 min at boarding"))
+            val stale = notifications.build(state.copy(ride = ride.copy(departure = dep.copy(observedAt = now.minusSeconds(121)))), now)
+            assertEquals("No live time · Schedule 09:04", stale.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertFalse(stale.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            val cancelled = notifications.build(state.copy(ride = ride.copy(stops = listOf(stop.copy(cancelled = true), ride.terminal))), now)
+            assertEquals("Bus cancelled", cancelled.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertFalse(cancelled.actions.any { it.title == "On board" })
+            settings.set("app_language", "de")
+            assertTrue(notifications.build(state, now).extras.getCharSequence(Notification.EXTRA_TITLE).toString().startsWith("Steig 7"))
+        } finally { settings.close() }
+    }
+
+    @Test fun transferForecastExpiresDuringHandoffAndOptOutHidesEverything() {
+        val settings = AppSettingsStore(context)
+        try {
+            settings.set("app_language", "en")
+            settings.set(TransitSources.SETTING_VRR_ENABLED, "true")
+            val handoff = TransferHandoff("F11", "Nordplatz", "Westplatz", "Gleis 7", now.plusSeconds(240),
+                now.plusSeconds(300), now.plusSeconds(360), now, "Gleis 2")
+            val state = TrackingState(running = true, transferHandoff = handoff, message = "F11 Westplatz")
+            val notifications = RideNotifications(context)
+            val fresh = notifications.build(state, now.plusSeconds(120))
+            assertEquals("from Westplatz · 09:06 live · Track 7", fresh.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertEquals("Continue on F11", fresh.actions.first().title)
+            val old = notifications.build(state, now.plusSeconds(121))
+            assertEquals("from Westplatz · 09:04 scheduled · Track 2", old.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertNull(handoff.currentAt(now.plusSeconds(300)))
+            settings.set(TransitSources.SETTING_VRR_ENABLED, "false")
+            val off = notifications.build(state, now)
+            for (key in listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT)) {
+                val value = off.extras.getCharSequence(key).toString()
+                assertFalse(value.contains("F11") || value.contains("Westplatz") || value.contains("Track 7"))
+            }
+            assertEquals(listOf("End"), off.actions.map { it.title.toString() })
+        } finally { settings.close() }
+    }
+
+    @Test fun transferNotificationDistinguishesForecastFromTimetable() {
+        val en = AppLocale.resources(context, "en")
+        val at = TripFixtures.T0
+        val journey = TripParser.journeys(TripFixtures.root(TripFixtures.busAndTrain()), at).single()
+        val comp = JourneyCompanions.start(journey, at)!!
+        val dep = comp.nextLeg!!.asDeparture(at)!!
+        val stop = RideStop(dep.stopId, dep.stopName, null, null, dep.planned)
+        val plain = Ride(dep, listOf(stop), 0, at)
+        val live = plain.copy(stops = listOf(stop.copy(estimatedDeparture = at.plusSeconds(1320))))
+        assertTrue(en.connectionText(comp, null, plain, at, true)!!.contains("08:20 scheduled"))
+        assertTrue(en.connectionText(comp, null, live, at, true)!!.contains("08:22 live"))
+        assertTrue(en.connectionText(comp, null, live, at.plusSeconds(121), true)!!.contains("08:20 scheduled"))
+        assertNull(en.connectionText(comp, null, live, at, false))
     }
 
     @Test fun `disabling Now Bar retains foreground notification without requesting promotion`() {

@@ -309,8 +309,18 @@ data class TransferHandoff(
     val nextDestination: String,
     val nextStopName: String,
     val nextPlatform: String,
+    /** Scheduled fallback for the full handoff window. */
     val nextDepartureAt: Instant?,
-    val expiresAt: Instant
+    val expiresAt: Instant,
+    val forecastAt: Instant? = null,
+    val observedAt: Instant? = null,
+    val scheduledPlatform: String = nextPlatform
 ) {
+    fun currentAt(now: Instant): TransferHandoff? = when {
+        !expiresAt.isAfter(now) -> null
+        observedAt != null && now.epochSecond - observedAt.epochSecond in -30..120 -> this
+        else -> copy(nextPlatform = scheduledPlatform, forecastAt = null, observedAt = null)
+    }
+
     val label: String get() = "Weiter mit $nextLine"
 }
