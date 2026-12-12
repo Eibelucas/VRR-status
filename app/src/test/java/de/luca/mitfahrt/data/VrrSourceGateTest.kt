@@ -91,6 +91,44 @@ class VrrSourceGateTest {
     }
 
     @Test
+    fun disabledSourceCannotRestoreOrRepublishOldUpdates() {
+        val settings = AppSettingsStore(app)
+        val store = RideStore(app)
+        val timestamp = Instant.now()
+        val cached = fictionalRide.copy(
+            fetchedAt = timestamp, gpsPassedIndex = 0, targetStopIndex = 1,
+            departure = fictionalDeparture.copy(cancelled = true, notices = listOf("Musterhinweis")),
+            stops = listOf(fictionalRide.stops.first(), fictionalRide.terminal.copy(
+                arrival = timestamp.plusSeconds(900), estimatedArrival = timestamp.plusSeconds(960), cancelled = true))
+        )
+        store.setRide(cached)
+        assertTrue(settings.set(TransitSources.SETTING_VRR_ENABLED, "false"))
+        store.hideVrrUpdates()
+        store.update { it.copy(ride = cached, candidates = listOf(cached.departure)) }
+        assertTrue(store.state.value.candidates.isEmpty())
+        val restarted = RideStore(app)
+        listOf(store.state.value.ride, store.lastRide.value, restarted.state.value.ride, restarted.lastRide.value).forEach {
+            val ride = requireNotNull(it)
+            assertEquals(cached.departure.key, ride.departure.key)
+            assertEquals(0, ride.gpsPassedIndex)
+            assertEquals(1, ride.targetStopIndex)
+            assertNull(ride.departure.estimated)
+            assertNull(ride.departure.observedAt)
+            assertTrue(ride.departure.platform.isEmpty() && ride.departure.notices.isEmpty())
+            assertFalse(ride.departure.cancelled)
+            assertTrue(ride.stops.none { stop -> stop.cancelled || stop.estimated != null })
+        }
+        val model = WidgetPresenter.present(
+            WidgetConfig(WidgetKind.ACTIVE, info = de.luca.mitfahrt.widgets.InfoLevel.DETAILED),
+            WidgetSnapshot(), timestamp, active = ActiveRideInput(cached, true, false, false))
+        assertTrue(model.rows.isNotEmpty())
+        assertTrue(model.rows.all { it.timeKind == TimeKind.SCHEDULE && it.title != "Musterhinweis" })
+        val local = fictionalRide.copy(departure = fictionalDeparture.copy(lineId = "gtfs:F10"))
+        assertEquals(local, local.forVrrSetting(false))
+        settings.close()
+    }
+
+    @Test
     fun `disabled VrrClient performs zero outgoing calls across every endpoint and clears path cache`() = runBlocking {
         var enabled = true
         val requests = AtomicInteger(0)

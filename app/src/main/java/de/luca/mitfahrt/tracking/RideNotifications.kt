@@ -74,11 +74,12 @@ class RideNotifications(private val context: Context) {
     fun build(state: TrackingState, now: Instant = Instant.now()): Notification =
         buildWithTiles(state, now).first
 
-    private fun buildWithTiles(state: TrackingState, now: Instant): Pair<Notification, List<TileCoord>> {
+    private fun buildWithTiles(input: TrackingState, now: Instant): Pair<Notification, List<TileCoord>> {
         val open = PendingIntent.getActivity(context, 0, openAppIntent(), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = serviceAction(RideService.STOP, 1)
-        val ride = state.ride
         val settings = readSettings()
+        val state = input.forVrrSetting(settings.vrrEnabled())
+        val ride = state.ride
         val promoted = settings.bool("nowbar_enabled", true)
         val lockscreenDetails = settings.bool("lockscreen_details", true)
         val builder = Notification.Builder(context, CHANNEL)
@@ -319,10 +320,11 @@ class RideNotifications(private val context: Context) {
     fun buildMapNotification(state: TrackingState, now: Instant = Instant.now()): Notification? =
         buildMapNotificationWithTiles(state, now)?.first
 
-    private fun buildMapNotificationWithTiles(state: TrackingState, now: Instant): Pair<Notification, List<TileCoord>>? {
-        val ride = state.ride?.takeUnless { it.demo } ?: return null
-        if (!state.running) return null
+    private fun buildMapNotificationWithTiles(input: TrackingState, now: Instant): Pair<Notification, List<TileCoord>>? {
+        if (!input.running) return null
         val settings = readSettings()
+        val state = input.forVrrSetting(settings.vrrEnabled())
+        val ride = state.ride?.takeUnless { it.demo } ?: return null
         if (!settings.bool("notification_map", true) || !settings.bool("lockscreen_details", true)) return null
         val activeMode = mapMode(context)
         val rendered = renderMapBitmap(state, settings, now, width = 900, height = 460, mode = activeMode) ?: return null

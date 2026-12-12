@@ -3,6 +3,8 @@ package de.luca.mitfahrt.watch
 import android.content.Context
 import com.google.android.gms.wearable.PutDataRequest
 import com.google.android.gms.wearable.Wearable
+import de.luca.mitfahrt.data.forVrrSetting
+import de.luca.mitfahrt.data.vrrEnabled
 import de.luca.mitfahrt.data.RideStore
 import de.luca.mitfahrt.shared.WatchProtocol
 import kotlinx.coroutines.*
@@ -111,8 +113,8 @@ class WatchPublisher(context: Context, private val store: RideStore) {
             if (now.epochSecond - connectedAt.epochSecond >= 30) {
                 connected = Wearable.getNodeClient(contextRef).connectedNodes.await().isNotEmpty(); connectedAt = now
             }
-            val tracking = store.state.value
             val currentSettings = settings.current()
+            val tracking = store.state.value.forVrrSetting(currentSettings.vrrEnabled())
             val snapshot = tracking.snapshotForWatch(now, currentSettings)
             val normalizedKey = snapshot.copy(sentAt = Instant.EPOCH).toString()
             val rideChanged = normalizedKey != lastRideKey

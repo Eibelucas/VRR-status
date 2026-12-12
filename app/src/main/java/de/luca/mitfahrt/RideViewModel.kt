@@ -323,36 +323,24 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             if (message != null) { actionState.value = message; app.archive.clearError() }
         } }
         var lastRegionId = settingsStore.current().regionProfile().id
+        var lastVrrEnabled = settingsStore.state.value.vrrEnabled()
         viewModelScope.launch {
             settingsStore.state.collect { config ->
                 val currentRegionId = config.regionProfile().id
-                if (currentRegionId != lastRegionId) {
+                val disabled = lastVrrEnabled && !config.vrrEnabled()
+                lastVrrEnabled = config.vrrEnabled()
+                if (currentRegionId != lastRegionId || (disabled && regionUsesVrr(config))) {
                     lastRegionId = currentRegionId
                     queryJob?.cancel(); job?.cancel()
                     nearbyJob?.cancel(); boardsJob?.cancel(); plannedJob?.cancel()
                     alternativeJob?.cancel(); companionNextJob?.cancel()
                     companionNextState.value = null
                     mutable.value = SearchState(regionId = currentRegionId)
-                    if (!regionUsesVrr(config)) {
-                        homeState.value = homeState.value.copy(
-                            stops = emptyList(), departures = emptyList(), loading = false, departuresLoading = false
-                        )
-                        planDepartureState.value = PlanDeparturesState()
-                        alternativeState.value = AlternativesState()
-                    }
-                } else if (!config.vrrEnabled() && regionUsesVrr(config)) {
-                    nearbyJob?.cancel(); boardsJob?.cancel(); plannedJob?.cancel()
-                    alternativeJob?.cancel(); companionNextJob?.cancel()
-                    companionNextState.value = null
                     homeState.value = homeState.value.copy(
                         stops = emptyList(), departures = emptyList(), loading = false, departuresLoading = false
                     )
                     planDepartureState.value = PlanDeparturesState()
                     alternativeState.value = AlternativesState()
-                    mutable.value = mutable.value.copy(
-                        stops = emptyList(), departures = emptyList(), previewRide = null,
-                        resolvedBoard = null, boardNotice = null, searched = false, loading = false
-                    )
                 }
             }
         }

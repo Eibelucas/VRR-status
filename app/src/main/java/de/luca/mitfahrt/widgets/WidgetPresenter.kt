@@ -5,6 +5,7 @@ import de.luca.mitfahrt.data.LeaveCountdown
 import de.luca.mitfahrt.data.PlatformHubHelper
 import de.luca.mitfahrt.data.ReachabilityState
 import de.luca.mitfahrt.data.Ride
+import de.luca.mitfahrt.data.forVrrSetting
 import de.luca.mitfahrt.data.RideStop
 import de.luca.mitfahrt.data.boardingTime
 import de.luca.mitfahrt.data.clockTime
@@ -196,7 +197,7 @@ object WidgetPresenter {
                 statusLine = "Keine Fahrt aktiv", message = "Fahrt in der App wählen", open = openRide)
         }
         // A display refresh is only used for the same trip and only while it is newer and VRR is allowed.
-        val ride = if (!input.vrrEnabled) stored
+        val ride = if (!input.vrrEnabled) stored.forVrrSetting(false)
         else snapshot.ride?.takeIf { it.fetchedAt.isAfter(stored.fetchedAt) }
             ?.let { mergeDisplayRide(stored, it) } ?: stored
         val vrrAllowed = input.vrrEnabled || ride.demo

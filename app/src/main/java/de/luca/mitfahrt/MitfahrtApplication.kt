@@ -156,14 +156,7 @@ class MitfahrtApplication : Application() {
                     routeShapes.clearMemoryCache()
                     de.luca.mitfahrt.widgets.WidgetStore(this@MitfahrtApplication).clearSnapshots()
                     companionNext.value = null
-                    store.update {
-                        it.copy(
-                            routeShape = null,
-                            forecastDivergence = null,
-                            alternateBus = null,
-                            candidates = emptyList()
-                        )
-                    }
+                    store.hideVrrUpdates()
                     runCatching { watch.requestPublish(forceMap = true) }
                 }
                 runCatching {
