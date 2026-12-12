@@ -26,7 +26,7 @@ fun TrackingState.watchSnapshot(
     } else null
     val boarding = ride.boardingTime()
     val vrrDisabled = TransitSources.VRR_EFA_ID in policy.disabledSources && !ride.demo &&
-        !ride.departure.lineId.startsWith("offline:")
+        !ride.departure.localSchedule
     val extrapolatedBoarded = ride.boarded && !ride.demo && !vrrDisabled &&
         ride.displayTarget().estimated == null && ride.departure.estimated != null
 
@@ -43,7 +43,11 @@ fun TrackingState.watchSnapshot(
         extrapolatedBoarded && resolved.time.stalePrediction != null -> ride.displayTarget().effective(ride.offsetSeconds)
         else -> resolved.time.plannedAt
     }
-    val plannedBoardingAt = if (!ride.boarded) resolved.time.plannedAt else ride.stops.getOrNull(ride.boardingIndex)?.planned ?: ride.departure.planned
+    val plannedBoardingAt = when {
+        !ride.boarded -> resolved.time.plannedAt
+        vrrDisabled -> null
+        else -> ride.stops.getOrNull(ride.boardingIndex)?.planned ?: ride.departure.planned
+    }
     val plannedTerminalAt = if (ride.boarded) resolved.time.plannedAt else if (vrrDisabled) null else ride.displayTarget().planned
 
     val sourceTimestamp = when {
@@ -59,6 +63,8 @@ fun TrackingState.watchSnapshot(
 
     val sourceLabel = when {
         ride.demo -> "Demo"
+        resolved.time.state == ResolvedTimeState.NO_LIVE_TIME -> "Keine Live-Zeit"
+        ride.departure.localSchedule -> "Lokaler Fahrplan"
         !ride.boarded && !resolved.time.countdownAllowed -> "Keine Live-Zeit"
         resolved.time.state == ResolvedTimeState.LIVE -> if (extrapolatedBoarded) "Geschätzt" else "VRR live"
         extrapolatedBoarded && resolved.time.stalePrediction != null -> "Geschätzt"

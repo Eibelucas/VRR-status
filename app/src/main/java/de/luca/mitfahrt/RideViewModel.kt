@@ -1088,7 +1088,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             actionState.value = "Testdaten (nicht live) können nicht als echte Fahrt begleitet werden."
             return
         }
-        if (!regionUsesVrr(active) || !active.vrrEnabled() || departure.lineId.startsWith("offline:")) {
+        if (!regionUsesVrr(active) || !active.vrrEnabled() || departure.localSchedule) {
             actionState.value = "Fahrtbegleitung ist für diese Datenquelle noch nicht verfügbar."
             return
         }

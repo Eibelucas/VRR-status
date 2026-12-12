@@ -40,9 +40,10 @@ fun TrackingState.resolveRideStatus(
     val stopId = if (!currentRide.boarded) boardingStop?.id ?: currentRide.departure.stopId else targetStop.id
     val stopName = if (!currentRide.boarded) boardingStop?.name ?: currentRide.departure.stopName else targetStop.name
 
-    val isLocalOffline = currentRide.departure.lineId.startsWith("offline:")
+    val isLocalOffline = currentRide.departure.localSchedule
     val primarySource: SourceDescriptor = when {
         currentRide.demo -> TransitSources.demo()
+        currentRide.departure.lineId.startsWith("gtfs:") -> TransitSources.localGtfsImport()
         isLocalOffline -> TransitSources.localOfflineTimetable()
         else -> TransitSources.vrrEfa()
     }

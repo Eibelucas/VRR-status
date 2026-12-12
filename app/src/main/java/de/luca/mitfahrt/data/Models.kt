@@ -40,6 +40,10 @@ data class Departure(
     val delayMinutes: Int get() = ((effective.epochSecond - planned.epochSecond) / 60).toInt()
 }
 
+/** Only these identifiers describe imported schedules, never an address for an EFA request. */
+internal val Departure.localSchedule: Boolean
+    get() = lineId.startsWith("offline:") || lineId.startsWith("gtfs:")
+
 /** A scheduled departure or an undated old prediction is not a live countdown. */
 fun Departure.liveEstimate(now: Instant): Instant? = estimated?.takeIf {
     !cancelled && observedAt?.let { at -> now.epochSecond - at.epochSecond in -30..120 } == true

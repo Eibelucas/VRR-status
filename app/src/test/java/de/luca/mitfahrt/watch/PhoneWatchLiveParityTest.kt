@@ -122,4 +122,28 @@ class PhoneWatchLiveParityTest {
         assertNull(snapshot.boardingAt)
         assertTrue(snapshot.stale(now))
     }
+
+    @Test fun disabledVrrCannotLeaveTheOldBoardingTimeInABoardedSnapshot() {
+        val policy = SourcePolicy(disabledSources = setOf(TransitSources.VRR_EFA_ID))
+        val snapshot = stateAt(boarded).watchSnapshot(t0, policy)
+        assertTrue(snapshot.active && snapshot.boarded)
+        assertNull(snapshot.boardingAt)
+        assertNull(snapshot.plannedBoardingAt)
+        assertNull(snapshot.plannedTerminalAt)
+        assertNull(snapshot.terminalAt)
+        assertNull(snapshot.fetchedAt)
+        assertNull(snapshot.liveObservedAt)
+    }
+
+    @Test fun localGtfsKeepsItsScheduleAndCannotBeTreatedAsALiveSource() {
+        val local = waiting.copy(departure = waiting.departure.copy(lineId = "gtfs:F10"))
+        for (policy in listOf(SourcePolicy(), SourcePolicy(disabledSources = setOf(TransitSources.VRR_EFA_ID)))) {
+            val snapshot = stateAt(local).watchSnapshot(t0, policy)
+            assertEquals(TransitSources.LOCAL_GTFS_IMPORT_ID, snapshot.sourceId)
+            assertEquals(ResolvedTimeState.SCHEDULE_ONLY.name, snapshot.timeState)
+            assertNull(snapshot.boardingAt)
+            assertNull(snapshot.liveObservedAt)
+            assertEquals(local.stops[local.boardingIndex].planned, snapshot.plannedBoardingAt)
+        }
+    }
 }

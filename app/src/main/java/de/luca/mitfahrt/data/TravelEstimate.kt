@@ -87,5 +87,5 @@ internal fun Ride.positionEstimateForDisplay(
     policy: SourcePolicy,
     estimate: TravelEstimate?
 ): TravelEstimate? =
-    if (!demo && !departure.lineId.startsWith("offline:") && TransitSources.VRR_EFA_ID in policy.disabledSources) null
+    if (!demo && !departure.localSchedule && TransitSources.VRR_EFA_ID in policy.disabledSources) null
     else TravelEstimator.fallback(this, now, liveAllowed, estimate)

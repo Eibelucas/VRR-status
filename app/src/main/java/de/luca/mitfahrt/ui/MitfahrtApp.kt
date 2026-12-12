@@ -764,7 +764,7 @@ internal fun RideHero(
 ) {
     val resolved = TrackingState(ride = ride, running = liveAllowed, lastRefreshFailed = !liveAllowed)
         .resolveRideStatus(now, policy)
-    val vrrDisabled = !ride.demo && !ride.departure.lineId.startsWith("offline:") &&
+    val vrrDisabled = !ride.demo && !ride.departure.localSchedule &&
         TransitSources.VRR_EFA_ID in policy.disabledSources
     val positionEstimate = ride.positionEstimateForDisplay(now, liveAllowed, policy, estimate)
     val dataFresh = resolved?.time?.state == ResolvedTimeState.LIVE || ride.demo
@@ -2017,7 +2017,7 @@ private fun sourceText(
     policy: SourcePolicy = SourcePolicy()
 ): String {
     val resolved = tracking.resolveRideStatus(now, policy)
-    val vrrDisabled = !ride.demo && !ride.departure.lineId.startsWith("offline:") &&
+    val vrrDisabled = !ride.demo && !ride.departure.localSchedule &&
         TransitSources.VRR_EFA_ID in policy.disabledSources
     return when {
         ride.demo -> "Demofahrt · Keine echten Fahrtdaten"

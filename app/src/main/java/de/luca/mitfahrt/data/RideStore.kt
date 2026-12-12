@@ -46,7 +46,7 @@ internal fun TrackingState.acceptsHandoff(id: String?, now: Instant, vrrEnabled:
 // Preserve the user's selected journey and local GPS progress. Legacy EFA records
 // have no source tag, so only explicitly independent schedules may keep their data.
 internal fun Ride.forVrrSetting(enabled: Boolean): Ride {
-    if (enabled || demo || departure.lineId.startsWith("offline:") || departure.lineId.startsWith("gtfs:")) return this
+    if (enabled || demo || departure.localSchedule) return this
     if (departure.estimated == null && departure.observedAt == null && !departure.cancelled &&
         departure.notices.isEmpty() && departure.platform.isEmpty() && departure.platformCount == 0 &&
         stops.none { it.estimated != null || it.cancelled }) return this
