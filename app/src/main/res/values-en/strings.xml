@@ -350,4 +350,7 @@
     <string name="ride_exit_at">Get off at %1$s</string>
     <string name="ride_alt_check">Check for another connection</string>
     <string name="ride_platform_change">Transfer platform changed · %1$s → %2$s</string>
+    <string name="transfer_invalid">This transfer is no longer available.</string>
+    <string name="transfer_starting">Starting next leg</string>
+    <string name="transfer_failed">Could not load the next leg.</string>
 </resources>

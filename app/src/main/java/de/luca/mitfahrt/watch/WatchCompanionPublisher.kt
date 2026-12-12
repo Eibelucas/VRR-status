@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import com.google.android.gms.wearable.PutDataRequest
 import com.google.android.gms.wearable.Wearable
 import de.luca.mitfahrt.MitfahrtApplication
+import de.luca.mitfahrt.R
 import de.luca.mitfahrt.data.*
 import de.luca.mitfahrt.shared.*
 import de.luca.mitfahrt.shared.transit.TransitSources
@@ -90,10 +91,12 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
                 walkSpeedCmPerSec = config.int("walk_speed_cm", 120)
             )?.chipLabel().orEmpty()
         } else ""
-        val hubPlatform = if (ride != null && !ride.boarded && PlatformHubHelper.isMultiPlatformHub(ride.departure.stopId, ride.departure.stopName)) {
-            PlatformHubHelper.formatPlatform(ride.departure.platform).orEmpty()
+        val hubPlatform = if (ride != null && !ride.boarded && (ride.departure.platformCount > 2 ||
+                PlatformHubHelper.isMultiPlatformHub(ride.departure.stopId, ride.departure.stopName))) {
+            val dep = ride.departure
+            PlatformHubHelper.departurePlatformLabel(dep.platform, dep.stopId, dep.stopName, dep.platformCount).orEmpty()
         } else ""
-        val handoff = tracking.transferHandoff?.currentAt(now)
+        val handoff = tracking.transferHandoff?.takeIf { vrrAllowed }?.currentAt(now)
         val altBus = tracking.alternateBus
 
         val preferenceKeys = listOf("app_language", "watch_start", "watch_detail", "watch_show_connection", "watch_actions", "watch_tile", "watch_tile_id",
@@ -107,6 +110,9 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
                 "leave_label" to leaveLabel,
                 "hub_platform" to hubPlatform,
                 "missed_prompt" to if (tracking.missedBusPrompt) "true" else "",
+                "handoff_until" to handoff?.actionId.orEmpty(),
+                "handoff_observed" to handoff?.observedAt?.toEpochMilli()?.toString().orEmpty(),
+                "handoff_plan_platform" to handoff?.scheduledPlatform?.let(PlatformHubHelper::formatPlatform).orEmpty(),
                 "handoff_line" to (handoff?.nextLine ?: ""),
                 "handoff_dest" to (handoff?.nextDestination ?: ""),
                 "handoff_stop" to (handoff?.nextStopName ?: ""),
@@ -153,8 +159,14 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
                     if (next == de.luca.mitfahrt.widgets.MapWidgetMode.BUS_FOCUS) "Bus-Fokus" else "Gesamtstrecke"
                 }
                 "next_leg" -> {
-                    RideService.correct(app, RideService.START_NEXT_LEG)
-                    "Starte nächsten Abschnitt"
+                    val config = settings.current()
+                    val res = AppLocale.resources(app, config.string(AppLocale.SETTING_KEY))
+                    val state = app.store.state.value
+                    // Older companions sent no context. Bind these to the current open handoff only.
+                    val id = command.contextId.ifEmpty { state.transferHandoff?.actionId.orEmpty() }
+                    require(state.acceptsHandoff(id, Instant.now(), config.vrrEnabled())) { res.getString(R.string.transfer_invalid) }
+                    RideService.correct(app, RideService.START_NEXT_LEG, id)
+                    res.getString(R.string.transfer_starting)
                 }
                 "missed_passed" -> withRide(command) {
                     RideService.correct(app, RideService.MISSED_PASSED)

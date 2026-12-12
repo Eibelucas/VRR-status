@@ -69,4 +69,11 @@
     <string name="preview_board">Linie · Uhrzeit</string>
     <string name="preview_bus_map">Mitfahrt Live-Buskarte</string>
     <string name="preview_next">Linie · Nächster Halt</string>
+    <string name="transfer_continue">Weiter mit %1$s</string>
+    <string name="transfer_from">ab %1$s</string>
+    <string name="missing_platform">Steig nicht angegeben</string>
+    <string name="no_routes">Am Handy eigene Routen anlegen.</string>
+    <string name="no_stops">Am Handy Haltestellen mit Stern merken.</string>
+    <string name="empty_board">Keine Abfahrten</string>
+    <string name="start_trip">%1$s um %2$s starten</string>
 </resources>

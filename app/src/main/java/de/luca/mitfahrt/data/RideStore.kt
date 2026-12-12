@@ -38,6 +38,11 @@ data class TrackingState(
     val transferHandoff: TransferHandoff? = null
 )
 
+/** A delayed button press cannot replace an active ride or advance a different transfer. */
+internal fun TrackingState.acceptsHandoff(id: String?, now: Instant, vrrEnabled: Boolean): Boolean =
+    vrrEnabled && running && ride == null && !id.isNullOrBlank() &&
+        transferHandoff?.currentAt(now)?.actionId == id
+
 // Preserve the user's selected journey and local GPS progress. Legacy EFA records
 // have no source tag, so only explicitly independent schedules may keep their data.
 internal fun Ride.forVrrSetting(enabled: Boolean): Ride {

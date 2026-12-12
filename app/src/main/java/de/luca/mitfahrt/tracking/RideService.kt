@@ -180,12 +180,14 @@ class RideService : Service(), LocationListener {
             if (transitionBusy) return START_NOT_STICKY
             // Started via startForegroundService with nothing to continue: promote briefly
             // and stop instead of letting Android kill us for never going foreground.
-            if (!store.state.value.running && app.companion.state.value?.nextLeg == null) {
-                promoteBrieflyAndStop(); return START_NOT_STICKY
+            val id = intent.getStringExtra(EXTRA_HANDOFF)
+            if (!store.state.value.acceptsHandoff(id, Instant.now(), customization.current().vrrEnabled())) {
+                if (!store.state.value.running) promoteBrieflyAndStop()
+                return START_NOT_STICKY
             }
             transitionBusy = true
             scope.launch {
-                try { startCompanionNextLeg() } finally { transitionBusy = false }
+                try { startCompanionNextLeg(id) } finally { transitionBusy = false }
             }
             return START_NOT_STICKY
         }
@@ -735,6 +737,7 @@ class RideService : Service(), LocationListener {
                     }
                 }
             }
+            if (evaluation?.outgoingCancelled == true) return@launch
             val livePlatform = nextRide.departure.platform.trim()
             if (livePlatform.isNotBlank()) {
                 val basePlatform = lastTransferPlatform?.takeIf { it.first == nextRide.departure.key }?.second
@@ -820,7 +823,7 @@ class RideService : Service(), LocationListener {
     }
 
     /** 1-tap start of the next leg of an accompanied multi-leg journey (from Now Bar / Watch handoff). */
-    private suspend fun startCompanionNextLeg() {
+    private suspend fun startCompanionNextLeg(id: String?) {
         if (!customization.current().vrrEnabled()) {
             store.update { it.copy(message = "VRR ist deaktiviert. Nächster Abschnitt nicht abrufbar.") }
             return
@@ -834,7 +837,17 @@ class RideService : Service(), LocationListener {
         }
         try {
             val loaded = app.vrr.ride(departure).copy(boarded = false, trackingStartedAt = Instant.now())
-            if (!customization.current().vrrEnabled()) return
+            val settings = customization.current()
+            if (!store.state.value.acceptsHandoff(id, Instant.now(), settings.vrrEnabled()) ||
+                app.companion.state.value != current) return
+            val checked = JourneyCompanions.freshConnection(current, loaded, Instant.now()) ?: return
+            if (checked.departure.cancelled || checked.stops[checked.boardingIndex].cancelled) {
+                val res = AppLocale.resources(this, settings.string(AppLocale.SETTING_KEY))
+                app.companionNext.value = checked
+                store.update { it.copy(transferHandoff = null, message = res.getString(R.string.leg_cancel)) }
+                stopSelf()
+                return
+            }
             val exit = JourneyCompanions.exitIndex(loaded, leg)
             val selected = if (exit != null) loaded.withExitTarget(exit) else loaded
             app.companion.set(JourneyCompanions.tracking(nextComp, selected.departure.key))
@@ -855,7 +868,11 @@ class RideService : Service(), LocationListener {
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            store.update { it.copy(message = "Nächster Abschnitt konnte nicht geladen werden.") }
+            val settings = customization.current()
+            if (store.state.value.acceptsHandoff(id, Instant.now(), settings.vrrEnabled())) {
+                val res = AppLocale.resources(this, settings.string(AppLocale.SETTING_KEY))
+                store.update { it.copy(message = res.getString(R.string.transfer_failed)) }
+            }
         }
     }
 
@@ -1335,6 +1352,7 @@ class RideService : Service(), LocationListener {
         const val DISMISS_ALTERNATE = "de.luca.mitfahrt.DISMISS_ALTERNATE"
         const val MISSED_PASSED = "de.luca.mitfahrt.MISSED_PASSED"
         const val MISSED_FULL = "de.luca.mitfahrt.MISSED_FULL"
+        internal const val EXTRA_HANDOFF = "handoff_id"
         const val START_NEXT_LEG = "de.luca.mitfahrt.START_NEXT_LEG"
         fun refreshLive(context: Context) {
             val state = (context.applicationContext as MitfahrtApplication).store.state.value
@@ -1352,14 +1370,13 @@ class RideService : Service(), LocationListener {
                 putExtra(EXTRA_PLAN_ID, planId)
             })
         }
-        fun correct(context: Context, action: String) {
+        fun correct(context: Context, action: String, handoffId: String? = null) {
             val app = context.applicationContext as? MitfahrtApplication
             val running = app?.store?.state?.value?.running == true
             val intent = Intent(context, RideService::class.java).setAction(action)
-            if (action == START_NEXT_LEG && !running) {
-                runCatching { context.startForegroundService(intent) }
-                    .onFailure { runCatching { context.startService(intent) } }
-                return
+            if (action == START_NEXT_LEG) {
+                if (app == null || !app.store.state.value.acceptsHandoff(handoffId, Instant.now(), app.settingsStore.current().vrrEnabled())) return
+                intent.putExtra(EXTRA_HANDOFF, handoffId)
             }
             if (!running) {
                 // Stale notification action after the service stopped must never throw

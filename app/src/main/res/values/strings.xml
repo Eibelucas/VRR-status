@@ -351,4 +351,7 @@
     <string name="ride_exit_at">Nächster Ausstieg %1$s</string>
     <string name="ride_alt_check">Bitte Alternative prüfen</string>
     <string name="ride_platform_change">Anschluss-Steig geändert · %1$s → %2$s</string>
+    <string name="transfer_invalid">Dieser Umstieg ist nicht mehr verfügbar.</string>
+    <string name="transfer_starting">Starte nächsten Abschnitt</string>
+    <string name="transfer_failed">Nächster Abschnitt konnte nicht geladen werden.</string>
 </resources>

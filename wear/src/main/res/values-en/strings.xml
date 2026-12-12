@@ -69,4 +69,11 @@
     <string name="preview_board">Line · Time</string>
     <string name="preview_bus_map">Mitfahrt live bus map</string>
     <string name="preview_next">Line · Next stop</string>
+    <string name="transfer_continue">Continue on %1$s</string>
+    <string name="transfer_from">from %1$s</string>
+    <string name="missing_platform">Platform not specified</string>
+    <string name="no_routes">Create routes on your phone.</string>
+    <string name="no_stops">Star stops on your phone.</string>
+    <string name="empty_board">No departures</string>
+    <string name="start_trip">Start %1$s at %2$s</string>
 </resources>

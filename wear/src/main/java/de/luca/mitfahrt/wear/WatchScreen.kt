@@ -148,12 +148,10 @@ fun WatchScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val current = activeRide
                     val leaveLabel = library.settings["leave_label"].orEmpty()
-                    val hubPlatform = library.settings["hub_platform"].orEmpty()
+                    val hubPlatform = resources.platformLabel(library.settings["hub_platform"].orEmpty())
                     val missedPrompt = library.settings["missed_prompt"] == "true"
-                    val handoffLine = library.settings["handoff_line"].orEmpty()
-                    val handoffDest = library.settings["handoff_dest"].orEmpty()
-                    val handoffStop = library.settings["handoff_stop"].orEmpty()
-                    val handoffPlatform = library.settings["handoff_platform"].orEmpty()
+                    val handoff = library.currentHandoff(now)
+                    val handoffLine = handoff?.line.orEmpty()
                     val altBusLine = library.settings["alt_bus_line"].orEmpty()
                     val altBusDest = library.settings["alt_bus_dest"].orEmpty()
                     val altBusTarget = library.settings["alt_bus_target"].orEmpty()
@@ -178,7 +176,7 @@ fun WatchScreen(
                     } else if (view != "active") {
                         val kind = if (view == "routes") "route" else "stop"
                         val entries = library.entries.filter { it.kind == kind }
-                        if (entries.isEmpty()) item { StatusText(if (kind == "route") "Am Handy eigene Routen anlegen." else "Am Handy Haltestellen mit Stern merken.", Soft) }
+                        if (entries.isEmpty()) item { StatusText(resources.getString(if (kind == "route") R.string.no_routes else R.string.no_stops), Soft) }
                         entries.forEach { entry -> item {
                             FilledTonalButton(onClick = { confirmation = null; onCommand(WatchCommand("browse", "${entry.kind}/${entry.id}")) },
                                 enabled = !commandBusy, modifier = Modifier.fillMaxWidth()) {
@@ -198,20 +196,23 @@ fun WatchScreen(
                                     Column {
                                         Text("${departure.line} → ${departure.destination}", maxLines = 2)
                                         Text(listOfNotNull(departure.at?.atZone(ZoneId.of("Europe/Berlin"))?.format(DateTimeFormatter.ofPattern("HH:mm")),
-                                            if (departure.live && !old) "Live" else "Fahrplan").joinToString(" · "), fontSize = 12.sp, color = Soft)
+                                            resources.getString(if (departure.live && !old) R.string.nav_live else R.string.nav_schedule)).joinToString(" · "), fontSize = 12.sp, color = Soft)
                                     }
                                 }
                             } }
-                            if (library.departures.isEmpty()) item { StatusText(library.message.ifEmpty { "Keine Abfahrten" }, Soft) }
+                            if (library.departures.isEmpty()) item { StatusText(library.message.ifEmpty { resources.getString(R.string.empty_board) }, Soft) }
                         }
                     } else if (current?.active != true) {
-                        if (handoffLine.isNotBlank()) {
+                        if (handoff != null) {
                             item {
                                 WatchPanel {
                                     Text(resources.getString(R.string.next_leg), color = Lime, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     Spacer(Modifier.height(4.dp))
-                                    Text("$handoffLine → $handoffDest", style = MaterialTheme.typography.titleMedium, maxLines = 2)
-                                    val detail = listOfNotNull(handoffStop.takeIf { it.isNotBlank() }?.let { "ab $it" }, handoffPlatform.takeIf { it.isNotBlank() }).joinToString(" · ")
+                                    Text("$handoffLine → ${handoff.destination}", style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                                    val detail = listOfNotNull(
+                                        handoff.stop.takeIf { it.isNotBlank() }?.let { resources.getString(R.string.transfer_from, it) },
+                                        handoff.platform.takeIf { it.isNotBlank() }?.let { resources.platformLabel(it) }
+                                    ).joinToString(" · ")
                                     if (detail.isNotBlank()) {
                                         Spacer(Modifier.height(2.dp))
                                         Text(detail, color = Soft, fontSize = 12.sp, maxLines = 2)
@@ -220,10 +221,10 @@ fun WatchScreen(
                             }
                             item {
                                 Button(
-                                    onClick = { onCommand(WatchCommand("next_leg", journey = journey)) },
+                                    onClick = { onCommand(WatchCommand("next_leg", journey = journey, contextId = handoff.contextId)) },
                                     enabled = !commandBusy,
                                     modifier = Modifier.fillMaxWidth()
-                                ) { Text("Weiter mit $handoffLine", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                ) { Text(resources.getString(R.string.transfer_continue, handoffLine), maxLines = 2, overflow = TextOverflow.Ellipsis) }
                             }
                         } else if (quickRouteId.isNotBlank() && quickRouteName.isNotBlank()) {
                             val quickDeps = if (library.selected == "route/$quickRouteId") library.departures.filter { !it.cancelled }.take(2) else emptyList()
@@ -248,7 +249,7 @@ fun WatchScreen(
                                         }
                                         if (idx == 0) {
                                             Button(onClick = onStart, enabled = !commandBusy && pendingStart == null && quickFresh, modifier = Modifier.fillMaxWidth()) {
-                                                Text("${dep.line} um $timeLabel starten", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(resources.getString(R.string.start_trip, dep.line, timeLabel), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         } else {
                                             FilledTonalButton(onClick = onStart, enabled = !commandBusy && pendingStart == null && quickFresh, modifier = Modifier.fillMaxWidth()) {
@@ -625,4 +626,11 @@ private fun WatchPanel(content: @Composable ColumnScope.() -> Unit) {
 private fun StatusText(text: String, color: Color) {
     Text(text, color = color, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+}
+
+private fun android.content.res.Resources.platformLabel(raw: String): String = when {
+    raw == "Steig nicht angegeben" -> getString(R.string.missing_platform)
+    raw.startsWith("Gleis ") -> getString(R.string.stop_track) + raw.removePrefix("Gleis")
+    raw.startsWith("Steig ") -> getString(R.string.stop_platform) + raw.removePrefix("Steig")
+    else -> raw
 }

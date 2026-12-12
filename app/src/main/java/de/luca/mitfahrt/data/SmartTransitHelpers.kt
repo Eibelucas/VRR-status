@@ -131,6 +131,8 @@ object MissedBusDetector {
     fun shouldPrompt(state: TrackingState, now: Instant): Boolean {
         val ride = state.ride ?: return false
         if (!state.running || ride.demo || ride.boarded || ride.departure.cancelled) return false
+        val stop = ride.stops.getOrNull(ride.boardingIndex) ?: return false
+        if (stop.cancelled) return false
 
         // 1. Live matched NEW vehicle already clearly passed the boarding stop on the verified route.
         val shape = state.routeShape?.takeIf { it.journeyKey == ride.departure.key }
@@ -146,12 +148,11 @@ object MissedBusDetector {
             }
         }
 
-        // 2. Effective boarding time passed by more than 60s and user never boarded.
-        val boardingAt = ride.liveBoardingTime(now)?.at ?: ride.boardingTime().at
-        if (boardingAt != null && now.epochSecond - boardingAt.epochSecond >= DEPARTURE_GRACE_SECONDS) {
-            return true
-        }
-        return false
+        // Arrival is not departure. Do not mark a bus as missed while it waits at a stop.
+        val valid = !state.lastRefreshFailed && now.epochSecond - ride.fetchedAt.epochSecond in -30..120
+        val forecast = if (valid) stop.estimatedDeparture ?: ride.departure.liveEstimate(now) else null
+        val departureAt = forecast ?: stop.departure ?: ride.departure.planned
+        return now.epochSecond - departureAt.epochSecond >= DEPARTURE_GRACE_SECONDS
     }
 }
 
@@ -316,6 +317,8 @@ data class TransferHandoff(
     val observedAt: Instant? = null,
     val scheduledPlatform: String = nextPlatform
 ) {
+    val actionId: String get() = expiresAt.toEpochMilli().toString()
+
     fun currentAt(now: Instant): TransferHandoff? = when {
         !expiresAt.isAfter(now) -> null
         observedAt != null && now.epochSecond - observedAt.epochSecond in -30..120 -> this

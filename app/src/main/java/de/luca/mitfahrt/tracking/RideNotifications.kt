@@ -41,11 +41,14 @@ class RideNotifications(private val context: Context) {
     }
 
     /** Notification actions go through a broadcast receiver so stale taps never start a stopped service. */
-    private fun serviceAction(action: String, requestCode: Int): PendingIntent {
+    private fun serviceAction(action: String, requestCode: Int, handoffId: String? = null): PendingIntent {
         val intent = Intent(context, RideNotificationActionReceiver::class.java)
             .setAction(RideNotificationActionReceiver.ACTION)
             .putExtra(RideNotificationActionReceiver.EXTRA_ACTION, action)
-            .setData(Uri.parse("mitfahrt://ride-notification/$requestCode"))
+            .putExtra(RideService.EXTRA_HANDOFF, handoffId)
+            .setData(Uri.parse("mitfahrt://ride-notification/$requestCode").buildUpon().apply {
+                if (handoffId != null) appendPath(handoffId)
+            }.build())
         return PendingIntent.getBroadcast(context, requestCode, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
@@ -96,7 +99,7 @@ class RideNotifications(private val context: Context) {
             (!it.boarded && it.stops.getOrNull(it.boardingIndex)?.cancelled == true) } == true
         val handoff = state.transferHandoff?.currentAt(now)
         if (ride == null && handoff != null) {
-            val nextLegIntent = serviceAction(RideService.START_NEXT_LEG, 7)
+            val nextLegIntent = serviceAction(RideService.START_NEXT_LEG, 7, handoff.actionId)
             val platform = PlatformHubHelper.formatPlatform(handoff.nextPlatform)?.let(res::platformText)
             val dep = handoff.forecastAt?.let { res.getString(R.string.leg_live, clockTime(it)) }
                 ?: handoff.nextDepartureAt?.let { res.getString(R.string.leg_plan, clockTime(it)) }

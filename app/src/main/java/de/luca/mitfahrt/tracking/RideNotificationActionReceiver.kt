@@ -16,6 +16,7 @@ class RideNotificationActionReceiver : BroadcastReceiver() {
         runCatching {
             val app = context.applicationContext as? MitfahrtApplication ?: return@runCatching
             when (action) {
+                RideService.START_NEXT_LEG -> RideService.correct(context, action, intent.getStringExtra(RideService.EXTRA_HANDOFF))
                 RideService.STOP -> RideService.stop(context)
                 RideService.TOGGLE_NOTIFICATION_MAP_MODE -> {
                     if (app.store.state.value.running) RideService.correct(context, action)

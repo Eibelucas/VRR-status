@@ -152,6 +152,24 @@ class RideNotificationsTest {
         } finally { settings.close() }
     }
 
+    @Test fun staleTransferButtonsCannotRestartTrackingOrReplaceAnotherRide() {
+        val handoff = TransferHandoff("F11", "Nordplatz", "Westplatz", "", now.plusSeconds(600), now.plusSeconds(300))
+        val state = TrackingState(running = true, transferHandoff = handoff)
+        assertTrue(state.acceptsHandoff(handoff.actionId, now, true))
+        assertFalse(state.acceptsHandoff(handoff.actionId, handoff.expiresAt, true))
+        assertFalse(state.acceptsHandoff(handoff.actionId, now, false))
+        assertFalse(state.acceptsHandoff(null, now, true))
+        assertFalse(state.copy(running = false).acceptsHandoff(handoff.actionId, now, true))
+        assertFalse(state.copy(ride = DemoRide.create(now)).acceptsHandoff(handoff.actionId, now, true))
+        val other = state.copy(transferHandoff = handoff.copy(expiresAt = handoff.expiresAt.plusSeconds(1)))
+        assertFalse(other.acceptsHandoff(handoff.actionId, now, true))
+        val notifications = RideNotifications(context)
+        val first = notifications.build(state, now).actions.first().actionIntent
+        val second = notifications.build(other, now).actions.first().actionIntent
+        assertNotEquals(first, second)
+        assertEquals(handoff.actionId, org.robolectric.Shadows.shadowOf(first).savedIntent.getStringExtra(RideService.EXTRA_HANDOFF))
+    }
+
     @Test fun transferForecastExpiresDuringHandoffAndOptOutHidesEverything() {
         val settings = AppSettingsStore(context)
         try {
