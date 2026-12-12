@@ -57,6 +57,35 @@ Die kompakte Serverform (ein Eintrag pro Region, Regions-ID = Quellen-ID) wird b
 Parsen in dieselbe Struktur überführt; `capabilities` leitet dann `kind` und
 `connectionMode` ab.
 
+## Serverziel im Android-Import
+
+Die Vorschau akzeptiert genau eine Region und zeigt das Ziel vor der Aktivierung. Bei einem
+Serverprofil steht die HTTPS-Basisadresse ohne API-Pfad im Feld `serverBaseUrl`. Ein
+fiktives Profil für die Vorschau sieht so aus.
+
+```json
+{
+  "schemaVersion": 1,
+  "serverBaseUrl": "https://fahrplan.example.invalid",
+  "profiles": [
+    {"id": "musterstadt", "displayName": "Musterstadt", "capabilities": ["STOPS_AND_SCHEDULE"]}
+  ]
+}
+```
+
+Der Import lehnt abweichende Zieladressen, eingebettete Zugangsdaten, Query, Fragment,
+reservierte Regionskennungen und die eingebaute VRR-Quelle ab. Ein deaktiviertes oder
+fehlendes eigenes Profil fällt auf lokalen Betrieb zurück. Die HTTPS-Regel der Android-Oberfläche
+bleibt beim JVM-Integrationstest bestehen. Der JVM-Transport erlaubt zusätzlich Loopback-HTTP.
+Beide Clients folgen keinen HTTP-Weiterleitungen.
+
+Der Server verwendet die Zeitzone aus `agency_timezone` und für jeden Betriebstag die
+[GTFS-Zeitdefinition](https://gtfs.org/documentation/schedule/reference/#field-types)
+(ab lokalem Mittag minus zwölf Stunden). Fehlt die Angabe, bleibt UTC der Kompatibilitätswert.
+Die API trennt den Betriebstag `serviceDate` vom UTC-Zeitpunkt und liefert die Steiganzahl
+`platformCount`. Der Android-Adapter prüft Region, Haltestelle, Einstieg und deklarierte
+Fähigkeiten vor der Ausgabe. Ein Soll-Fahrplan allein erzeugt keine Live-Prognose.
+
 ## Server-Endpunkte (`/api/v1/*`, nur GET)
 
 | Endpunkt | Pflichtparameter | Antwort-Schlüssel |

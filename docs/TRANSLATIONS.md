@@ -15,6 +15,24 @@ Abgedeckte Kernbegriffe: Navigation (`Live`, `Fahrplan`/`Schedule`), Status
 (`Veraltet`/`Stale`, `Ausfall`/`Cancelled`, `Anmeldung / Rufbus`/`On-demand`) sowie
 `Steig`/`Platform` und `Gleis`/`Track`, dazu Einstellungen und Barrierefreiheit.
 
+## Stand der Umstellung in 26.12.1
+
+Die Handy-App verwendet die Sprachwahl in der Einrichtung, Navigation, Startsuche,
+Abfahrtstafel, Zeitauskunft, GTFS-Vorschau sowie für Teile der Fahrtansicht,
+Einstellungen, Benachrichtigungen und Widgets. Bei „System“ wird die lokale
+Sprachvorgabe ab Android 13 aufgehoben. Compose verwendet die konfigurierten
+Ressourcen auch auf älteren Android-Versionen.
+
+Die Uhr übernimmt `app_language` über die Begleitdaten. Bei „System“ verwendet sie
+die Sprache der Uhr. Navigation, Kernaktionen und Zeitauskunft sind übersetzt.
+Einzelne Detailtexte, Fehler, Quellenbezeichnungen, Karten, Widget-Zeilen und
+Komplikationen bleiben teilweise deutsch. Schlüsselgleichheit der XML-Dateien
+belegt nur die vorhandenen Ressourcen.
+
+`ExpressiveAccessibilityTest` wechselt bei konstantem lokalem Betriebsgebiet
+und ausgeschaltetem VRR von Deutsch auf Englisch. Der Test prüft auch den
+Rückwechsel zur Systemsprache. Der Abgleich mit der gekoppelten Uhr ist offen.
+
 ## Regeln für Community-PRs
 
 1. Neue Sprachen als `values-<code>/strings.xml` anlegen; **alle** Schlüssel aus

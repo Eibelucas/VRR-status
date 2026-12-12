@@ -1,6 +1,6 @@
 # Mitfahrt-Server (self-hosted, optional)
 
-A small, dependency-free (Python 3.10+ standard library only) local service
+A small local service using Python 3.10+ and the standard library
 that serves GTFS timetables of declarative region/source profiles to the
 Mitfahrt Android app and the Home Assistant integration via the shared
 v1 JSON contract. It stores **no personal data**, does **no telemetry**,
@@ -11,6 +11,11 @@ keeps nothing on disk, and binds to `127.0.0.1` by default.
 > addresses, credentials, API keys or tokens here.
 
 ## Run locally
+
+The server reads the IANA time zone from GTFS `agency_timezone`. On systems
+without the IANA database (including many Windows installations), install
+`tzdata` in the server environment with `python -m pip install tzdata`.
+Unknown or conflicting time zones fail import. An omitted time zone defaults to UTC.
 
 ```sh
 cp config.example.json config.json   # then point gtfsPath at your GTFS ZIP
