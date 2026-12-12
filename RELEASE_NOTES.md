@@ -1,6 +1,8 @@
 ## Mitfahrt 26.12.1 – lokaler Teststand, unveröffentlicht
 
 - **Abfahrten und Steige.** Abfahrten ohne Einstieg und Endhalte bleiben aus der Tafel heraus. Der Fahrtverlauf enthält sie weiterhin. Die Tafel zeigt Buchungspflichten und die gemeldeten Steige oder Gleise. Bei großer Schrift verteilen sich die Linien auf mehrere Reihen.
+- **Umstieg.** Die App prüft die Fahrt und die Einstiegsstation, bevor sie eine Anschlussmeldung übernimmt. Die Uhr blendet ein abgelaufenes Umstiegsangebot auch ohne Verbindung aus. Bei großer Schrift kann das Ziel in eine eigene Zeile umbrechen.
+- **Fahrtmeldungen.** Eine frühe Ankunft reicht für die Meldung „Bus verpasst“ allein nicht aus. Die Verspätung wird mit der passenden Ankunft oder Abfahrt verglichen. Beim Abschalten von VRR entfernt die App die gekennzeichneten VRR-Hinweise. Die englische Sprachwahl gilt jetzt auch für Umstiege und weitere Meldungen auf Handy und Uhr.
 - **Widgets und Abfahrtstafel.** Widgets berücksichtigen bei Einstiegsprognosen das Alter der ursprünglichen Meldung. Fehlt der Beobachtungszeitpunkt, erscheint die Planzeit. Die englische Sprachwahl gilt auch für Steig- und Gleisansagen, das Prognosealter und die Einstiegsaktion. Bei Ausfall bleibt die Zeitquelle erreichbar.
 - **Große Regionalfahrpläne.** Mit `--large-feed` kann das lokale Skript jetzt größere Haltezeittabellen verarbeiten. Die Importgrenzen auf dem Handy bleiben gleich.
 - **Start und aktive Fahrt.** Die Zielsuche ist hervorgehoben. Die Zeitquelle öffnet eine Erklärung der angezeigten Zeit. Veraltete Prognosen werden bei der Aufschlüsselung auf Handy und Uhr berücksichtigt. Die Uhr begrenzt die Aktualität auch anhand des Beobachtungszeitpunkts.

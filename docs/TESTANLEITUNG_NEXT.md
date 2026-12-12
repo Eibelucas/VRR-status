@@ -127,6 +127,38 @@ Eine Fahrt kann an mehreren Halten gezählt werden. Die Prüfung umfasst den
 statischen Sollfahrplan. Der tatsächliche Betrieb und die Dateiauswahl auf
 Android sind damit weiterhin ungeprüft.
 
+### Umstieg und Fahrtmeldungen
+
+Der automatische Lauf umfasst `JourneyCompanionTest`, `MissedBusDetectorTest`,
+`RideNotificationsTest`, `ExpressiveAccessibilityTest` und `WatchHandoffTest`.
+Die Tests prüfen den Zustand der Schaltflächen und den Inhalt von Android-Meldungen
+mit Robolectric sowie den zeitlichen Ablauf anhand von Daten aus dem Wear-Protokoll.
+Die folgenden Schritte sind bei der Geräteabnahme noch offen.
+
+1. Eine fiktive Verbindung mit Umstieg vorbereiten. Eine abweichende Linie, eine
+   andere Einstiegsstation und einen ungültigen Halteindex einspeisen. Keine dieser
+   Meldungen darf den Anschluss der gewählten Fahrt ändern.
+2. Mit Deutsch und Englisch prüfen, dass der neue Steig und die Prognose im gültigen
+   Zeitfenster erscheinen. Bei fehlender Abfahrtsprognose muss die Uhrzeit als
+   Fahrplan erkennbar sein. Bei Ausfall am Einstieg bleiben Alternativen erreichbar.
+3. Die Verbindung zur Uhr während des fünfminütigen Umstiegsangebots trennen.
+   Nach mehr als 120 Sekunden ab Beobachtung muss der geänderte Steig wieder
+   dem geplanten weichen. Ab Ablauf des Angebots darf die Uhr keine Aktion mehr
+   zeigen. Eine verzögerte Aktion mit alter Kennung darf keinen anderen Abschnitt
+   starten. Beim gleichen Versuch mit deaktiviertem VRR bleibt der Abruf gesperrt.
+4. Eine VRR-Meldung und einen unabhängigen GPS-Hinweis anzeigen. VRR deaktivieren.
+   Der GPS-Hinweis bleibt erhalten, die gekennzeichnete VRR-Meldung verschwindet.
+   Den Fokus mit TalkBack, die Aktion in der Now Bar und die Texte im Sperrbildschirm
+   mit und ohne freigegebene Details prüfen.
+5. Mit einer frühen Ankunft und späterer Abfahrt prüfen, dass die Standzeit keine
+   zusätzliche Verspätung und keine vorzeitige Meldung über einen verpassten Bus erzeugt.
+
+**Kompatibilitätsgrenze.** Ältere Uhren senden keine Umstiegskennung. Das Handy
+ordnet einen solchen Befehl nur einem aktuell offenen Angebot zu. Zwei aufeinander
+folgende Angebote lassen sich ohne Kennung nicht sicher unterscheiden. Bei einem
+älteren Handy ohne Ablaufzeit begrenzt die neue Uhr das Angebot auf 120 Sekunden
+ab Versand. Die tatsächliche Kopplung mit alten Versionen steht aus.
+
 ## 3. Livezeit, „Woher kommt diese Zeit?“ & Galaxy Watch 5 Pro (Hardware-Pflichtteil)
 
 > **Hinweis:** Ein Wear-OS-Emulator und eine physische Galaxy Watch 5 Pro waren in der Entwicklungsumgebung nicht angeschlossen. Alle Protokoll-, Komplikations-, Tile- und Paritätstests sind als Unit-Tests und Builds grün, müssen aber auf echter Watch-Hardware praktisch abgenommen werden.

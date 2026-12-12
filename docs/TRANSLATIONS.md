@@ -29,13 +29,23 @@ Bedienungshilfen, das Alter der Prognose und die Einträge der aktiven Fahrt.
 Alte gespeicherte Leermeldungen für intelligente Routen bleiben lesbar.
 Namen und Hinweise aus den Datenquellen bleiben in der gelieferten Sprache.
 
+Die Umstiegskarte auf dem Handy, die laufende Fahrtmeldung, ihre Kartenschaltflächen,
+Steigwechsel sowie die Hinweise zu Verspätungen und Anschlüssen berücksichtigen
+die Sprachwahl. Auf der Uhr gilt dies auch für die Umstiegsaktion, Steig und Gleis,
+leere Listen und den Schnellstart. Texte aus eigenen Vorlagen bleiben unverändert.
+Der Abgleich beider Hauptdateien pro Modul ergab identische Schlüssel und
+übereinstimmende nummerierte Formatargumente. Der Abgleich mit `aapt2 dump resources`
+bestätigte alle seit `5a89aa4` hinzugefügten 92 Textpaare auf dem Handy und sieben
+auf der Uhr in beiden Buildvarianten. Bei der Geräteabnahme bleiben
+Benachrichtigungskanäle nach einem Sprachwechsel und die tatsächliche Sprachausgabe offen.
+
 Die Uhr übernimmt `app_language` über die Begleitdaten. Bei „System“ verwendet sie
 die Sprache der Uhr. Navigation, Kernaktionen und Zeitauskunft sind übersetzt.
 Die Vorschauen der Komplikationen folgen der Gerätesprache. In App und Wear ist die
 Aufteilung nach Sprache für Bundles deaktiviert, damit beide Übersetzungen lokal
 verfügbar bleiben. Geprüft wurden die APKs. Die Bundle-Installation bleibt offen.
 Einzelne Detailtexte, Fehler, Quellenbezeichnungen, Karten, Widget-Zeilen und
-Komplikationen bleiben teilweise deutsch. Die Hauptdateien `strings.xml` enthalten auf dem Handy 265 und auf der Uhr 68 Schlüssel, jeweils deckungsgleich für Deutsch und Englisch. Das belegt nur die vorhandenen Ressourcen.
+Komplikationen bleiben teilweise deutsch. Die Hauptdateien `strings.xml` enthalten auf dem Handy 357 und auf der Uhr 75 Schlüssel, jeweils deckungsgleich für Deutsch und Englisch. Das belegt nur die vorhandenen Ressourcen.
 
 `ExpressiveAccessibilityTest` wechselt bei konstantem lokalem Betriebsgebiet
 und ausgeschaltetem VRR von Deutsch auf Englisch. Der Test prüft auch den

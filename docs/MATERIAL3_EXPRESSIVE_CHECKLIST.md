@@ -31,6 +31,7 @@ und die [Compose-Semantik](https://developer.android.com/develop/ui/compose/acce
 | Steige und Abfahrten | Ausgewählter Steig mit Umrandung und Auswahlzustand, umbrechende Linien, getrennte Bezeichnungen für Steig und Gleis. | Sechs fiktive Linien, zwei Bahnsteigtypen, Buchungshinweis und bedienbare Quellenangabe. Der Offline-Abgleich mit dem NRW-Archiv ist bestanden. Die Darstellung am Knoten auf einem Gerät bleibt offen. |
 | Schmale Abfahrtstafel | Bei 320 dp, 150 % Schrift und deaktivierten Systemanimationen bleibt die Zeitquelle einer ausgefallenen Fahrt bedienbar. | Robolectric API 36 prüft die englische Einstiegsaktion, fehlenden Steig, Restzeit und Verspätung. Der Einstieg ist bei Ausfall gesperrt. Die Zeitquelle hat mindestens 48 dp Höhe und öffnet und schließt die Erklärung. |
 | Widgets | Deutsch und Englisch für Steig, Gleis, Prognosealter, Einstieg, Ziel und Ausfall. | `WidgetRendererTest` prüft die englische Zeilenbeschreibung und das Chronometer in `RemoteViews`. Die Ansage im Launcher mit TalkBack ist offen. |
+| Umstieg | Die Überschrift und das Ziel stehen in getrennten Zeilen. Ziel und Steig dürfen umbrechen. Bei einem gemeldeten Ausfall bleibt die Alternativsuche erreichbar. | `ExpressiveAccessibilityTest` prüft die englische Karte mit 320 dp, 150 % Schrift und API 36. Nach 121 Sekunden erscheinen die geplanten Daten. Der Test betätigt die wieder freigegebene Schaltfläche, schaltet VRR aus und wieder ein. |
 | Aktive Fahrt | Aufgelöste Zeit und Herkunft, zugänglicher Auslöser und scrollbare Detailansicht. | `TimeProvenanceSheetTest` und `Roadmap4UiTest` prüfen Herkunft und veraltete Werte. Bei 150 % öffnet und schließt der Test die Erklärung direkt aus der Fahrtkarte. |
 | Einstellungen | Sieben Akzentoptionen, Statusvorschau, adaptive Symbolvorschau und Auswahlgruppe, Sprachwahl unabhängig vom Gebiet. | `AppIconManagerTest` prüft alle vier Aliaswechsel bei API 35 und 36. Der Komponententest wählt das dunkle Symbol aus und prüft Auswahlzustand und Sprache bei 150 % Schrift. Die tatsächliche Launcher-Darstellung ist offen. |
 | Lokaler Fahrplan | Vorschau mit getrennten Schaltflächen für Bestätigung und Abbruch. | Robolectric API 35 mit echtem fiktivem ZIP und Wiederöffnen des Speichers. Die Android-Dateiauswahl bleibt offen. |
@@ -48,7 +49,7 @@ wurden dafür nicht eingeführt. Die App verwendet weiterhin auch bestehende Kom
 - [ ] Dynamische Systempaletten, Fehlerzustände und Kontraste aller übrigen Screens.
 - [ ] Samsung One UI und zweiter Launcher, physische Galaxy Watch 5 Pro mit Kachel und Komplikationen.
 
-Die PNGs in `app/build/reports/expressive/` sind native Robolectric-Renderings einzelner
+Die acht PNGs in `app/build/reports/expressive/` sind native Robolectric-Renderings einzelner
 Produktionskomponenten mit fiktiven Daten. Sie entstehen bei einem ausgeführten
 `ExpressiveAccessibilityTest`. Der Android-35-Emulator erreichte in diesem Prüflauf
 keinen nutzbaren ADB-Zustand.
