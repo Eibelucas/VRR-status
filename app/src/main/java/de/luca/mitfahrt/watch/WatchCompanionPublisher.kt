@@ -96,7 +96,7 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
         val handoff = tracking.transferHandoff?.takeIf { it.expiresAt.isAfter(now) }
         val altBus = tracking.alternateBus
 
-        val preferenceKeys = listOf("watch_start", "watch_detail", "watch_show_connection", "watch_actions", "watch_tile", "watch_tile_id",
+        val preferenceKeys = listOf("app_language", "watch_start", "watch_detail", "watch_show_connection", "watch_actions", "watch_tile", "watch_tile_id",
             "alert_target", "quiet_enabled", "quiet_start", "quiet_end", "quiet_critical", "vibration_arrival", "vibration_exit",
             "vibration_walking", "vibration_delay", "vibration_cancelled", "watch_avoid_duplicates")
         val preferences = preferenceKeys.associateWith { config.string(it) } +

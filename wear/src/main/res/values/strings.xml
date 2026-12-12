@@ -16,4 +16,24 @@
     <string name="accessibility_navigate_back">Zurück</string>
     <string name="accessibility_departures">Abfahrten</string>
     <string name="accessibility_live_status">Live-Status</string>
+    <string name="back_to_trip">Zur Fahrt</string>
+    <string name="routes">Routen</string>
+    <string name="stops">Haltestellen</string>
+    <string name="exit_target">Ausstiegsziel</string>
+    <string name="stale_refresh">Stand veraltet · aktualisieren</string>
+    <string name="next_leg">Umstieg bereit</string>
+    <string name="quick_start">Schnellstart</string>
+    <string name="load_board">Abfahrten laden</string>
+    <string name="no_trip">Keine Fahrt</string>
+    <string name="select_phone">Am Handy eine Fahrt wählen.</string>
+    <string name="time_source_title">Woher kommt diese Zeit?</string>
+    <string name="on_bus">Bin im Bus</string>
+    <string name="choose_exit">Ziel wählen</string>
+    <string name="full_map">Vollbild-Karte</string>
+    <string name="next_stop">Nächster Halt</string>
+    <string name="end_trip">Fahrt beenden</string>
+    <string name="confirm_end">Beenden bestätigen</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="connecting">Verbinden …</string>
+    <string name="refresh">Aktualisieren</string>
 </resources>

@@ -16,4 +16,24 @@
     <string name="accessibility_navigate_back">Back</string>
     <string name="accessibility_departures">Departures</string>
     <string name="accessibility_live_status">Live status</string>
+    <string name="back_to_trip">Back to trip</string>
+    <string name="routes">Routes</string>
+    <string name="stops">Stops</string>
+    <string name="exit_target">Exit stop</string>
+    <string name="stale_refresh">Out of date · refresh</string>
+    <string name="next_leg">Transfer ready</string>
+    <string name="quick_start">Quick start</string>
+    <string name="load_board">Load departures</string>
+    <string name="no_trip">No trip</string>
+    <string name="select_phone">Select a trip on your phone.</string>
+    <string name="time_source_title">Where does this time come from?</string>
+    <string name="on_bus">On board</string>
+    <string name="choose_exit">Choose stop</string>
+    <string name="full_map">Full-screen map</string>
+    <string name="next_stop">Next stop</string>
+    <string name="end_trip">End trip</string>
+    <string name="confirm_end">Confirm end</string>
+    <string name="cancel">Cancel</string>
+    <string name="connecting">Connecting …</string>
+    <string name="refresh">Refresh</string>
 </resources>
