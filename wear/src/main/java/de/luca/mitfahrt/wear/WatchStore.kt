@@ -68,6 +68,13 @@ class WatchStore(context: Context) {
         }
     }
 
+    @Synchronized fun isCurrentRequest(identity: DepartureIdentity, revision: Long): Boolean {
+        val current = library.value
+        val selected = selectActiveWatchRide(ride.value, current)
+        return revision == sourceRevision && identity == DepartureIdentity.from(current.settings) &&
+            selected?.active == true && !selected.boarded && selected.sentAt <= current.sentAt
+    }
+
     private fun acceptsRide(snapshot: WatchRide): Boolean =
         watchVrrAllowed(library.value.settings) && snapshot.sentAt >= allowedSince
 

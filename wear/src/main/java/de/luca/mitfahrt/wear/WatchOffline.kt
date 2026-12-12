@@ -1,6 +1,7 @@
 package de.luca.mitfahrt.wear
 
 import de.luca.mitfahrt.shared.WatchLibrary
+import de.luca.mitfahrt.shared.WatchDeparture
 import de.luca.mitfahrt.shared.restrictSources
 import de.luca.mitfahrt.shared.watchVrrAllowed
 import de.luca.mitfahrt.shared.WatchRide
@@ -17,6 +18,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 enum class WatchDataState { LIVE, OFFLINE, EXPIRED }
 
@@ -46,9 +48,11 @@ object WatchFreshness {
 data class DepartureIdentity(val stopId: String, val lineId: String, val tripCode: String, val planned: Instant) {
     companion object {
         fun from(settings: Map<String, String>): DepartureIdentity? {
+            if (!watchVrrAllowed(settings)) return null
             val stop = settings["ride_stop_id"].orEmpty(); val line = settings["ride_line_id"].orEmpty()
             val trip = settings["ride_trip_code"].orEmpty()
             val planned = settings["ride_planned"]?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return null
+            if (line.startsWith("gtfs:") || line.startsWith("offline:")) return null
             if (stop.isBlank() || line.isBlank() || trip.isBlank() || stop.length > 64 || line.length > 64 || trip.length > 32) return null
             return DepartureIdentity(stop, line, trip, planned)
         }
@@ -64,44 +68,77 @@ data class DirectDeparture(val at: Instant, val live: Boolean, val cancelled: Bo
 object DirectVrr {
     fun isAllowed(settings: Map<String, String>): Boolean = watchVrrAllowed(settings)
 
+    private fun station(id: String): String =
+        if (id.startsWith("de:")) id.split(':').take(3).joinToString(":") else id
+
+    private fun statuses(event: JSONObject): Set<String> {
+        val array = event.optJSONArray("realtimeStatus")
+        val values = if (array == null) listOf(event.optString("realtimeStatus"))
+            else (0 until array.length()).map { array.optString(it) }
+        return values.map { it.trim().uppercase(Locale.ROOT) }.toSet()
+    }
+
+    private val cancellation = setOf("CANCELLED", "CANCELED", "DELETED", "NOT_SERVICED")
+    private val noPickup = setOf("NO_PICKUP", "NO_BOARDING", "DISEMBARK_ONLY", "ALIGHTING_ONLY", "NOT_BOARDABLE")
+
+    private fun pickupForbidden(event: JSONObject, transport: JSONObject): Boolean {
+        val location = event.optJSONObject("location")
+        return statuses(event).any { it in noPickup } || listOfNotNull(event, event.optJSONObject("properties"),
+            location, location?.optJSONObject("properties"), transport, transport.optJSONObject("properties")).any { scope ->
+            listOf("noPickup", "isNoPickup", "noBoarding", "disembarkOnly", "alightingOnly", "pickupForbidden").any {
+                scope.optBoolean(it)
+            } || listOf("pickupType", "pickupMode", "boardingType", "pickup_type").any {
+                val value = scope.optString(it).trim().uppercase(Locale.ROOT)
+                value == "1" || value in noPickup
+            }
+        }
+    }
+
     fun parse(root: JSONObject, identity: DepartureIdentity, fetchedAt: Instant): DirectDeparture? {
         val events = root.optJSONArray("stopEvents") ?: return null
         val matches = (0 until events.length()).mapNotNull { events.optJSONObject(it) }.filter { event ->
             val transport = event.optJSONObject("transportation") ?: return@filter false
+            val stop = event.optJSONObject("location")?.optString("id").orEmpty()
+            if (stop.isNotBlank() && station(stop) != station(identity.stopId)) return@filter false
+            if (pickupForbidden(event, transport)) return@filter false
             transport.optString("id") == identity.lineId &&
                 transport.optJSONObject("properties")?.optString("tripCode") == identity.tripCode &&
                 runCatching { Instant.parse(event.optString("departureTimePlanned")) }.getOrNull() == identity.planned
         }
         val event = matches.singleOrNull() ?: return null
         val estimated = event.optString("departureTimeEstimated").takeIf { it.isNotBlank() }?.let { runCatching { Instant.parse(it) }.getOrNull() }
-        val status = event.optString("realtimeStatus") + event.optJSONArray("realtimeStatus")?.toString().orEmpty()
-        val cancelled = event.optBoolean("isCancelled") || status.contains("CANCELLED") || status.contains("DELETED")
-        return DirectDeparture(estimated ?: identity.planned, estimated != null, cancelled, fetchedAt)
+        val cancelled = event.optBoolean("isCancelled") || statuses(event).any { it in cancellation }
+        return DirectDeparture(estimated?.takeUnless { cancelled } ?: identity.planned, estimated != null && !cancelled, cancelled, fetchedAt)
     }
 
     suspend fun fetch(
         identity: DepartureIdentity,
         vrrEnabled: Boolean = true,
         isEnabled: () -> Boolean = { vrrEnabled },
-        transport: suspend (String) -> String? = ::defaultDirectVrrFetch
+        transport: suspend (String) -> String? = { url -> defaultDirectVrrFetch(url, isEnabled) }
     ): DirectDeparture? {
         if (!vrrEnabled || !isEnabled()) throw SourceDisabledException(TransitSources.VRR_EFA_ID, "VRR ist deaktiviert.")
+        if (identity.lineId.startsWith("offline:") || identity.lineId.startsWith("gtfs:")) return null
+        val start = identity.planned.minusSeconds(120).atZone(ZoneId.of("Europe/Berlin"))
         val params = mapOf("outputFormat" to "rapidJSON", "language" to "de", "type_dm" to "stop", "name_dm" to identity.stopId,
             "mode" to "direct", "limit" to "40", "useRealtime" to "1",
-            "itdDate" to identity.planned.atZone(ZoneId.of("Europe/Berlin")).format(DateTimeFormatter.ofPattern("yyyyMMdd")),
-            "itdTime" to identity.planned.minusSeconds(120).atZone(ZoneId.of("Europe/Berlin")).format(DateTimeFormatter.ofPattern("HHmm")))
+            "itdDate" to start.toLocalDate().format(DateTimeFormatter.BASIC_ISO_DATE),
+            "itdTime" to start.format(DateTimeFormatter.ofPattern("HHmm", Locale.ROOT)))
         val query = params.entries.joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
+        if (!isEnabled()) throw SourceDisabledException(TransitSources.VRR_EFA_ID)
         val body = transport("https://openservice.vrr.de/static03/XML_DM_REQUEST?$query")
         if (!vrrEnabled || !isEnabled()) throw SourceDisabledException(TransitSources.VRR_EFA_ID, "VRR ist deaktiviert.")
         if (body == null) return null
         return parse(JSONObject(body), identity, Instant.now())
     }
 
-    private suspend fun defaultDirectVrrFetch(url: String): String? = withContext(Dispatchers.IO) {
+    private suspend fun defaultDirectVrrFetch(url: String, isEnabled: () -> Boolean): String? = withContext(Dispatchers.IO) {
+        if (!isEnabled()) throw SourceDisabledException(TransitSources.VRR_EFA_ID)
         val connection = URI(url).toURL().openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 10_000; connection.readTimeout = 15_000
             connection.setRequestProperty("Accept", "application/json")
+            if (!isEnabled()) throw SourceDisabledException(TransitSources.VRR_EFA_ID)
             if (connection.responseCode != 200) return@withContext null
             connection.inputStream.bufferedReader().use { reader ->
                 val text = StringBuilder(); val buffer = CharArray(8192)
@@ -111,6 +148,12 @@ object DirectVrr {
         } finally { connection.disconnect() }
     }
 }
+
+internal fun WatchLibrary.canStart(choice: WatchDeparture, journey: String, context: String, now: Instant): Boolean =
+    watchVrrAllowed(settings) && !localChoices && choicesFresh(now) && context.isNotBlank() && selected == context &&
+        journey == settings["journey_key"].orEmpty() && !choice.cancelled && choice in departures &&
+        !choice.id.startsWith("offline:") && !choice.id.startsWith("gtfs:") &&
+        choice.at?.let { !it.isBefore(now.minusSeconds(30)) } == true
 
 /** A route change started on the watch is shown as done only when the phone reports the new journey. */
 object WatchStartFlow {

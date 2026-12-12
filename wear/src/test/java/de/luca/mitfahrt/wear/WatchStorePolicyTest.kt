@@ -92,4 +92,21 @@ class WatchStorePolicyTest {
         assertNull(map.forRide(local.copy(boarded = true)))
         assertNull(map.forRide(local.copy(active = false)))
     }
+
+    @Test fun evenRapidReenableCannotAcceptAReplyFromTheOldRequest() {
+        val store = WatchStore(context)
+        val settings = on + mapOf("ride_stop_id" to "s", "ride_line_id" to "line", "ride_trip_code" to "trip",
+            "ride_planned" to now.plusSeconds(60).toString())
+        val identity = DepartureIdentity.from(settings)!!
+        store.receiveLibrary(packet(now, settings))
+        val before = store.sourceRevision
+        assertTrue(store.isCurrentRequest(identity, before))
+        store.receiveLibrary(packet(now.plusSeconds(1), off))
+        assertFalse(store.isCurrentRequest(identity, before))
+        store.receiveLibrary(packet(now.plusSeconds(2), settings))
+        assertFalse(store.isCurrentRequest(identity, before))
+        assertTrue(store.isCurrentRequest(identity, store.sourceRevision))
+        store.receive(WatchProtocol.encodeV2(ride.copy(sentAt = now.plusSeconds(3), boarded = true)))
+        assertFalse(store.isCurrentRequest(identity, store.sourceRevision))
+    }
 }

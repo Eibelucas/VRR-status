@@ -166,4 +166,57 @@ class WatchOfflineTest {
         assertEquals("Mitfahrt", ComplicationFace.of(null, tile, t0.plusSeconds(300)).title)
         assertEquals("Ausfall", ComplicationFace.of(ride(t0).copy(cancelled = true), null, t0).value)
     }
+
+    @Test fun directRequestUsesOneLocalDateTimeAcrossMidnightAndRejectsLateDisable() = runBlocking {
+        var url = ""
+        val chosen = identity.copy(planned = Instant.parse("2026-12-10T23:01:00Z"))
+        DirectVrr.fetch(chosen) { url = it; null }
+        assertTrue(url.contains("itdDate=20261210"))
+        assertTrue(url.contains("itdTime=2359"))
+        var allowed = 0
+        var sent = 0
+        val result = runCatching { DirectVrr.fetch(chosen, isEnabled = { ++allowed == 1 }) { sent++; null } }
+        assertTrue(result.exceptionOrNull() is SourceDisabledException)
+        DirectVrr.fetch(chosen.copy(lineId = "gtfs:F10")) { sent++; null }
+        assertEquals(0, sent)
+        val settings = mapOf("ride_stop_id" to identity.stopId, "ride_line_id" to identity.lineId,
+            "ride_trip_code" to identity.tripCode, "ride_planned" to identity.planned.toString())
+        assertNull(DepartureIdentity.from(settings + (TransitSources.SETTING_VRR_ENABLED to "false")))
+        assertNull(DepartureIdentity.from(settings + ("ride_line_id" to "offline:F10")))
+    }
+
+    @Test fun directEventMustBeBoardableAtTheSelectedStationAndHaveAnExactStatus() {
+        val selected = identity.copy(stopId = "de:00000:10")
+        val item = JSONObject(event(selected.lineId, selected.tripCode, selected.planned.toString(),
+            selected.planned.plusSeconds(60).toString()))
+        val root = JSONObject().put("stopEvents", org.json.JSONArray().put(item))
+        item.put("location", JSONObject().put("id", "de:00000:11:1:1"))
+        assertNull(DirectVrr.parse(root, selected, t0))
+        item.put("location", JSONObject().put("id", "de:00000:10:1:1"))
+        item.put("realtimeStatus", "NOT_CANCELLED")
+        assertFalse(DirectVrr.parse(root, selected, t0)!!.cancelled)
+        item.put("realtimeStatus", org.json.JSONArray().put("canceled"))
+        val cancel = DirectVrr.parse(root, selected, t0)!!
+        assertTrue(cancel.cancelled)
+        assertFalse(cancel.live)
+        item.put("realtimeStatus", "NO_BOARDING")
+        assertNull(DirectVrr.parse(root, selected, t0))
+        item.remove("realtimeStatus")
+        item.put("properties", JSONObject().put("pickupType", 1))
+        assertNull(DirectVrr.parse(root, selected, t0))
+    }
+
+    @Test fun startRequiresTheSameJourneyBoardAndUnexpiredChoice() {
+        val choice = de.luca.mitfahrt.shared.WatchDeparture("trip", "F10", "Musterstadt", t0.plusSeconds(180), true)
+        val library = WatchLibrary(t0, selected = "route/a", departures = listOf(choice),
+            settings = mapOf("journey_key" to "a"), choicesAt = t0.minusSeconds(120))
+        assertTrue(library.canStart(choice, "a", "route/a", t0))
+        assertFalse(library.canStart(choice, "a", "route/a", t0.plusMillis(1)))
+        assertFalse(library.canStart(choice, "b", "route/a", t0))
+        assertFalse(library.canStart(choice, "a", "route/b", t0))
+        assertFalse(library.canStart(choice.copy(line = "F11"), "a", "route/a", t0))
+        assertFalse(library.copy(localChoices = true).canStart(choice, "a", "route/a", t0))
+        assertFalse(library.copy(settings = library.settings + (TransitSources.SETTING_VRR_ENABLED to "false"))
+            .canStart(choice, "a", "route/a", t0))
+    }
 }

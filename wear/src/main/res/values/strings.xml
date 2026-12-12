@@ -76,4 +76,16 @@
     <string name="no_stops">Am Handy Haltestellen mit Stern merken.</string>
     <string name="empty_board">Keine Abfahrten</string>
     <string name="start_trip">%1$s um %2$s starten</string>
+    <string name="direct_cancelled">Fällt aus laut VRR</string>
+    <string name="direct_updated">direkt abgerufen %1$s</string>
+    <string name="direct_offline">Uhr hat gerade kein Internet</string>
+    <string name="direct_unclear">VRR meldet diese Fahrt nicht eindeutig</string>
+    <string name="direct_live">VRR live</string>
+    <string name="confirm_switch">Aktuelle Fahrt ersetzen?</string>
+    <string name="confirm_track">%1$s verfolgen?</string>
+    <string name="switch_trip">Wechseln</string>
+    <string name="track_trip">Fahrt verfolgen</string>
+    <string name="local_preview">Lokaler Fahrplan · nur Anzeige</string>
+    <string name="watch_start_timeout">Fahrt noch nicht bestätigt. Bitte aktualisieren.</string>
+    <string name="vrr_off">VRR ist deaktiviert</string>
 </resources>

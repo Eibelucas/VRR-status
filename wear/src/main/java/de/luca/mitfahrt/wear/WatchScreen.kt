@@ -64,21 +64,21 @@ fun WatchScreen(
     val commandBusy by store.commandBusy.collectAsStateWithLifecycle()
     val commandFeedback by store.commandFeedback.collectAsStateWithLifecycle()
     var view by remember { mutableStateOf(requestedView ?: WatchActivity.VIEW_ACTIVE) }
-    var confirmation by remember { mutableStateOf<WatchDeparture?>(null) }
-    var confirmStop by remember { mutableStateOf(false) }
-    var confirmationContext by remember { mutableStateOf("") }
-    var showProvenance by remember { mutableStateOf(false) }
-    var confirmationJourney by remember { mutableStateOf("") }
     val journey = library.settings["journey_key"].orEmpty()
     val vrrEnabled = DirectVrr.isAllowed(library.settings)
-    val currentVrrEnabled by rememberUpdatedState(vrrEnabled)
-    // Journey key at the moment a start was sent; the screen changes only once the phone reports the new ride.
-    var pendingStart by remember { mutableStateOf<String?>(null) }
-    var direct by remember { mutableStateOf<DirectDeparture?>(null) }
-    var directBusy by remember { mutableStateOf(false) }
-    var directMessage by remember { mutableStateOf<String?>(null) }
+    val identity = DepartureIdentity.from(library.settings)
+    val revision = store.sourceRevision
+    var confirmation by remember(journey, library.selected, library.departures, vrrEnabled) {
+        mutableStateOf<WatchDeparture?>(null)
+    }
+    var confirmStop by remember(journey) { mutableStateOf(false) }
+    var showProvenance by remember(journey) { mutableStateOf(false) }
+    // A delayed reply belongs to the identity and permission revision at the time of the request.
+    var pendingStart by remember(vrrEnabled) { mutableStateOf<String?>(null) }
+    var direct by remember(revision, identity) { mutableStateOf<DirectDeparture?>(null) }
+    var directBusy by remember(revision, identity) { mutableStateOf(false) }
+    var directMessage by remember(revision, identity) { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(vrrEnabled) { if (!vrrEnabled) { direct = null; directMessage = null; directBusy = false } }
     LaunchedEffect(requestedViewToken) {
         if (requestedViewToken > 0 && !requestedView.isNullOrBlank()) {
             view = requestedView
@@ -92,11 +92,9 @@ fun WatchScreen(
             WatchStartFlow.Result.WAITING -> Unit
         }
     }
-    LaunchedEffect(journey) { direct = null; directMessage = null }
     LaunchedEffect(library.settings["watch_start"]) {
         if (requestedViewToken == 0) view = library.settings["watch_start"] ?: "active"
     }
-    LaunchedEffect(journey, library.selected) { confirmation = null; confirmStop = false }
     val allowedActions = library.settings["watch_actions"].orEmpty().ifEmpty { "board,arrival,stop" }.split(',').toSet()
 
     var now by remember { mutableStateOf(Instant.now()) }
@@ -117,6 +115,23 @@ fun WatchScreen(
         val locale = language?.takeIf { it == "de" || it == "en" } ?: configuration.locales[0].language
         config.setLocale(if (locale == "en") java.util.Locale.ENGLISH else java.util.Locale.GERMAN)
         context.createConfigurationContext(config).resources
+    }
+    val boardFresh = library.choicesFresh(now)
+    fun startIfCurrent(departure: WatchDeparture) {
+        val latest = store.library.value
+        if (!latest.canStart(departure, journey, library.selected, Instant.now()) ||
+            store.commandBusy.value || pendingStart != null) return
+        store.commandFeedback.value = null
+        pendingStart = journey
+        onCommand(WatchCommand("start", departure.id, journey, latest.selected))
+        confirmation = null
+    }
+    LaunchedEffect(pendingStart) {
+        if (pendingStart != null) {
+            delay(25_000)
+            pendingStart = null
+            store.commandFeedback.value = resources.getString(R.string.watch_start_timeout)
+        }
     }
     MaterialTheme(colorScheme = ColorScheme(primary = Lime, onPrimary = Ink, primaryContainer = Panel,
         onPrimaryContainer = Color.White, background = Color.Black, onBackground = Color.White,
@@ -188,15 +203,22 @@ fun WatchScreen(
                         } }
                         if (library.selected.startsWith("$kind/")) {
                             item { StatusText(resources.getString(R.string.accessibility_departures), Lime) }
-                            val old = now.epochSecond - library.sentAt.epochSecond !in -30..180
-                            if (old) item { StatusText(resources.getString(R.string.stale_refresh), Amber) }
+                            val old = !boardFresh
+                            if (old && library.departures.isNotEmpty()) item { StatusText(resources.getString(R.string.stale_refresh), Amber) }
+                            if (library.localChoices) item { StatusText(resources.getString(R.string.local_preview), Soft) }
                             library.departures.forEach { departure -> item {
-                                FilledTonalButton(onClick = { confirmation = departure; confirmationContext = library.selected; confirmationJourney = journey }, enabled = !commandBusy && !old && !departure.cancelled,
+                                FilledTonalButton(onClick = { confirmation = departure },
+                                    enabled = !commandBusy && pendingStart == null && library.canStart(departure, journey, library.selected, now),
                                     modifier = Modifier.fillMaxWidth()) {
                                     Column {
                                         Text("${departure.line} → ${departure.destination}", maxLines = 2)
-                                        Text(listOfNotNull(departure.at?.atZone(ZoneId.of("Europe/Berlin"))?.format(DateTimeFormatter.ofPattern("HH:mm")),
-                                            resources.getString(if (departure.live && !old) R.string.nav_live else R.string.nav_schedule)).joinToString(" · "), fontSize = 12.sp, color = Soft)
+                                        Text(listOfNotNull(departure.at?.takeUnless { departure.live && old }?.atZone(ZoneId.of("Europe/Berlin"))?.format(DateTimeFormatter.ofPattern("HH:mm")),
+                                            resources.getString(when {
+                                                departure.cancelled -> R.string.status_cancelled
+                                                departure.live && old -> R.string.status_stale
+                                                departure.live -> R.string.nav_live
+                                                else -> R.string.nav_schedule
+                                            })).joinToString(" · "), fontSize = 12.sp, color = Soft)
                                     }
                                 }
                             } }
@@ -227,8 +249,7 @@ fun WatchScreen(
                                 ) { Text(resources.getString(R.string.transfer_continue, handoffLine), maxLines = 2, overflow = TextOverflow.Ellipsis) }
                             }
                         } else if (quickRouteId.isNotBlank() && quickRouteName.isNotBlank()) {
-                            val quickDeps = if (library.selected == "route/$quickRouteId") library.departures.filter { !it.cancelled }.take(2) else emptyList()
-                            val quickFresh = now.epochSecond - library.sentAt.epochSecond in -30..180
+                            val quickDeps = if (boardFresh && vrrEnabled && !library.localChoices && library.selected == "route/$quickRouteId") library.departures.filter { !it.cancelled }.take(2) else emptyList()
                             item {
                                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(quickRouteName, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, color = Lime, maxLines = 2)
@@ -242,17 +263,13 @@ fun WatchScreen(
                                 quickDeps.forEachIndexed { idx, dep ->
                                     item {
                                         val timeLabel = dep.at?.atZone(ZoneId.of("Europe/Berlin"))?.format(DateTimeFormatter.ofPattern("HH:mm")).orEmpty()
-                                        val onStart = {
-                                            store.commandFeedback.value = null
-                                            pendingStart = journey
-                                            onCommand(WatchCommand("start", dep.id, journey, "route/$quickRouteId"))
-                                        }
+                                        val onStart = { startIfCurrent(dep) }
                                         if (idx == 0) {
-                                            Button(onClick = onStart, enabled = !commandBusy && pendingStart == null && quickFresh, modifier = Modifier.fillMaxWidth()) {
+                                            Button(onClick = onStart, enabled = !commandBusy && pendingStart == null, modifier = Modifier.fillMaxWidth()) {
                                                 Text(resources.getString(R.string.start_trip, dep.line, timeLabel), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         } else {
-                                            FilledTonalButton(onClick = onStart, enabled = !commandBusy && pendingStart == null && quickFresh, modifier = Modifier.fillMaxWidth()) {
+                                            FilledTonalButton(onClick = onStart, enabled = !commandBusy && pendingStart == null, modifier = Modifier.fillMaxWidth()) {
                                                 Text("${dep.line} · $timeLabel", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }
@@ -371,35 +388,42 @@ fun WatchScreen(
                             ) { Text(resources.getString(R.string.full_map)) }
                         }
                         // Without the phone, the watch may ask VRR itself, but only if VRR is enabled and only for this exact departure.
-                        val identity = DepartureIdentity.from(library.settings)
-                        if (vrrEnabled && dataState != WatchDataState.LIVE && !current.boarded && identity != null) {
-                            direct?.takeIf { now.epochSecond - it.fetchedAt.epochSecond <= 120 }?.let { result -> item {
-                                StatusText(listOf(if (result.cancelled) "Fällt aus laut VRR" else
-                                    "${if (result.live) "VRR live" else "Fahrplan"} ${WatchFreshness.clock(result.at)}",
-                                    "direkt abgerufen ${WatchFreshness.clock(result.fetchedAt)}").joinToString(" · "), if (result.cancelled) Amber else Lime)
+                        if (vrrEnabled && dataState != WatchDataState.LIVE && !current.boarded && identity != null &&
+                            current.sentAt <= library.sentAt) {
+                            direct?.takeIf { now.epochSecond - it.fetchedAt.epochSecond in -1..120 }?.let { result -> item {
+                                val label = if (result.cancelled) resources.getString(R.string.direct_cancelled)
+                                    else resources.getString(if (result.live) R.string.direct_live else R.string.nav_schedule) +
+                                        " " + WatchFreshness.clock(result.at)
+                                StatusText(label + " · " + resources.getString(R.string.direct_updated, WatchFreshness.clock(result.fetchedAt)),
+                                    if (result.cancelled) Amber else Lime)
                             } }
-                            directMessage?.let { item { StatusText(it, Soft) } }
+                            directMessage?.let { item { StatusText(resources.getString(it), Soft) } }
                             item {
                                 FilledTonalButton(onClick = {
-                                    directBusy = true; directMessage = null
-                                    scope.launch {
-                                        val result = runCatching {
-                                            DirectVrr.fetch(identity, vrrEnabled = currentVrrEnabled, isEnabled = { currentVrrEnabled })
+                                    val allowed = { store.isCurrentRequest(identity, revision) }
+                                    if (allowed()) {
+                                        directBusy = true
+                                        directMessage = null
+                                        scope.launch {
+                                            try {
+                                                val response = DirectVrr.fetch(identity, isEnabled = allowed)
+                                                if (allowed()) {
+                                                    direct = response
+                                                    if (response == null) directMessage = R.string.direct_unclear
+                                                }
+                                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) {
+                                                if (allowed()) {
+                                                    direct = null
+                                                    directMessage = R.string.direct_offline
+                                                }
+                                            } finally { directBusy = false }
                                         }
-                                        if (currentVrrEnabled) {
-                                            direct = result.getOrNull()
-                                            directMessage = when {
-                                                result.isFailure -> "Uhr hat gerade kein Internet"
-                                                direct == null -> "VRR meldet diese Fahrt nicht eindeutig"
-                                                else -> null
-                                            }
-                                        } else {
-                                            direct = null
-                                            directMessage = null
-                                        }
-                                        directBusy = false
                                     }
-                                }, enabled = !directBusy, modifier = Modifier.fillMaxWidth()) { Text(if (directBusy) resources.getString(R.string.querying_source) else resources.getString(R.string.query_source)) }
+                                }, enabled = !directBusy, modifier = Modifier.fillMaxWidth()) {
+                                    Text(resources.getString(if (directBusy) R.string.querying_source else R.string.query_source))
+                                }
                             }
                         }
                         if (current.boarded) item {
@@ -434,13 +458,13 @@ fun WatchScreen(
                                 ageLabel, current.delay.takeIf { it.isNotBlank() }).joinToString(" · "), Soft)
                         }
                     }
-                    confirmation?.let { departure ->
-                        item { StatusText(if (current?.active == true) "Aktuelle Fahrt ersetzen?" else "${departure.line} verfolgen?", Lime) }
-                        item { FilledTonalButton(onClick = {
-                                store.commandFeedback.value = null
-                                pendingStart = confirmationJourney
-                                onCommand(WatchCommand("start", departure.id, confirmationJourney, confirmationContext)); confirmation = null },
-                            enabled = !commandBusy && pendingStart == null, modifier = Modifier.fillMaxWidth()) { Text(if (current?.active == true) "Wechseln" else "Fahrt verfolgen") } }
+                    confirmation?.takeIf { library.canStart(it, journey, library.selected, now) }?.let { departure ->
+                        item { StatusText(if (current?.active == true) resources.getString(R.string.confirm_switch)
+                            else resources.getString(R.string.confirm_track, departure.line), Lime) }
+                        item { FilledTonalButton(onClick = { startIfCurrent(departure) },
+                            enabled = !commandBusy && pendingStart == null, modifier = Modifier.fillMaxWidth()) {
+                            Text(resources.getString(if (current?.active == true) R.string.switch_trip else R.string.track_trip))
+                        } }
                         item { FilledTonalButton(onClick = { confirmation = null }, modifier = Modifier.fillMaxWidth()) { Text(resources.getString(R.string.cancel)) } }
                     }
                     if (pendingStart != null) item { StatusText(resources.getString(R.string.starting_trip), Soft) }

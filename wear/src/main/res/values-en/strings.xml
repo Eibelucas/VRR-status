@@ -76,4 +76,16 @@
     <string name="no_stops">Star stops on your phone.</string>
     <string name="empty_board">No departures</string>
     <string name="start_trip">Start %1$s at %2$s</string>
+    <string name="direct_cancelled">Cancelled according to VRR</string>
+    <string name="direct_updated">checked directly at %1$s</string>
+    <string name="direct_offline">Watch is offline</string>
+    <string name="direct_unclear">VRR could not identify this trip</string>
+    <string name="direct_live">VRR live</string>
+    <string name="confirm_switch">Replace your current trip?</string>
+    <string name="confirm_track">Track %1$s?</string>
+    <string name="switch_trip">Switch trips</string>
+    <string name="track_trip">Track trip</string>
+    <string name="local_preview">Local schedule · view only</string>
+    <string name="watch_start_timeout">Trip not confirmed yet. Refresh to check.</string>
+    <string name="vrr_off">VRR is off</string>
 </resources>
