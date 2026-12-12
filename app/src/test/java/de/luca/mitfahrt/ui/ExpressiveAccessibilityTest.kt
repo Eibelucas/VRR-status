@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import de.luca.mitfahrt.PlannerForm
 import de.luca.mitfahrt.R
 import de.luca.mitfahrt.data.*
+import de.luca.mitfahrt.data.gtfs.LocalGtfsStore
 import de.luca.mitfahrt.shared.transit.*
 import de.luca.mitfahrt.widgets.WidgetPresenter
 import de.luca.mitfahrt.widgets.WidgetSnapshot
@@ -128,6 +129,51 @@ class ExpressiveAccessibilityTest {
         compose.onNodeWithText("Gleis 2").assertIsNotSelected()
         platform.lines.forEach { compose.onNodeWithText(it, useUnmergedTree = true).assertIsDisplayed() }
         capture("platforms-150")
+    }
+
+    @Config(sdk = [35])
+    @Test fun importPreviewProtectsThePreviousTimetableAtLargeType() {
+        val settings = AppSettingsStore(compose.activity)
+        settings.set("font_scale", "150")
+        settings.set("app_language", "en")
+        settings.set(TransitSources.SETTING_VRR_ENABLED, "false")
+        settings.close()
+        val root = File(compose.activity.cacheDir, "preview-test")
+        val store = LocalGtfsStore(root, clock = { now })
+        fun zip(name: String) = java.io.ByteArrayOutputStream().also { bytes ->
+            java.util.zip.ZipOutputStream(bytes).use { zip ->
+                mapOf(
+                    "agency.txt" to "agency_name,agency_timezone\nMusterstadt,Europe/Berlin",
+                    "stops.txt" to "stop_id,stop_name\na,$name\nb,Südplatz",
+                    "routes.txt" to "route_id,route_short_name\nr,F10",
+                    "trips.txt" to "route_id,service_id,trip_id,trip_headsign\nr,s,t,Südplatz",
+                    "stop_times.txt" to "trip_id,departure_time,stop_id,stop_sequence\nt,09:10:00,a,1\nt,09:20:00,b,2",
+                    "calendar_dates.txt" to "service_id,date,exception_type\ns,20261210,1"
+                ).forEach { (entry, csv) ->
+                    zip.putNextEntry(java.util.zip.ZipEntry(entry))
+                    zip.write(csv.toByteArray())
+                    zip.closeEntry()
+                }
+            }
+        }.toByteArray().inputStream()
+        val previous = store.importZip(zip("Westplatz"), "old.zip")
+        val preview = androidx.compose.runtime.mutableStateOf(store.prepareZip(zip("Nordplatz"), "local.zip"))
+        compose.setContent {
+            MitfahrtTheme {
+                Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    GtfsPreviewCard(preview.value, previous, now, false,
+                        onConfirm = { store.activatePreview(preview.value) }, onCancel = { store.discardPreview() })
+                }
+            }
+        }
+        compose.onNodeWithText("Preview").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        compose.onNodeWithText("Nordplatz", substring = true).assertIsDisplayed()
+        capture("gtfs-api35-150")
+        compose.onNodeWithText("Cancel").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(previous, LocalGtfsStore(root, clock = { now }).currentMetadata())
+        compose.runOnIdle { preview.value = store.prepareZip(zip("Nordplatz"), "local.zip") }
+        compose.onNodeWithText("Replace timetable").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals("Nordplatz", LocalGtfsStore(root, clock = { now }).nextDepartures("a").single().stopName)
     }
 
     @Test fun widgetAndSystemReset() {

@@ -28,6 +28,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.res.stringResource
+import de.luca.mitfahrt.R
+import de.luca.mitfahrt.data.gtfs.GtfsImportPreview
+import de.luca.mitfahrt.data.gtfs.GtfsFeedMetadata
 import de.luca.mitfahrt.RideViewModel
 import de.luca.mitfahrt.data.gtfs.GtfsModeStatus
 import de.luca.mitfahrt.data.regionProfile
@@ -63,7 +69,7 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            "Eigene Fahrpläne im GTFS-Format (ZIP) direkt vom Gerät einlesen. Es findet kein Upload und kein automatisches Nachladen statt.",
+            stringResource(R.string.gtfs_intro),
             fontSize = 15.sp,
             lineHeight = 21.sp
         )
@@ -78,19 +84,19 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
             shape = ControlShape,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
         ) {
-            Text("GTFS-ZIP auswählen")
+            Text(stringResource(R.string.gtfs_select))
         }
 
         AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Aktiver Modus: ${activeProfile.displayName}", fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.gtfs_mode, activeProfile.displayName), fontWeight = FontWeight.SemiBold)
                 val statusText = when (modeStatus) {
-                    GtfsModeStatus.ONLINE_WITHOUT_IMPORT -> "Noch kein eigener Fahrplan importiert."
-                    GtfsModeStatus.STORED_IN_OTHER_MODE -> "Datei gespeichert, aber in diesem Modus nicht als Abfahrtsquelle aktiv."
-                    GtfsModeStatus.LOCAL_WITHOUT_IMPORT -> "Lokaler Modus aktiv. Importiere eine Datei, um eigene Planzeiten zu nutzen."
-                    GtfsModeStatus.LOCAL_UPCOMING -> "Lokaler Modus aktiv. Die importierte Datei gilt noch nicht."
-                    GtfsModeStatus.LOCAL_EXPIRED -> "Lokaler Modus aktiv. Die importierte Datei ist abgelaufen."
-                    GtfsModeStatus.LOCAL_CURRENT -> "Importierter Fahrplan aktiv. Die Abfahrtsliste zeigt Planzeiten ohne Live-Daten."
+                    GtfsModeStatus.ONLINE_WITHOUT_IMPORT -> stringResource(R.string.gtfs_no_import)
+                    GtfsModeStatus.STORED_IN_OTHER_MODE -> stringResource(R.string.gtfs_inactive)
+                    GtfsModeStatus.LOCAL_WITHOUT_IMPORT -> stringResource(R.string.gtfs_import_please)
+                    GtfsModeStatus.LOCAL_UPCOMING -> stringResource(R.string.gtfs_future)
+                    GtfsModeStatus.LOCAL_EXPIRED -> stringResource(R.string.gtfs_old)
+                    GtfsModeStatus.LOCAL_CURRENT -> stringResource(R.string.gtfs_active)
                 }
                 val inactiveFeed = modeStatus in setOf(
                     GtfsModeStatus.LOCAL_UPCOMING, GtfsModeStatus.LOCAL_EXPIRED
@@ -103,7 +109,7 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
                         shape = ControlShape,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     ) {
-                        Text("In „Nur lokaler Fahrplan“ wechseln")
+                        Text(stringResource(R.string.gtfs_local))
                     }
                 }
             }
@@ -118,63 +124,7 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
         }
 
         preview?.let { candidate ->
-            val feed = candidate.metadata
-            val replacesUsableSchedule = candidate.wouldReplaceUsableSchedule(metadata, now)
-            val dateRange = "${gtfsScreenDateFormatter.format(feed.validFrom)} – ${gtfsScreenDateFormatter.format(feed.validTo)}"
-            AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
-                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Vorschau", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                    Text("Datei: ${feed.fileName}", color = Soft, fontSize = 13.sp)
-                    Text("Betreiber: ${feed.agencyName.ifBlank { "Nicht angegeben" }}", fontSize = 14.sp)
-                    if (feed.publisherName.isNotBlank() && feed.publisherName != feed.agencyName) {
-                        Text("Quelle: ${feed.publisherName}", color = Soft, fontSize = 13.sp)
-                    }
-                    val expired = feed.isExpired(now)
-                    val future = feed.isNotYetValid(now)
-                    Text("Gültig: $dateRange", color = if (expired || future) Amber else Lime, fontSize = 13.sp)
-                    if (expired || future) {
-                        Text(
-                            if (expired) "Abgelaufen. Zeigt aktuell keine Abfahrten."
-                            else "Zeigt erst ab ${gtfsScreenDateFormatter.format(feed.validFrom)} Abfahrten.",
-                            color = Amber,
-                            fontSize = 13.sp
-                        )
-                    }
-                    Text("${feed.routeCount} Linien · ${feed.stopCount} Haltestellen · ${feed.tripCount} Fahrten", fontSize = 13.sp)
-                    Text(
-                        "${feed.onDemandCount} Abfahrten mit Anmeldung / Rufbus · ${feed.noPickupCount} ohne Einstieg",
-                        color = if (feed.onDemandCount > 0) Amber else Soft, fontSize = 13.sp
-                    )
-                    if (candidate.routeExamples.isNotEmpty()) {
-                        Text("Linienbeispiele: ${candidate.routeExamples.joinToString(", ")}", color = Soft, fontSize = 13.sp)
-                    }
-                    if (candidate.stopExamples.isNotEmpty()) {
-                        Text("Haltestellenbeispiele: ${candidate.stopExamples.joinToString(", ")}", color = Soft, fontSize = 13.sp)
-                    }
-                    if (feed.licenseInfo.isNotBlank()) Text("Lizenz / Hinweis: ${feed.licenseInfo}", color = Soft, fontSize = 12.sp)
-                    Text(if (metadata != null) "Der bisherige Fahrplan bleibt bis zur Bestätigung aktiv." else "Noch nicht übernommen.",
-                        color = Soft, fontSize = 13.sp)
-                    if (replacesUsableSchedule) {
-                        Text(
-                            "Wenn du jetzt ersetzt, sind die bisherigen Abfahrten im lokalen Fahrplan nicht mehr verfügbar.",
-                            color = Amber,
-                            fontSize = 13.sp
-                        )
-                    }
-                    Button(onClick = vm::confirmGtfsImport, enabled = !busy, shape = ControlShape, modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            when {
-                                replacesUsableSchedule -> "Trotzdem ersetzen"
-                                metadata != null -> "Fahrplan ersetzen"
-                                else -> "Fahrplan übernehmen"
-                            }
-                        )
-                    }
-                    OutlinedButton(onClick = vm::discardGtfsPreview, enabled = !busy, shape = ControlShape, modifier = Modifier.fillMaxWidth()) {
-                        Text("Abbrechen")
-                    }
-                }
-            }
+            GtfsPreviewCard(candidate, metadata, now, busy, vm::confirmGtfsImport, vm::discardGtfsPreview)
         }
 
         metadata?.let { feed ->
@@ -183,41 +133,41 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
             AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(feed.sourceDisplayName, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                    Text("Datei: ${feed.fileName}", color = Soft, fontSize = 13.sp)
+                    Text(stringResource(R.string.gtfs_file, feed.fileName), color = Soft, fontSize = 13.sp)
                     if (feed.feedVersion.isNotBlank()) {
-                        Text("Version: ${feed.feedVersion}", color = Soft, fontSize = 13.sp)
+                        Text(stringResource(R.string.gtfs_version, feed.feedVersion), color = Soft, fontSize = 13.sp)
                     }
                     Text(
-                        "Gültigkeit: ${gtfsScreenDateFormatter.format(feed.validFrom)} – ${gtfsScreenDateFormatter.format(feed.validTo)}",
+                        stringResource(R.string.gtfs_valid, gtfsScreenDateFormatter.format(feed.validFrom) + " – " + gtfsScreenDateFormatter.format(feed.validTo)),
                         color = if (expired || notYetValid) Amber else Lime,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
                     )
                     if (expired) {
                         Text(
-                            "Dieser Fahrplan ist abgelaufen und liefert keine aktuellen Abfahrten mehr.",
+                            stringResource(R.string.gtfs_expired),
                             color = Amber,
                             fontSize = 13.sp
                         )
                     } else if (notYetValid) {
                         Text(
-                            "Dieser Fahrplan ist erst ab ${gtfsScreenDateFormatter.format(feed.validFrom)} gültig.",
+                            stringResource(R.string.gtfs_future_date, gtfsScreenDateFormatter.format(feed.validFrom)),
                             color = Amber,
                             fontSize = 13.sp
                         )
                     }
                     Text(
-                        "${feed.stopCount} Haltestellen · ${feed.routeCount} Linien · ${feed.tripCount} Fahrten",
+                        stringResource(R.string.gtfs_count, feed.routeCount, feed.stopCount, feed.tripCount),
                         color = Soft,
                         fontSize = 13.sp
                     )
                     Text(
-                        "${feed.onDemandCount} Abfahrten mit Anmeldung / Rufbus · ${feed.noPickupCount} ohne Einstieg",
+                        stringResource(R.string.gtfs_pickup, feed.onDemandCount, feed.noPickupCount),
                         color = if (feed.onDemandCount > 0) Amber else Soft,
                         fontSize = 13.sp
                     )
                     if (feed.licenseInfo.isNotBlank()) {
-                        Text("Lizenz / Hinweis: ${feed.licenseInfo}", color = Soft, fontSize = 12.sp)
+                        Text(stringResource(R.string.gtfs_license, feed.licenseInfo), color = Soft, fontSize = 12.sp)
                     }
                     Spacer(Modifier.height(4.dp))
                     OutlinedButton(
@@ -226,14 +176,14 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
                         shape = ControlShape,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     ) {
-                        Text("Importierten Fahrplan entfernen")
+                        Text(stringResource(R.string.gtfs_uninstall))
                     }
                 }
             }
         }
 
         Text(
-            "Begrenzt auf 50 MB ZIP / 200 MB entpackt. Ein vorhandener Fahrplan wird erst ersetzt, wenn du den geprüften Fahrplan in der Vorschau bestätigst. Im Modus „Nur lokaler Fahrplan“ fragt die App für die Abfahrtsliste keine Live-Daten ab.",
+            stringResource(R.string.gtfs_limits),
             color = Soft,
             fontSize = 13.sp,
             lineHeight = 18.sp
@@ -243,9 +193,9 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
     if (showRemoveConfirm) {
         AlertDialog(
             onDismissRequest = { showRemoveConfirm = false },
-            title = { Text("Importierten Fahrplan entfernen?") },
+            title = { Text(stringResource(R.string.gtfs_remove)) },
             text = {
-                Text("Der lokal importierte Fahrplan wird gelöscht. Abfahrten im lokalen Modus sind danach nicht mehr verfügbar, bis ein neuer Fahrplan importiert wird.")
+                Text(stringResource(R.string.gtfs_remove_hint))
             },
             confirmButton = {
                 TextButton(
@@ -254,11 +204,79 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
                         vm.clearLocalGtfs()
                     },
                     enabled = !busy
-                ) { Text("Entfernen") }
+                ) { Text(stringResource(R.string.gtfs_delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { showRemoveConfirm = false }) { Text("Abbrechen") }
+                TextButton(onClick = { showRemoveConfirm = false }) { Text(stringResource(R.string.gtfs_cancel)) }
             }
         )
+    }
+}
+
+@Composable
+internal fun GtfsPreviewCard(
+    candidate: GtfsImportPreview,
+    metadata: GtfsFeedMetadata?,
+    now: Instant,
+    busy: Boolean,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val feed = candidate.metadata
+    val replacesUsableSchedule = candidate.wouldReplaceUsableSchedule(metadata, now)
+    val dateRange = "${gtfsScreenDateFormatter.format(feed.validFrom)} – ${gtfsScreenDateFormatter.format(feed.validTo)}"
+    AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.gtfs_preview), modifier = Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+            Text(stringResource(R.string.gtfs_file, feed.fileName), color = Soft, fontSize = 13.sp)
+            Text(stringResource(R.string.gtfs_operator, feed.agencyName.ifBlank { stringResource(R.string.gtfs_missing) }), fontSize = 14.sp)
+            if (feed.publisherName.isNotBlank() && feed.publisherName != feed.agencyName) {
+                Text(stringResource(R.string.gtfs_publisher, feed.publisherName), color = Soft, fontSize = 13.sp)
+            }
+            val expired = feed.isExpired(now)
+            val future = feed.isNotYetValid(now)
+            Text(stringResource(R.string.gtfs_valid, dateRange), color = if (expired || future) Amber else Lime, fontSize = 13.sp)
+            if (expired || future) {
+                Text(
+                    if (expired) stringResource(R.string.gtfs_expired)
+                    else stringResource(R.string.gtfs_future_date, gtfsScreenDateFormatter.format(feed.validFrom)),
+                    color = Amber,
+                    fontSize = 13.sp
+                )
+            }
+            Text(stringResource(R.string.gtfs_count, feed.routeCount, feed.stopCount, feed.tripCount), fontSize = 13.sp)
+            Text(
+                stringResource(R.string.gtfs_pickup, feed.onDemandCount, feed.noPickupCount),
+                color = if (feed.onDemandCount > 0) Amber else Soft, fontSize = 13.sp
+            )
+            if (candidate.routeExamples.isNotEmpty()) {
+                Text(stringResource(R.string.gtfs_lines, candidate.routeExamples.joinToString(", ")), color = Soft, fontSize = 13.sp)
+            }
+            if (candidate.stopExamples.isNotEmpty()) {
+                Text(stringResource(R.string.gtfs_stops, candidate.stopExamples.joinToString(", ")), color = Soft, fontSize = 13.sp)
+            }
+            if (feed.licenseInfo.isNotBlank()) Text(stringResource(R.string.gtfs_license, feed.licenseInfo), color = Soft, fontSize = 12.sp)
+            Text(if (metadata != null) stringResource(R.string.gtfs_keep) else stringResource(R.string.gtfs_pending),
+                color = Soft, fontSize = 13.sp)
+            if (replacesUsableSchedule) {
+                Text(
+                    stringResource(R.string.gtfs_warn),
+                    color = Amber,
+                    fontSize = 13.sp
+                )
+            }
+            Button(onClick = onConfirm, enabled = !busy, shape = ControlShape, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(
+                    when {
+                        replacesUsableSchedule -> stringResource(R.string.gtfs_anyway)
+                        metadata != null -> stringResource(R.string.gtfs_replace)
+                        else -> stringResource(R.string.gtfs_apply)
+                    }
+                )
+            }
+            OutlinedButton(onClick = onCancel, enabled = !busy, shape = ControlShape, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.gtfs_cancel))
+            }
+        }
     }
 }
