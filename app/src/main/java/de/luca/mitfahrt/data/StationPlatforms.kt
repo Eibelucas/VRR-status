@@ -20,7 +20,7 @@ data class StationPlatforms(val stopId: String, val stopName: String, val platfo
 
 /** Stations whose platforms are worth an own overview (many platforms on one site). */
 object PlatformStations {
-    val known = linkedMapOf("de:05116:23007" to "Mönchengladbach Hbf", "de:05116:23023" to "Rheydt Hbf")
+    private val known = setOf("de:05116:23007", "de:05116:23023")
     fun isKnown(stopId: String): Boolean = stopKey(stopId) in known
 }
 
@@ -67,8 +67,8 @@ object StationPlatformParser {
                 events.mapNotNull { it.at }.filter { !it.isBefore(now.minusSeconds(60)) }.minOrNull())
         }.sortedWith(compareBy<PlatformInfo> { it.kind }.thenBy { it.name.filter(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.name })
         val name = root.optJSONArray("stopEvents")?.objects()?.firstNotNullOfOrNull {
-            it.optJSONObject("location")?.optJSONObject("parent")?.str("name")?.takeIf(String::isNotBlank)
-        } ?: PlatformStations.known[station].orEmpty()
+            it.optJSONObject("location")?.takeIf { stopKey(it.str("id")) == station }?.optJSONObject("parent")?.str("name")?.takeIf(String::isNotBlank)
+        } ?: ""
         return StationPlatforms(station, name, platforms, now)
     }
 

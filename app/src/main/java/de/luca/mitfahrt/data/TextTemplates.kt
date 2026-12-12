@@ -3,7 +3,7 @@ package de.luca.mitfahrt.data
 import java.time.Instant
 
 /** One value that can be placed in an own text, e.g. `{linie}`. */
-data class TemplateVariable(val name: String, val label: String, val sample: String)
+data class TemplateVariable(val name: String, val label: String, val sample: String = "‹$label›")
 
 /** A text the user can compose: where it appears and what it shows without an own template. */
 data class TemplateSlot(val key: String, val group: String, val label: String, val default: String, val maxLength: Int = 120)
@@ -18,44 +18,44 @@ object TextTemplates {
     private val placeholder = Regex("\\{([a-zA-ZäöüÄÖÜß_0-9]{1,24})\\}")
 
     val variables = listOf(
-        TemplateVariable("linie", "Linie", "017"),
-        TemplateVariable("ziel", "Ausstieg", "Hbf"),
-        TemplateVariable("richtung", "Richtung", "Rheydt Hbf"),
-        TemplateVariable("einstieg", "Einstieg", "Bismarckplatz"),
-        TemplateVariable("steig", "Steig oder Gleis", "Bstg. 1"),
-        TemplateVariable("phase", "Warten oder Im Bus", "Im Bus"),
-        TemplateVariable("status", "Aktueller Hinweis", "Bus kommt in 6:00"),
-        TemplateVariable("quelle", "Datenquelle", "Live"),
-        TemplateVariable("minuten", "Minuten (live)", "6"),
-        TemplateVariable("countdown", "Countdown bis Abfahrt", "5:40"),
-        TemplateVariable("berechnet", "Minuten (berechnet)", "5"),
-        TemplateVariable("abfahrt", "Abfahrt erwartet", "08:08"),
-        TemplateVariable("abfahrt_plan", "Abfahrt laut Plan", "08:06"),
-        TemplateVariable("ankunft", "Ankunft erwartet", "08:18"),
-        TemplateVariable("ankunft_plan", "Ankunft laut Plan", "08:16"),
-        TemplateVariable("ankunft_berechnet", "Ankunft berechnet", "08:17"),
-        TemplateVariable("verspaetung", "Verspätung", "+2 Min"),
-        TemplateVariable("verspaetung_minuten", "Verspätung nur Zahl", "2"),
-        TemplateVariable("ausfall", "Ausfallhinweis", "Fällt aus"),
-        TemplateVariable("halt", "Nächster Halt", "Schillerplatz"),
-        TemplateVariable("halt_zeit", "Nächster Halt Uhrzeit", "08:10"),
-        TemplateVariable("halt_minuten", "Nächster Halt Minuten (live)", "2"),
-        TemplateVariable("halt_berechnet", "Nächster Halt Minuten (berechnet)", "2"),
-        TemplateVariable("halt_danach", "Übernächster Halt", "Marienplatz"),
-        TemplateVariable("halte", "Halte bis Ausstieg", "3"),
-        TemplateVariable("fortschritt", "Fortschritt in Prozent", "40"),
-        TemplateVariable("im_bus_seit", "Im Bus seit", "08:08"),
-        TemplateVariable("umstieg", "Umstieg", "Umstieg: RE8 um 08:20"),
-        TemplateVariable("umstieg_linie", "Umstieg Linie", "RE8"),
-        TemplateVariable("umstieg_zeit", "Umstieg Abfahrt (Plan)", "08:20"),
-        TemplateVariable("umstieg_steig", "Umstieg Steig oder Gleis", "Gleis 2"),
-        TemplateVariable("umstieg_ziel", "Endziel der Verbindung", "Köln Hbf"),
-        TemplateVariable("fahrzeug", "Busnummer", "7314"),
-        TemplateVariable("bus_stand", "Busposition Uhrzeit", "08:07"),
-        TemplateVariable("bus_entfernung", "Bus bis Einstieg (Luftlinie)", "450 m"),
-        TemplateVariable("uhrzeit", "Uhrzeit jetzt", "08:02"),
-        TemplateVariable("datum", "Datum", "17.11."),
-        TemplateVariable("datenstand", "Daten abgerufen", "08:01")
+        TemplateVariable("linie", "Linie"),
+        TemplateVariable("ziel", "Ausstieg"),
+        TemplateVariable("richtung", "Richtung"),
+        TemplateVariable("einstieg", "Einstieg"),
+        TemplateVariable("steig", "Steig oder Gleis"),
+        TemplateVariable("phase", "Warten oder Im Bus"),
+        TemplateVariable("status", "Aktueller Hinweis"),
+        TemplateVariable("quelle", "Datenquelle"),
+        TemplateVariable("minuten", "Minuten (live)"),
+        TemplateVariable("countdown", "Countdown bis Abfahrt"),
+        TemplateVariable("berechnet", "Minuten (berechnet)"),
+        TemplateVariable("abfahrt", "Abfahrt erwartet"),
+        TemplateVariable("abfahrt_plan", "Abfahrt laut Plan"),
+        TemplateVariable("ankunft", "Ankunft erwartet"),
+        TemplateVariable("ankunft_plan", "Ankunft laut Plan"),
+        TemplateVariable("ankunft_berechnet", "Ankunft berechnet"),
+        TemplateVariable("verspaetung", "Verspätung"),
+        TemplateVariable("verspaetung_minuten", "Verspätung nur Zahl"),
+        TemplateVariable("ausfall", "Ausfallhinweis"),
+        TemplateVariable("halt", "Nächster Halt"),
+        TemplateVariable("halt_zeit", "Nächster Halt Uhrzeit"),
+        TemplateVariable("halt_minuten", "Nächster Halt Minuten (live)"),
+        TemplateVariable("halt_berechnet", "Nächster Halt Minuten (berechnet)"),
+        TemplateVariable("halt_danach", "Übernächster Halt"),
+        TemplateVariable("halte", "Halte bis Ausstieg"),
+        TemplateVariable("fortschritt", "Fortschritt in Prozent"),
+        TemplateVariable("im_bus_seit", "Im Bus seit"),
+        TemplateVariable("umstieg", "Umstieg"),
+        TemplateVariable("umstieg_linie", "Umstieg Linie"),
+        TemplateVariable("umstieg_zeit", "Umstieg Abfahrt (Plan)"),
+        TemplateVariable("umstieg_steig", "Umstieg Steig oder Gleis"),
+        TemplateVariable("umstieg_ziel", "Endziel der Verbindung"),
+        TemplateVariable("fahrzeug", "Busnummer"),
+        TemplateVariable("bus_stand", "Busposition Uhrzeit"),
+        TemplateVariable("bus_entfernung", "Bus bis Einstieg (Luftlinie)"),
+        TemplateVariable("uhrzeit", "Uhrzeit jetzt"),
+        TemplateVariable("datum", "Datum"),
+        TemplateVariable("datenstand", "Daten abgerufen")
     )
     private val names = variables.map { it.name }.toSet()
 

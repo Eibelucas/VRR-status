@@ -282,11 +282,11 @@ internal fun ThemePreviewCard() {
                 "Live" to "Live · Prognose frisch",
                 "Fahrplan" to "Fahrplan · nur Planzeit",
                 "Geschätzt" to "Geschätzt · aus Position",
-                "Verspätung" to "Verspätung +3 Min",
+                "Verspätung" to "Verspätung",
                 "Ausfall" to "Ausfall · Fahrt entfällt",
                 "Anmeldung" to "Anmeldung / Rufbus nötig",
-                "Steig" to "Steig 4 · Gleis am Hauptbahnhof",
-                "Veraltet" to "Veraltet · Stand vor 12 Min"
+                "Steig" to "Steig oder Gleis",
+                "Veraltet" to "Veraltet · letzter Stand"
             ).forEach { (kind, label) ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val icon = when (kind) {
@@ -384,14 +384,14 @@ fun AppearanceCard() {
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = previewPad),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    LineSign("017", large = true)
+                    LineSign("Linie", large = true)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Rheindahlen", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text("Steig 2 · +2 Min", color = Amber, fontSize = 12.sp, maxLines = 1)
+                        Text("Fahrtziel", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text("Steig · Verspätung", color = Amber, fontSize = 12.sp, maxLines = 1)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text("3 Min", style = BoardTime, color = Paper)
+                        Text("Zeit", style = BoardTime, color = Paper)
                         Text("LIVE", color = Lime, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }

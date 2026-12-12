@@ -622,7 +622,7 @@ private fun TripOptionsSheet(initial: TripOptions, initialStops: Map<String, Str
             }
             item {
                 OutlinedTextField(preferredLines, { preferredLines = it.take(180) }, label = { Text("Wunschlinien") },
-                    placeholder = { Text("017, 025, RE8") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    placeholder = { Text("Linien durch Kommas trennen") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
             item {
                 ExcludedTripStopsEditor(excludedStops, findStops) { excludedStops = it }

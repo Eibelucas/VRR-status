@@ -37,6 +37,10 @@ class TextTemplatesTest {
         assertTrue(TextTemplates.custom(on, "tpl_nowbar_chip", values)!!.length <= 24)
     }
 
+    @Test fun previewUsesOnlyVariableLabels() {
+        TextTemplates.variables.forEach { assertEquals("‹${it.label}›", it.sample) }
+    }
+
     @Test fun `every default and every sample is valid`() {
         TextTemplates.slots.forEach { slot ->
             assertTrue(slot.key, TextTemplates.unknown(slot.default).isEmpty())

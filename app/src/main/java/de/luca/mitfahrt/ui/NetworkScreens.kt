@@ -41,7 +41,7 @@ private fun ScreenHeader(title: String, onBack: () -> Unit) {
     }
 }
 
-/** Platforms of MG Hbf or Rheydt Hbf as VRR reports them; positions only where VRR publishes coordinates. */
+/** Station platforms as VRR reports them; positions only where VRR publishes coordinates. */
 @Composable
 internal fun StationPlatformsScreen(stopId: String, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
@@ -70,7 +70,7 @@ internal fun StationPlatformsScreen(stopId: String, onBack: () -> Unit) {
     val shown = result?.platforms.orEmpty().filter { (it.kind == PlatformKind.RAIL) == rail }
     Surface(Modifier.fillMaxSize(), color = Ink) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            ScreenHeader("Steige · ${PlatformStations.known[stopKey(stopId)] ?: result?.stopName.orEmpty()}", onBack)
+            ScreenHeader(listOfNotNull("Steige", result?.stopName?.takeIf(String::isNotBlank)).joinToString(" · "), onBack)
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {

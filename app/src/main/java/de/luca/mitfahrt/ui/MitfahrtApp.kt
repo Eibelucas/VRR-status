@@ -1058,9 +1058,11 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
                 }
             }
             if (search.routeFilter != null || search.plannedRoute != null) item { TextButton(onClick = { vm.selectStop(stop, recordVisit = false) }) { Text("Alle Linien anzeigen") } }
-            if (PlatformStations.isKnown(stop.id)) item {
+            if (settings.vrrEnabled() && activeProfile.entryFor(TransitSources.VRR_EFA_ID) != null &&
+                (PlatformHubHelper.isMultiPlatformHub(stop.id, stop.name) ||
+                    resolvedEntries.any { it.platformCount > 2 } || search.departures.any { it.platformCount > 2 })) item {
                 OutlinedButton(shape = ControlShape, onClick = { onOpenModule("platforms:${stopKey(stop.id)}") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Steige am ${PlatformStations.known[stopKey(stop.id)]}")
+                    Text("Steige · ${stop.name}")
                 }
             }
             item {

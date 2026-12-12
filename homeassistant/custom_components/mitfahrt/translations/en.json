@@ -35,7 +35,7 @@
         "description": "Optional filters for {stop} ({profile}). Leave empty to show all departures.",
         "data": {
           "direction_filter": "Direction filter (optional)",
-          "line_filter": "Line filter, e.g. F10, F11 (optional)",
+          "line_filter": "Line filter, comma-separated (optional)",
           "scan_interval": "Polling interval in seconds",
           "enable_vehicles": "Show vehicle positions (only if source and licence allow it)"
         }
@@ -61,7 +61,7 @@
         "description": "Adjust filters, polling interval and optionally the vehicle map.",
         "data": {
           "direction_filter": "Direction filter (optional)",
-          "line_filter": "Line filter, e.g. F10, F11 (optional)",
+          "line_filter": "Line filter, comma-separated (optional)",
           "scan_interval": "Polling interval in seconds",
           "enable_vehicles": "Show vehicle positions"
         }

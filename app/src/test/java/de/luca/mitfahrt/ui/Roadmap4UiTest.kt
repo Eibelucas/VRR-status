@@ -57,6 +57,6 @@ class Roadmap4UiTest {
         val settings = AppSettings(mapOf("templates_enabled" to "true", "tpl_nowbar_title_wait" to "{LINIE}"))
         compose.setContent { MitfahrtTheme { TemplateEditorScreen(settings, { _, _ -> }) {} } }
         compose.onNodeWithText("Unbekannt: {LINIE}").assertDoesNotExist()
-        compose.onNodeWithText("Vorschau: 017", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Vorschau: ‹Linie›", substring = true).assertIsDisplayed()
     }
 }

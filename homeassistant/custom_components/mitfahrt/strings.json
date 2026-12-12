@@ -35,7 +35,7 @@
         "description": "Optionale Filter für {stop} ({profile}). Leer lassen, um alle Abfahrten anzuzeigen.",
         "data": {
           "direction_filter": "Zielrichtung (optional)",
-          "line_filter": "Linienfilter, z. B. F10, F11 (optional)",
+          "line_filter": "Linienfilter, kommagetrennt (optional)",
           "scan_interval": "Abfrageintervall in Sekunden",
           "enable_vehicles": "Fahrzeugpositionen anzeigen (nur wenn Quelle und Lizenz es erlauben)"
         }
@@ -61,7 +61,7 @@
         "description": "Filter, Abfrageintervall und optional die Fahrzeugkarte anpassen.",
         "data": {
           "direction_filter": "Zielrichtung (optional)",
-          "line_filter": "Linienfilter, z. B. F10, F11 (optional)",
+          "line_filter": "Linienfilter, kommagetrennt (optional)",
           "scan_interval": "Abfrageintervall in Sekunden",
           "enable_vehicles": "Fahrzeugpositionen anzeigen"
         }

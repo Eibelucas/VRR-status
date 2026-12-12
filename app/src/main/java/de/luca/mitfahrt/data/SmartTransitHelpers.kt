@@ -159,13 +159,12 @@ object MissedBusDetector {
 data class PlatformChange(val previous: String, val current: String)
 
 object PlatformHubHelper {
-    /** True for known multi-platform hubs (MG Hbf, Rheydt Hbf) or stops whose name indicates a major hub. */
+    /** True for known multi-platform hubs or stops whose name indicates a major hub. */
     fun isMultiPlatformHub(stopId: String, stopName: String): Boolean =
         PlatformStations.isKnown(stopId) ||
             stopName.contains("Hbf", ignoreCase = true) ||
             stopName.contains("Hauptbahnhof", ignoreCase = true) ||
-            stopName.contains("ZOB", ignoreCase = true) ||
-            stopName.contains("Bismarckplatz", ignoreCase = true)
+            stopName.contains("ZOB", ignoreCase = true)
 
     private val busPlatform = Regex("""^(?:Bussteig|Steig|Bstg?)[.\s:-]*([0-9]+[a-z]?)$""", RegexOption.IGNORE_CASE)
 

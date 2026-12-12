@@ -122,7 +122,7 @@ object JourneyCompanions {
             mode = TripTimeMode.NOW, at = null, options = options)
     }
 
-    /** Short line for notifications and the exit hint, e.g. "Umstieg: RE8 um 08:20, Gleis 2". */
+    /** Short line for notifications and the exit hint. */
     fun transferHint(companion: JourneyCompanion): String? {
         val next = companion.nextLeg ?: return null
         val time = next.origin.plannedDeparture?.let(::clockTime) ?: return null

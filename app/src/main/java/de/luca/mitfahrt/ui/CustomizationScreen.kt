@@ -316,14 +316,14 @@ private fun CustomizationPreview(settings: AppSettings, group: String) {
         Surface(shape = RoundedCornerShape(12.dp), color = if (group == "nowbar") Paper.copy(alpha = settings.int("widget_opacity", 100) / 100f * 0.08f) else Well,
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                LineSign("017", large = true)
+                LineSign("Linie", large = true)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Hauptbahnhof", style = MaterialTheme.typography.titleSmall)
-                    Text("Steig 2 · +2 Min", color = Amber, style = MaterialTheme.typography.bodySmall)
+                    Text("Fahrtziel", style = MaterialTheme.typography.titleSmall)
+                    Text("Steig · Verspätung", color = Amber, style = MaterialTheme.typography.bodySmall)
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("3 Min", style = BoardTime)
+                    Text("Zeit", style = BoardTime)
                     Text("Live", color = Lime, style = MaterialTheme.typography.labelSmall)
                 }
             }
@@ -494,7 +494,7 @@ private fun SettingEditor(definition: SettingDefinition, settings: AppSettings, 
 private fun AddProfileDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Neues Profil") }, text = {
-        OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text("Name, z. B. Schule") }, singleLine = true)
+        OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text("Name") }, singleLine = true)
     }, confirmButton = { TextButton(onClick = { onSave(name) }, enabled = name.isNotBlank()) { Text("Anlegen") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } })
 }
