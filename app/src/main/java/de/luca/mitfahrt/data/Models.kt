@@ -129,8 +129,11 @@ fun countdownUntil(at: Instant, now: Instant): String {
  * Whole minutes as on a stop display: "jetzt" below one minute, otherwise "6 Min". Rounded down,
  * so the app never promises more time than there is.
  */
+internal fun wholeMinutesUntil(at: Instant, now: Instant): Long =
+    (at.epochSecond - now.epochSecond).coerceAtLeast(0) / 60
+
 fun minutesLabel(at: Instant, now: Instant): String {
-    val minutes = (at.epochSecond - now.epochSecond).coerceAtLeast(0) / 60
+    val minutes = wholeMinutesUntil(at, now)
     return if (minutes < 1) "jetzt" else "$minutes Min"
 }
 

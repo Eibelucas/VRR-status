@@ -1190,6 +1190,13 @@ private fun DepartureLayout(
 }
 
 @Composable
+private fun departureMinutes(at: Instant, now: Instant): String {
+    val minutes = de.luca.mitfahrt.data.wholeMinutesUntil(at, now)
+    return if (minutes < 1) stringResource(R.string.time_now)
+        else stringResource(R.string.departure_minutes, minutes)
+}
+
+@Composable
 internal fun DepartureRow(d: Departure, now: Instant, loading: Boolean, enabled: Boolean, showStop: Boolean = false, distance: Int? = null,
     onBoard: Boolean = false, onClick: () -> Unit) {
     val settings = LocalAppSettings.current
@@ -1197,16 +1204,16 @@ internal fun DepartureRow(d: Departure, now: Instant, loading: Boolean, enabled:
     val rowPadding = when (settings.string("density")) { "compact" -> 10.dp; "comfortable" -> 18.dp; else -> 14.dp }
     val surface = if (onBoard) Modifier else Modifier.clip(ControlShape).background(Panel)
     DepartureLayout(Modifier.fillMaxWidth().then(surface)
-        .clickable(enabled = enabled && !d.cancelled, onClickLabel = "Mitfahren", onClick = onClick)
+        .clickable(enabled = enabled && !d.cancelled, onClickLabel = stringResource(R.string.departure_open), onClick = onClick)
         .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = rowPadding), d.line, d.cancelled, details = {
         Text(shortName(d.destination), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             color = if (d.cancelled) Soft else Paper)
-        val detail = if (d.cancelled) "Fällt aus" else listOfNotNull(
+        val detail = if (d.cancelled) stringResource(R.string.departure_cancel) else listOfNotNull(
             if (showStop) shortName(d.stopName) + (distance?.let { " · $it m" } ?: "") else null,
             when {
                 live == null -> null
-                settings.string("delay_display") == "times" && d.delayMinutes != 0 -> "Plan ${clockTime(d.planned)}"
-                d.delayMinutes > 0 -> "+${d.delayMinutes} Min"
+                settings.string("delay_display") == "times" && d.delayMinutes != 0 -> stringResource(R.string.widget_plan_time, clockTime(d.planned))
+                d.delayMinutes > 0 -> stringResource(R.string.status_delayed_minutes, d.delayMinutes)
                 else -> null
             },
             if (settings.string("data_detail") == "full") d.observedAt?.let { clockTime(it) } else null).joinToString(" · ")
@@ -1226,7 +1233,7 @@ internal fun DepartureRow(d: Departure, now: Instant, loading: Boolean, enabled:
                 d.cancelled -> clockTime(d.planned)
                 live == null -> clockTime(d.planned)
                 settings.string("time_display") == "clock" -> clockTime(live)
-                else -> minutesLabel(live, now)
+                else -> departureMinutes(live, now)
             }, style = BoardTime, color = if (d.cancelled) Soft else Paper,
                 textDecoration = if (d.cancelled) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
             if (!d.cancelled) DeparturePlatformLabel(d.platform, d.stopId, d.stopName, d.platformCount)
@@ -1273,21 +1280,21 @@ private fun ResolvedDepartureRow(
         val validUntilText = if (!isLive && !entry.isFictionalNotLive) {
             status.time.plannedProvenance?.validUntil?.let { until ->
                 val date = until.atZone(ZoneId.of("Europe/Berlin")).toLocalDate()
-                "Gültig bis ${DateTimeFormatter.ofPattern("dd.MM.yyyy").format(date)}"
+                stringResource(R.string.departure_valid, DateTimeFormatter.ofPattern("dd.MM.yyyy").format(date))
             }
         } else {
             null
         }
         val detail = listOfNotNull(
-            plannedAt?.let { "Plan ${clockTime(it)}" },
+            plannedAt?.let { stringResource(R.string.widget_plan_time, clockTime(it)) },
             when {
-                cancelled -> "Fällt aus"
-                entry.isFictionalNotLive && liveAt != null -> "Test-Ist ${clockTime(liveAt)} (nicht live)"
-                isLive && delayMinutes > 0 -> "+$delayMinutes Min"
-                status.time.state == ResolvedTimeState.STALE_FALLBACK_TO_SCHEDULE -> "Prognose veraltet"
+                cancelled -> stringResource(R.string.departure_cancel)
+                entry.isFictionalNotLive && liveAt != null -> stringResource(R.string.departure_test, clockTime(liveAt))
+                isLive && delayMinutes > 0 -> stringResource(R.string.status_delayed_minutes, delayMinutes)
+                status.time.state == ResolvedTimeState.STALE_FALLBACK_TO_SCHEDULE -> stringResource(R.string.departure_stale)
                 else -> null
             },
-            "Quelle: $sourceLabel",
+            stringResource(R.string.departure_from, sourceLabel),
             validUntilText
         ).joinToString(" · ")
         Spacer(Modifier.height(2.dp))
@@ -1314,7 +1321,7 @@ private fun ResolvedDepartureRow(
                 }
                 val mainText = when {
                     mainInstant == null -> "–"
-                    isLive && settings.string("time_display") != "clock" -> minutesLabel(mainInstant, now)
+                    isLive && settings.string("time_display") != "clock" -> departureMinutes(mainInstant, now)
                     else -> clockTime(mainInstant)
                 }
                 Text(
@@ -1324,7 +1331,7 @@ private fun ResolvedDepartureRow(
                     textDecoration = if (cancelled) androidx.compose.ui.text.style.TextDecoration.LineThrough else null
                 )
                 if (!cancelled) DeparturePlatformLabel(entry.platform, status.stopId, status.stopName, entry.platformCount)
-                if (entry.isFictionalNotLive) Text("Test · nicht live", color = Amber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                if (entry.isFictionalNotLive) Text(stringResource(R.string.departure_test_badge), color = Amber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 else ProvenanceBadge(TimeProvenance(
                     plannedAt, mainInstant, if (isLive) "Betreiberprognose (Live)" else "Fahrplan",
                     sourceLabel, status.tripKey.sourceId, status.time.liveProvenance?.effectiveTimestamp,

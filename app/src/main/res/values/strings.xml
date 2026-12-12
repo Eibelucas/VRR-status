@@ -259,4 +259,12 @@
     <string name="widget_leave">Los %1$d Min</string>
     <string name="widget_age_format">%1$s · vor %%s</string>
     <string name="widget_no_plan">Heute keine geplante Fahrt</string>
+    <string name="departure_open">Mitfahren</string>
+    <string name="departure_cancel">Fällt aus</string>
+    <string name="departure_minutes">%1$d Min</string>
+    <string name="departure_valid">Gültig bis %1$s</string>
+    <string name="departure_test">Test-Ist %1$s (nicht live)</string>
+    <string name="departure_test_badge">Test · nicht live</string>
+    <string name="departure_stale">Prognose veraltet</string>
+    <string name="departure_from">Quelle: %1$s</string>
 </resources>

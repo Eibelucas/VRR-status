@@ -258,4 +258,12 @@
     <string name="widget_leave">Leave in %1$d min</string>
     <string name="widget_age_format">%1$s · %%s ago</string>
     <string name="widget_no_plan">No trip planned today</string>
+    <string name="departure_open">Join trip</string>
+    <string name="departure_cancel">Cancelled</string>
+    <string name="departure_minutes">%1$d min</string>
+    <string name="departure_valid">Valid until %1$s</string>
+    <string name="departure_test">Test time %1$s (not live)</string>
+    <string name="departure_test_badge">Test · not live</string>
+    <string name="departure_stale">Outdated forecast</string>
+    <string name="departure_from">Source: %1$s</string>
 </resources>

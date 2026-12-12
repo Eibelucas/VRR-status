@@ -107,6 +107,52 @@ class ExpressiveAccessibilityTest {
         } finally { store.close() }
     }
 
+    @Config(qualifiers = "de-w320dp-h640dp-xhdpi")
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Test fun narrowBoardHonoursSystemMotionAndKeepsEnglishTimeControlsReachable() {
+        val store = AppSettingsStore(compose.activity)
+        store.set("font_scale", "150")
+        store.set("app_language", "en")
+        store.set("reduce_motion", "false")
+        store.close()
+        val animator = android.animation.ValueAnimator::class.java
+        val scale = animator.getDeclaredMethod("setDurationScale", Float::class.javaPrimitiveType)
+        val before = android.animation.ValueAnimator.getDurationScale()
+        try {
+            scale.invoke(null, 0f)
+            assertFalse(android.animation.ValueAnimator.areAnimatorsEnabled())
+            val departure = Departure("route", "F10", "Nordplatz", "a", "Westplatz", "trip",
+                now.plusSeconds(180), now.plusSeconds(300), "", observedAt = now, platformCount = 4)
+            compose.setContent {
+                MitfahrtTheme {
+                    check(MaterialTheme.motionScheme === StillMotion)
+                    check(LocalDensity.current.fontScale >= 1.49f)
+                    Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                        AppCircularProgressIndicator()
+                        DepartureRow(departure, now, false, true) {}
+                        DepartureRow(departure.copy(cancelled = true), now, false, true) {}
+                    }
+                }
+            }
+            compose.onRoot().assertWidthIsEqualTo(320.dp)
+            compose.onNodeWithContentDescription("Loading").assertIsDisplayed()
+            val board = compose.onNodeWithText("Platform not specified")
+            board.assertIsDisplayed().assertHasClickAction()
+            assertEquals("Join trip", board.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].label)
+            compose.onNodeWithText("+2 min").assertIsDisplayed()
+            compose.onNodeWithText("5 min").assertIsDisplayed()
+            compose.onNode(hasText("Cancelled") and isNotEnabled()).performScrollTo().assertIsDisplayed()
+            val source = compose.onNodeWithContentDescription("Time source Cancelled")
+            source.assertIsEnabled().assertHasClickAction().assertHeightIsAtLeast(48.dp)
+            capture("compact-150")
+            source.performClick()
+            compose.onNodeWithText("Where does this time come from?").assertIsDisplayed()
+            compose.onNodeWithText("Close").performClick()
+        } finally {
+            scale.invoke(null, before)
+        }
+    }
+
     @Test fun selectedPlatformShowsAllLinesAtLargeType() {
         val store = AppSettingsStore(compose.activity)
         store.set("font_scale", "150")
