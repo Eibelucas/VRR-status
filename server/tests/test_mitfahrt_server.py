@@ -43,7 +43,7 @@ def _csv(rows):
     return buffer.getvalue()
 
 
-def build_gtfs(path, extra_entries=None):
+def build_gtfs(path, extra_entries=None, zone=""):
     tables = {
         # BOM + a quoted multi-line field are exercised further below.
         "stops": "\ufeff" + _csv([
@@ -87,7 +87,7 @@ def build_gtfs(path, extra_entries=None):
             ["t_overnight", "25:10:00", "25:10:00", "origin", "1", "0", "0"],
             ["t_overnight", "25:20:00", "25:20:00", "dest", "2", "0", "1"],
         ]),
-        "agency": _csv([["agency_id", "agency_name"], ["mv", "Musterstadt Mobil (fiktiv)"]]),
+        "agency": _csv([["agency_id", "agency_name", "agency_timezone"], ["mv", "Musterstadt Mobil (fiktiv)", zone]]),
         "calendar": _csv([
             ["service_id", "monday", "tuesday", "wednesday", "thursday", "friday",
              "saturday", "sunday", "start_date", "end_date"],
@@ -181,6 +181,18 @@ class GtfsLoaderTest(ServerFixture):
         self.assertTrue(hub.is_multi_platform_hub)
         self.assertEqual(4, self.feed.stops["pl1"].platform_count)
         self.assertFalse(self.feed.stops["origin"].is_multi_platform_hub)
+
+    def test_agency_timezone_and_dst(self):
+        from mitfahrt_server.gtfs_loader import service_datetime
+        feed = load_gtfs(build_gtfs(self.gtfs, zone="Europe/Berlin"))
+        for day, utc_hour in [(date(2026, 12, 25), 7), (date(2026, 3, 29), 6), (date(2026, 10, 25), 7)]:
+            self.assertEqual(utc_hour, service_datetime(day, 8 * 3600, feed.zone).hour)
+        service = MitfahrtService.from_config(self.config, clock=lambda: NOW)
+        row = service.departures_response("musterstadt", "origin", evaluated_at=NOW.replace(hour=6))["departures"][0]
+        self.assertEqual("2026-12-25T07:02:00Z", row["plannedAt"])
+        self.assertEqual("2026-12-25", row["serviceDate"])
+        trip = service.trip_response("t_bus", "musterstadt", row["serviceDate"])
+        self.assertEqual(row["plannedAt"], trip["stops"][0]["departureAt"])
 
     def test_overnight_time_parsing(self):
         self.assertEqual(25 * 3600 + 10 * 60, parse_gtfs_time("25:10:00"))

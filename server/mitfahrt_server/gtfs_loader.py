@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from datetime import date, datetime, time, timedelta, timezone
 import csv
 import io
@@ -87,10 +88,12 @@ def _iso(dt):
     return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def service_datetime(service_date_value, seconds):
+def service_datetime(service_date_value, seconds, zone=timezone.utc):
     """Combine a service date with GTFS seconds (>= 24h rolls into next day)."""
     day = _coerce_date(service_date_value)
-    return datetime.combine(day, time.min, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+    # GTFS counts elapsed seconds from local noon minus 12 hours, even on DST days.
+    noon = datetime.combine(day, time(12), tzinfo=zone).astimezone(timezone.utc)
+    return noon + timedelta(seconds=seconds - 43200)
 
 
 def _int_or(value, default=0):
@@ -271,6 +274,7 @@ class GtfsFeed:
     calendar: dict = field(default_factory=dict)
     calendar_dates: dict = field(default_factory=dict)  # service_id -> {date: exception}
     agency: list = field(default_factory=list)
+    zone: object = timezone.utc
     feed_info: list = field(default_factory=list)
     attributions: list = field(default_factory=list)
     licenses: list = field(default_factory=list)
@@ -347,9 +351,9 @@ class GtfsFeed:
                 "stopId": st.stop_id,
                 "stopName": stop.name if stop else st.stop_id,
                 "sequence": st.sequence,
-                "arrivalAt": _iso(service_datetime(day, st.arrival_seconds))
+                "arrivalAt": _iso(service_datetime(day, st.arrival_seconds, self.zone))
                 if st.arrival_seconds is not None else None,
-                "departureAt": _iso(service_datetime(day, st.departure_seconds))
+                "departureAt": _iso(service_datetime(day, st.departure_seconds, self.zone))
                 if st.departure_seconds is not None else None,
                 "platform": platform,
                 "pickupType": st.pickup_type,
@@ -503,6 +507,14 @@ class GtfsLoader:
         feed.attributions = tables.get("attributions", [])
         feed.licenses = tables.get("licenses", [])
         feed.agency = tables.get("agency", [])
+        zones = {row["agency_timezone"].strip() for row in feed.agency if row.get("agency_timezone")}
+        if len(zones) > 1:
+            raise GtfsError("Inconsistent agency time zones")
+        if zones:
+            try:
+                feed.zone = ZoneInfo(zones.pop())
+            except (ValueError, ZoneInfoNotFoundError) as exc:
+                raise GtfsError("Unknown agency time zone or missing tzdata") from exc
 
         for row in tables.get("calendar", []):
             service_id = row.get("service_id", "").strip()

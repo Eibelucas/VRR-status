@@ -163,7 +163,7 @@ class MitfahrtService:
         # Overnight GTFS times (>= 24:00) belong to the previous service
         # date, so look at yesterday, today and tomorrow.
         for offset in (-1, 0, 1):
-            service_day = now.date() + timedelta(days=offset)
+            service_day = now.astimezone(feed.zone).date() + timedelta(days=offset)
             for candidate_id in candidate_stop_ids:
                 for st in feed.stop_times_by_stop.get(candidate_id, []):
                     if st.pickup_type == 1:
@@ -179,15 +179,15 @@ class MitfahrtService:
                         planned_seconds = st.arrival_seconds
                     if planned_seconds is None:
                         continue
-                    planned_at = service_datetime(service_day, planned_seconds)
+                    planned_at = service_datetime(service_day, planned_seconds, feed.zone)
                     if planned_at < now - timedelta(minutes=5):
                         continue
                     line_name = route.line if route else trip.route_id
                     if line_filter:
                         haystacks = {
                             line_name.casefold(),
-                            (route.short_name or "").casefold(),
-                            (route.long_name or "").casefold(),
+                            (route.short_name or "").casefold() if route else "",
+                            (route.long_name or "").casefold() if route else "",
                             (trip.route_id or "").casefold(),
                         }
                         if not (line_filter & haystacks):
@@ -208,6 +208,8 @@ class MitfahrtService:
                     booking_required, pickup_mode = booking_info(route, trip, st)
                     departures.append({
                         "tripId": st.trip_id,
+                        "serviceDate": service_day.isoformat(),
+                        "platformCount": queried_stop.platform_count,
                         "lineId": trip.route_id,
                         "line": line_name,
                         "destination": destination,
@@ -268,7 +270,7 @@ class MitfahrtService:
         if trip_id not in feed.trips:
             raise NotFoundError(f"unknown trip: {trip_id}")
         if service_date is None:
-            day = _as_aware(self._clock()).date()
+            day = _as_aware(self._clock()).astimezone(feed.zone).date()
         else:
             day = _coerce_date(service_date)
         return {
