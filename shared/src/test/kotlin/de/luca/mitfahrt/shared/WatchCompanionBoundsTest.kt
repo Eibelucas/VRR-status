@@ -41,4 +41,40 @@ class WatchCompanionBoundsTest {
         assertEquals(library.entries, decoded.entries)
         assertEquals(library.targets, decoded.targets)
     }
+
+    @Test fun observationTimeAndSourceSurviveWhenOnlyTheCompanionArrives() {
+        val ride = WatchRide(now, active = true, running = true, fetchedAt = now, boardingAt = now.plusSeconds(180),
+            liveObservedAt = now.minusSeconds(121), sourceId = "vrr-efa", dataAgeSeconds = 121, timeState = "LIVE")
+        val value = WatchLibrary(now, ride = ride, choicesAt = now.minusSeconds(100), localChoices = true)
+        val decoded = WatchCompanion.decode(WatchCompanion.encode(value))
+        assertEquals(value, decoded)
+        assertTrue(decoded.ride!!.stale(now))
+        assertEquals(ride.liveObservedAt, decoded.ride!!.freshnessAnchor())
+    }
+
+    @Test fun onlyANewBoardCanRenewTheStartWindow() {
+        val value = WatchLibrary(now, choicesAt = now.minusSeconds(120))
+        assertTrue(value.choicesFresh(now))
+        val heartbeat = WatchCompanion.decode(WatchCompanion.encode(value.copy(sentAt = now.plusSeconds(60))))
+        assertTrue(!heartbeat.choicesFresh(now.plusMillis(1)))
+        assertTrue(!heartbeat.choicesFresh(now.plusSeconds(60)))
+        assertTrue(!WatchLibrary(now.plusSeconds(1)).choicesFresh(now))
+        assertTrue(!WatchLibrary(Instant.EPOCH).choicesFresh(Instant.EPOCH))
+        assertTrue(WatchLibrary(now).choicesFresh(now.plusSeconds(30)))
+    }
+
+    @Test fun largeListsCannotDropSourcePolicyOrRefreshTheLiveObservation() {
+        val ride = WatchRide(now, active = true, running = true, fetchedAt = now, liveObservedAt = now.minusSeconds(250),
+            sourceId = "vrr-efa", dataAgeSeconds = 250, timeState = "LIVE",
+            plannedBoardingAt = now, plannedTerminalAt = now.plusSeconds(240),
+            positionEstimate = WatchPositionEstimate(100, "bus", now))
+        val value = WatchLibrary(now, entries = List(80) { WatchEntry("route", "x", "字".repeat(900)) },
+            settings = mapOf("source_vrr_enabled" to "false") + (0..100).associate { it.toString() to "字".repeat(900) },
+            ride = ride, choicesAt = now.minusSeconds(300), localChoices = true)
+        val decoded = WatchCompanion.decode(WatchCompanion.encode(value))
+        assertEquals("false", decoded.settings["source_vrr_enabled"])
+        assertEquals(ride, decoded.ride)
+        assertTrue(decoded.localChoices)
+        assertTrue(!decoded.choicesFresh(now))
+    }
 }
