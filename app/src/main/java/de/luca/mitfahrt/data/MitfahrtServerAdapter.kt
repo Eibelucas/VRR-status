@@ -22,6 +22,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
 import java.time.Instant
+import de.luca.mitfahrt.shared.transit.SourceCapability
 import java.util.Locale
 
 /**
@@ -41,7 +42,7 @@ class MitfahrtServerAdapter(
 ) : TransitSourceAdapter {
 
     init {
-        require(baseUrl.isNotBlank()) { "MitfahrtServerAdapter requires a non-blank baseUrl" }
+        require(validServerUrl(baseUrl)) { "MitfahrtServerAdapter requires a valid baseUrl" }
         require(descriptor.regionId.isNotBlank()) { "descriptor.regionId must not be blank" }
     }
 
@@ -94,6 +95,7 @@ class MitfahrtServerAdapter(
         )
         val root = fetch(url)
         requireRegion(root)
+        require(root.str("stopId") == cleanStopId) { "Falsche Haltestelle in Serverantwort." }
         val fetchedAt = root.instant("fetchedAt") ?: root.instant("lastSuccessfulFetchAt") ?: clock()
         val evaluatedAt = root.instant("evaluatedAt") ?: now
         val rows = root.optJSONArray("departures")?.objects().orEmpty()
@@ -103,21 +105,26 @@ class MitfahrtServerAdapter(
             val line = obj.str("line").trim().ifBlank { obj.str("lineId").trim() }
             if (tripId.isBlank() || line.isBlank()) return@mapNotNull null
             val planned = obj.instant("plannedAt") ?: return@mapNotNull null
-            val live = obj.instant("liveAt")
+            val observed = obj.instant("observedAt")
+            val fresh = observed != null && now.epochSecond - observed.epochSecond in -30..120
+            val live = obj.instant("liveAt")?.takeIf {
+                fresh && obj.str("timeState") == "LIVE" && SourceCapability.PREDICTIONS in descriptor.capabilities
+            }
             val platform = obj.str("platformLabel").takeIf(String::isNotBlank)
                 ?: obj.str("platform").takeIf(String::isNotBlank)
             val pickupMode = parsePickupMode(obj.str("pickupMode"))
+            if (pickupMode == PickupMode.NO_PICKUP) return@mapNotNull null
             val bookingRequired = obj.optBoolean("bookingRequired", false) || pickupMode.bookingRequired
             val effectivePickupMode = if (bookingRequired && pickupMode == PickupMode.REGULAR) {
                 PickupMode.ON_DEMAND
             } else {
                 pickupMode
             }
-            val cancelled = obj.optBoolean("cancelled", false)
-            val observed = obj.instant("observedAt") ?: fetchedAt
+            val cancelled = fresh && obj.str("timeState") == "CANCELLED" &&
+                SourceCapability.CANCELLATIONS in descriptor.capabilities && obj.optBoolean("cancelled", false)
             val provenance = DataProvenance(
                 source = descriptor,
-                observedAt = if (live != null) observed else fetchedAt,
+                observedAt = if (live != null || cancelled) observed ?: fetchedAt else fetchedAt,
                 fetchedAt = fetchedAt
             )
             AdapterStopDeparture(
@@ -126,7 +133,8 @@ class MitfahrtServerAdapter(
                     sourceId = descriptor.id,
                     lineId = obj.str("lineId").ifBlank { line },
                     tripId = tripId,
-                    serviceDate = planned.atZone(OfflineBoards.zone).toLocalDate()
+                    serviceDate = obj.str("serviceDate").takeIf { it.isNotBlank() }?.let { java.time.LocalDate.parse(it) }
+                        ?: planned.atZone(OfflineBoards.zone).toLocalDate()
                 ),
                 line = line,
                 destination = obj.str("destination").trim(),
@@ -158,7 +166,7 @@ class MitfahrtServerAdapter(
                     null
                 },
                 vehicleObservation = null,
-                originStatus = DataOriginStatus.SCHEDULE_ONLY,
+                originStatus = if (live != null || cancelled) DataOriginStatus.LIVE_OPERATIONAL else DataOriginStatus.SCHEDULE_ONLY,
                 bookingRequired = bookingRequired,
                 pickupMode = effectivePickupMode,
                 platformCount = obj.optInt("platformCount", 0).coerceAtLeast(0)
@@ -168,6 +176,7 @@ class MitfahrtServerAdapter(
     }
 
     private fun requireRegion(root: JSONObject) {
+        require(root.opt("schemaVersion") == 1) { "Unbekannte Serverversion." }
         val regionId = root.str("regionId").trim()
         require(regionId == descriptor.regionId) {
             "Mitfahrt-Server antwortet für eine andere Region (${regionId.ifBlank { "?" }})."
@@ -201,11 +210,23 @@ class MitfahrtServerAdapter(
             else -> PickupMode.REGULAR
         }
 
+        fun validServerUrl(raw: String): Boolean = runCatching {
+            val uri = URI(raw.trim())
+            val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+            uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+                host.isNotEmpty() && (uri.port == -1 || uri.port in 1..65535) &&
+                listOf("vrr.de", "vrs.de", "vrsinfo.de").none { host == it || host.endsWith(".$it") } &&
+                (uri.scheme.equals("https", true) ||
+                    (uri.scheme.equals("http", true) && host in setOf("127.0.0.1", "localhost", "[::1]")))
+        }.getOrDefault(false)
+
         private const val MAX_RESPONSE_BYTES = 1024 * 1024
 
         internal suspend fun defaultServerTransport(url: String): JSONObject = withContext(Dispatchers.IO) {
             val conn = URI(url).toURL().openConnection() as HttpURLConnection
             try {
+                conn.instanceFollowRedirects = false
+                conn.useCaches = false
                 conn.connectTimeout = 8_000
                 conn.readTimeout = 12_000
                 conn.requestMethod = "GET"

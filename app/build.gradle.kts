@@ -29,6 +29,9 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            // A live fixture on an ephemeral port must never reuse a previous test result.
+            it.inputs.property("serverIntegrationUrl", providers.environmentVariable("MITFAHRT_TEST_URL").orElse(""))
+            it.outputs.upToDateWhen { System.getenv("MITFAHRT_TEST_URL") == null }
             it.maxHeapSize = "1g"
             it.jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED", "--add-opens=java.base/java.io=ALL-UNNAMED")
             val roboHome = layout.buildDirectory.dir("robolectric-home").get().asFile

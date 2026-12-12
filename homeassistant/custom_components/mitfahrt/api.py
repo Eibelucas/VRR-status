@@ -123,8 +123,8 @@ class MitfahrtApiClient:
             self._owns_session = True
         timeout = aiohttp.ClientTimeout(total=self._timeout)
         try:
-            async with self._session.get(url, params=params, timeout=timeout) as response:
-                if response.status >= 400:
+            async with self._session.get(url, params=params, timeout=timeout, allow_redirects=False) as response:
+                if response.status != 200:
                     raise MitfahrtApiError(
                         f"Der lokale Mitfahrt-Server antwortete mit HTTP {response.status}."
                     )

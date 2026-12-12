@@ -28,6 +28,28 @@ class MitfahrtServerAdapterTest {
         capabilities = setOf(SourceCapability.STOPS_AND_SCHEDULE)
     )
 
+    @Test fun rejectCredentialsRedirectTargetsAndMalformedContracts() = runBlocking {
+        listOf("https://user:pw@server.invalid", "https://server.invalid/?key=value",
+            "https://efa.vrr.de", "https://vrs.de", "http://public.invalid", "https://server.invalid:99999")
+            .forEach { assertFalse(it, MitfahrtServerAdapter.validServerUrl(it)) }
+        for (root in listOf(JSONObject().put("schemaVersion", 2).put("stopId", "a"),
+                JSONObject().put("schemaVersion", 1).put("stopId", "b"))) {
+            root.put("regionId", descriptor.regionId)
+            val failure = runCatching { adapter({ root }).stopDepartures("a", "A", now) }.exceptionOrNull()
+            assertTrue(failure is IllegalArgumentException)
+        }
+    }
+
+    @Test fun scheduleCannotClaimLiveOrCancellationAndKeepsOvernightDate() = runBlocking {
+        val root = JSONObject("""{"schemaVersion":1,"regionId":"test-region","stopId":"a","departures":[
+            {"tripId":"t","line":"F10","serviceDate":"2026-12-09","plannedAt":"2026-12-10T00:10:00Z",
+             "observedAt":"2026-12-10T08:00:00Z","timeState":"LIVE","liveAt":"2026-12-10T08:20:00Z","cancelled":true},
+            {"tripId":"u","line":"F10","pickupMode":"NO_PICKUP","plannedAt":"2026-12-10T08:30:00Z"}]}""")
+        val row = adapter({ root }).stopDepartures("a", "A", now).single()
+        assertEquals("2026-12-09", row.tripKey.serviceDate.toString())
+        assertTrue(row.prediction == null && row.cancellation == null)
+    }
+
     private fun adapter(rootFor: (String) -> JSONObject, captured: MutableList<String> = mutableListOf()) =
         MitfahrtServerAdapter(descriptor, "https://server.invalid:8088", transport = { url ->
             captured += url
