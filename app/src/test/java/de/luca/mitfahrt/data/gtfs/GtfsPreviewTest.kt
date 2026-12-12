@@ -152,17 +152,27 @@ class GtfsPreviewTest {
         assertEquals("Gleis 3a", GtfsPlatformCode.resolve("", "Hauptbahnhof Gleis 3a"))
     }
 
+    @Test fun conflictingAgencyTimeZonesCannotReplaceCurrentSchedule() {
+        val store = LocalGtfsStore(folder.newFolder(), clock = { now })
+        val original = store.importZip(feed("Westplatz"))
+        assertThrows(GtfsImportException::class.java) {
+            store.prepareZip(feed("Nordplatz", agency = "Testbetrieb,Europe/Berlin\nMusterbetrieb,America/New_York"))
+        }
+        assertEquals(original, store.currentMetadata())
+    }
+
     private fun feed(
         name: String,
         headsign: String = "Testziel",
         stopHeadsign: String = "",
         routes: String = "r1,015\n",
         validity: String = "20261210,20261211",
-        multiplePlatforms: Boolean = false
+        multiplePlatforms: Boolean = false,
+        agency: String = "Testbetrieb,Europe/Berlin"
     ) = ByteArrayOutputStream().also { bytes ->
         ZipOutputStream(bytes).use { zip ->
             mapOf(
-                "agency.txt" to "agency_name,agency_timezone\nTestbetrieb,Europe/Berlin\n",
+                "agency.txt" to "agency_name,agency_timezone\n$agency\n",
                 "feed_info.txt" to "feed_publisher_name,feed_start_date,feed_end_date\nTestquelle,$validity\n",
                 "stops.txt" to (
                     "stop_id,stop_name,platform_code,parent_station\nstop1,$name,13,${if (multiplePlatforms) "hub" else ""}\nterminal,Mönchengladbach Hbf,,\n" +

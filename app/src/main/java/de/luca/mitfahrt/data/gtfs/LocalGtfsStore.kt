@@ -153,7 +153,8 @@ class LocalGtfsStore(
         now: Instant = clock(),
         horizon: Duration = Duration.ofHours(6),
         limit: Int = 25
-    ): List<GtfsScheduledDeparture> = synchronized(activeIndexLock) {        val meta = readMetadataFromDisk() ?: return emptyList()
+    ): List<GtfsScheduledDeparture> = synchronized(activeIndexLock) {
+        val meta = readMetadataFromDisk() ?: return emptyList()
         if (meta.isExpired(now) || meta.isNotYetValid(now)) return emptyList()
 
         val allStops = loadAllStops()
@@ -181,7 +182,7 @@ class LocalGtfsStore(
         val candidateDates = buildList {
             var cursor = windowStartDate.minusDays(1)
             while (!cursor.isAfter(windowEndDate)) {
-                add(cursor)
+                if (cursor in meta.validFrom..meta.validTo) add(cursor)
                 cursor = cursor.plusDays(1)
             }
         }
@@ -430,7 +431,11 @@ class LocalGtfsStore(
             throw GtfsImportException("Der GTFS-Feed enthält keine gültigen Haltestellen (stops.txt).")
         }
 
-        val (stopTimeCount, onDemandCount, noPickupCount) = writeStopTimesBuckets(
+        val finalServices = trips.values.mapTo(hashSetOf()) { it.serviceId }.filterTo(hashSetOf()) {
+            GtfsCalendarEvaluator.isServiceActive(it, validTo, rules, exceptions)
+        }
+        val (stopTimeCount, onDemandCount, noPickupCount, finalServiceSeconds) = writeStopTimesBuckets(
+            finalServices = finalServices,
             stopTimesFile = stopTimesFile,
             trips = trips,
             stopNames = stopNames,
@@ -459,7 +464,8 @@ class LocalGtfsStore(
             tripCount = trips.size,
             stopTimeCount = stopTimeCount,
             onDemandCount = onDemandCount,
-            noPickupCount = noPickupCount
+            noPickupCount = noPickupCount,
+            finalServiceSeconds = finalServiceSeconds
         )
         writeMetadataJson(File(indexDir, "metadata.json"), meta)
         val routeExamples = routes.values.map { it.label }.asSequence()
@@ -475,7 +481,7 @@ class LocalGtfsStore(
     private fun parseAgency(file: File): Pair<String, String> {
         if (!file.isFile) return "" to DEFAULT_TIMEZONE
         var name = ""
-        var timezone = DEFAULT_TIMEZONE
+        var timezone: String? = null
         readCsv(file) { row ->
             if (name.isEmpty()) name = row("agency_name")
             val tz = row("agency_timezone")
@@ -483,10 +489,13 @@ class LocalGtfsStore(
                 runCatching { ZoneId.of(tz) }.getOrElse {
                     throw GtfsImportException("Ungültige Zeitzone in agency.txt: $tz")
                 }
+                if (timezone != null && timezone != tz) {
+                    throw GtfsImportException("Uneinheitliche Zeitzonen in agency.txt")
+                }
                 timezone = tz
             }
         }
-        return name to timezone
+        return name to (timezone ?: DEFAULT_TIMEZONE)
     }
 
     private data class ParsedFeedInfo(
@@ -744,9 +753,10 @@ class LocalGtfsStore(
         return names
     }
 
-    private data class BucketCounts(val boardable: Int, val onDemand: Int, val noPickup: Int)
+    private data class BucketCounts(val boardable: Int, val onDemand: Int, val noPickup: Int, val finalServiceSeconds: Int)
 
     private fun writeStopTimesBuckets(
+        finalServices: Set<String>,
         stopTimesFile: File,
         trips: Map<String, TripInfo>,
         stopNames: Map<String, String>,
@@ -770,6 +780,7 @@ class LocalGtfsStore(
         var count = 0
         var onDemandCount = 0
         var noPickupCount = 0
+        var finalServiceSeconds = 0
         try {
             readCsv(stopTimesFile) { row ->
                 val tripId = sanitizeField(row("trip_id"))
@@ -781,6 +792,9 @@ class LocalGtfsStore(
                 val departureRaw = row("departure_time")
                 val arrivalSeconds = GtfsTime.parseSeconds(arrivalRaw)
                 val departureSeconds = GtfsTime.parseSeconds(departureRaw)
+                if (trip.serviceId in finalServices) {
+                    finalServiceSeconds = maxOf(finalServiceSeconds, arrivalSeconds ?: 0, departureSeconds ?: 0)
+                }
                 val pickupRaw = row("pickup_type").toIntOrNull() ?: 0
                 // Demand-responsive routes book like pickup_type=2 unless the stop explicitly
                 // forbids boarding (pickup_type=1 always wins) or already requires coordination.
@@ -834,7 +848,7 @@ class LocalGtfsStore(
             writers.forEach { runCatching { it?.close() } }
             tripWriters.forEach { runCatching { it?.close() } }
         }
-        return BucketCounts(count, onDemandCount, noPickupCount)
+        return BucketCounts(count, onDemandCount, noPickupCount, finalServiceSeconds)
     }
 
     private fun writeServicesJson(
@@ -963,6 +977,7 @@ class LocalGtfsStore(
             .put("stopTimeCount", meta.stopTimeCount)
             .put("onDemandCount", meta.onDemandCount)
             .put("noPickupCount", meta.noPickupCount)
+            .put("finalServiceSeconds", meta.finalServiceSeconds)
         outFile.writeText(json.toString(), Charsets.UTF_8)
     }
 
@@ -987,7 +1002,8 @@ class LocalGtfsStore(
                 tripCount = json.getInt("tripCount"),
                 stopTimeCount = json.getInt("stopTimeCount"),
                 onDemandCount = json.optInt("onDemandCount", 0),
-                noPickupCount = json.optInt("noPickupCount", 0)
+                noPickupCount = json.optInt("noPickupCount", 0),
+                finalServiceSeconds = json.optInt("finalServiceSeconds", 0).coerceIn(0, 172799)
             )
         }.getOrNull()
     }

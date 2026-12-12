@@ -39,15 +39,18 @@ data class GtfsFeedMetadata(
     /** Boardable stop times requiring booking/call (Rufbus/AST/`pickup_type` 2–3). */
     val onDemandCount: Int = 0,
     /** Stop times excluded from boards because `pickup_type == 1` (no boarding). */
-    val noPickupCount: Int = 0
+    val noPickupCount: Int = 0,
+    /** Largest time on an active trip on the final service day. Missing in older indexes. */
+    val finalServiceSeconds: Int = 0
 ) {
     val bookingRequiredCount: Int get() = onDemandCount
     val zoneId: ZoneId
         get() = runCatching { ZoneId.of(timezone) }.getOrDefault(ZoneId.of("Europe/Berlin"))
 
-    /** Inclusive end of [validTo] in feed local time. */
+    /** Keep the final service day's overnight trips without admitting later service dates. */
     val validUntilInstant: Instant
-        get() = validTo.plusDays(1).atStartOfDay(zoneId).toInstant().minusSeconds(1)
+        get() = maxOf(validTo.plusDays(1).atStartOfDay(zoneId).toInstant().minusSeconds(1),
+            GtfsTime.toInstant(validTo, finalServiceSeconds, zoneId))
 
     fun isExpired(now: Instant): Boolean = now.isAfter(validUntilInstant)
 

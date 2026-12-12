@@ -189,6 +189,26 @@ class GtfsLocalImportTest {
     }
 
     @Test
+    fun finalNightSurvivesReopeningWithoutAdmittingTheNextServiceDay() = runBlocking {
+        val root = File(tempRoot, "last-night")
+        val zipBytes = buildGtfsZip(
+            "feed_info.txt" to "feed_publisher_name,feed_start_date,feed_end_date\nMusterstadt,20261208,20261208\n",
+            "stops.txt" to "stop_id,stop_name\na,Nordplatz\nb,Südplatz\n",
+            "routes.txt" to "route_id,route_short_name\nr,F10\n",
+            "calendar_dates.txt" to "service_id,date,exception_type\ns,20261208,1\ns,20261209,1\n",
+            "trips.txt" to "route_id,service_id,trip_id,trip_headsign\nr,s,night,Südplatz\nr,s,early,Südplatz\n",
+            "stop_times.txt" to "trip_id,departure_time,stop_id,stop_sequence\n" +
+                "night,24:35:00,a,1\nnight,25:10:00,b,2\nearly,00:30:00,a,1\nearly,00:40:00,b,2\n"
+        )
+        LocalGtfsStore(root).importZip(ByteArrayInputStream(zipBytes))
+        val afterMidnight = ZonedDateTime.of(2026, 12, 9, 0, 20, 0, 0, berlin).toInstant()
+        val reopened = LocalGtfsStore(root)
+        val rows = GtfsLocalAdapter(reopened).stopDepartures("a", "Nordplatz", afterMidnight)
+        assertEquals(afterMidnight.plusSeconds(900), rows.single().schedule?.departure)
+        assertTrue(reopened.currentMetadata()!!.isExpired(afterMidnight.plusSeconds(3001)))
+    }
+
+    @Test
     fun `expired schedule refuses to emit stale departures as current`() = runBlocking {
         val store = LocalGtfsStore(File(tempRoot, "store-expired"))
         val zipBytes = buildGtfsZip(
