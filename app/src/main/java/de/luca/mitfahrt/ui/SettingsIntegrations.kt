@@ -137,12 +137,15 @@ internal fun CustomSourcesCard() {
     val context = LocalContext.current
     val app = context.applicationContext as? MitfahrtApplication
     val profilesStore = remember(context) { app?.customSourceProfiles ?: CustomSourceProfilesStore(context) }
+    val settingsStore = rememberAppSettingsStore()
+    var pendingUrl by remember { mutableStateOf("") }
+    fun select(id: String) = settingsStore.set(de.luca.mitfahrt.shared.transit.TransitSources.SETTING_REGION_ID, "custom:$id")
     var profiles by remember { mutableStateOf(profilesStore.all()) }
     var draft by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<de.luca.mitfahrt.shared.transit.DeclarativeSourceProfile?>(null) }
     var pendingMeta by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    fun refresh() { profiles = profilesStore.all() }
+    fun refresh() { profiles = profilesStore.all(); settingsStore.refresh() }
     AppCard(Modifier.fillMaxWidth(), shape = Shape, colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Eigene & Community-Quellen", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
@@ -154,6 +157,9 @@ internal fun CustomSourcesCard() {
                     Column(Modifier.weight(1f)) {
                         Text(stored.profile.displayName, fontWeight = FontWeight.Medium)
                         Text(stored.profile.sources.joinToString(", ") { it.displayName }, color = Soft, fontSize = 12.sp)
+                    }
+                    if (stored.enabled && stored.serverBaseUrl.isNotBlank()) {
+                        TextButton(onClick = { select(stored.profile.id) }) { Text("Nutzen") }
                     }
                     Switch(checked = stored.enabled, onCheckedChange = { on ->
                         profilesStore.setEnabled(stored.profile.id, on); refresh()
@@ -172,18 +178,17 @@ internal fun CustomSourcesCard() {
             OutlinedButton(shape = ControlShape, enabled = draft.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp), onClick = {
                 runCatching {
                     val root = JSONObject(draft)
-                    val profileObj = root.optJSONObject("profile")
-                        ?: root.optJSONArray("profiles")?.optJSONObject(0)?.optJSONObject("profile")
-                        ?: root
-                    val profile = CustomSourceProfilesStore.profileFromJson(profileObj)
-                    pending = profile
+                    val preview = CustomSourceProfilesStore.preview(root)
+                    val entry = root.optJSONArray("profiles")?.getJSONObject(0) ?: root
+                    val profileObj = entry.optJSONObject("profile") ?: entry
+                    pendingUrl = preview.serverBaseUrl
+                    pending = preview.profile
                     pendingMeta = listOfNotNull(
                         root.optString("attribution").ifBlank { null }?.let { "Herkunft: $it" },
                         root.optString("license").ifBlank { null }?.let { "Lizenz: $it" },
                         profileObj.optString("attribution").ifBlank { null }?.let { "Herkunft: $it" },
                         profileObj.optString("license").ifBlank { null }?.let { "Lizenz: $it" },
-                        profileObj.optString("serverBaseUrl").ifBlank { null }?.let { "Ziel: $it" },
-                        root.optString("serverBaseUrl").ifBlank { null }?.let { "Ziel: $it" }
+                        pendingUrl.ifBlank { null }?.let { "Ziel: $it" }
                     ).joinToString("\n")
                 }.onFailure { error = "Kein gültiges Profil-JSON: ${it.message}" }
             }) { Text("Vorschau prüfen") }
@@ -207,7 +212,9 @@ internal fun CustomSourcesCard() {
                 }
             },
             confirmButton = { Button(shape = ControlShape, onClick = {
-                profilesStore.upsert(profile); refresh(); pending = null; draft = ""
+                profilesStore.upsert(profile, serverBaseUrl = pendingUrl)
+                if (pendingUrl.isNotBlank()) select(profile.id)
+                refresh(); pending = null; draft = ""
             }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Aktivieren") } },
             dismissButton = { TextButton(onClick = { pending = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Abbrechen") } })
     }

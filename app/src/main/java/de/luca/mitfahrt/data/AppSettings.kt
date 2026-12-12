@@ -27,6 +27,8 @@ data class SettingDefinition(
         // Template texts keep trailing spaces while typing; other values are trimmed as before.
         val text = if (key.startsWith("tpl_")) value else value.trim()
         if (text.length > 4096 || text.any { it == '\u0000' }) return null
+        if (key == TransitSources.SETTING_REGION_ID && text.startsWith("custom:"))
+            return text.takeIf { CustomSourceProfilesStore.validId(it.removePrefix("custom:")) }
         return when (kind) {
             SettingKind.BOOLEAN -> text.takeIf { it == "true" || it == "false" }
             SettingKind.CHOICE -> (SettingsMigration.choice(key, text) ?: text).takeIf { v -> choices.any { it.value == v } }
@@ -301,7 +303,8 @@ data class AppSettings(
     val values: Map<String, String> = emptyMap(),
     val profiles: List<SettingsProfile> = emptyList(),
     val manualProfileId: String = "base", val activeProfileId: String? = null,
-    val recentKeys: List<String> = emptyList(), val advanced: Boolean = false
+    val recentKeys: List<String> = emptyList(), val advanced: Boolean = false,
+    val customRegion: RegionProfile? = null
 ) {
     fun string(key: String, default: String = ""): String = values[key] ?: SettingsCatalog.byKey[key]?.default ?: default
     fun bool(key: String, default: Boolean = false): Boolean = string(key, default.toString()).toBooleanStrictOrNull() ?: default
@@ -427,7 +430,12 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
     }.getOrDefault(false)
     private fun raw(): String = runCatching { prefs.getString("state", null) }.getOrNull() ?: "{\"version\":1}"
     private fun rawBase(): Map<String, String> = runCatching { AppSettingsCodec.base(raw()) }.getOrDefault(emptyMap())
-    private fun read(): AppSettings = runCatching { AppSettingsCodec.decode(raw(), clock()) }.getOrDefault(AppSettings())
+    private fun read(): AppSettings {
+        val settings = runCatching { AppSettingsCodec.decode(raw(), clock()) }.getOrDefault(AppSettings())
+        val key = settings.string(TransitSources.SETTING_REGION_ID)
+        if (!key.startsWith("custom:")) return settings
+        return settings.copy(customRegion = CustomSourceProfilesStore(app).regionProfileFor(key.removePrefix("custom:")))
+    }
     private fun persist(base: Map<String, String>, profiles: List<SettingsProfile>, manual: String, recent: List<String>, advanced: Boolean) {
         prefs.edit().putString("state", AppSettingsCodec.encode(base, profiles, manual, recent, advanced)).apply()
         mutable.value = read()
@@ -454,8 +462,12 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
 fun AppSettings.vrrEnabled(): Boolean = bool(TransitSources.SETTING_VRR_ENABLED, true)
 
 /** Active declarative region profile selected in settings. */
-fun AppSettings.regionProfile(): RegionProfile =
-    BuiltInRegionProfiles.byId(string(TransitSources.SETTING_REGION_ID, BuiltInRegionProfiles.MOENCHENGLADBACH.id))
+fun AppSettings.regionProfile(): RegionProfile {
+    val key = string(TransitSources.SETTING_REGION_ID)
+    return if (key.startsWith("custom:"))
+        customRegion?.takeIf { it.id == key.removePrefix("custom:") } ?: BuiltInRegionProfiles.LOCAL_ONLY
+    else BuiltInRegionProfiles.byId(key)
+}
 
 /** Maps user settings and active region profile to the shared [SourcePolicy]. */
 fun AppSettings.toSourcePolicy(): SourcePolicy = regionProfile().toPolicy(

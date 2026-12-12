@@ -50,11 +50,11 @@ class CustomSourceProfilesStore(context: Context) {
     @Synchronized
     fun upsert(profile: DeclarativeSourceProfile, enabled: Boolean = true, serverBaseUrl: String = "") {
         val cleanBaseUrl = serverBaseUrl.trim().trimEnd('/')
-        require(cleanBaseUrl.isEmpty() || cleanBaseUrl.startsWith("https://", true) || cleanBaseUrl.startsWith("http://", true)) {
-            "Server-URL muss mit http:// oder https:// beginnen."
+        require(cleanBaseUrl.isEmpty() || MitfahrtServerAdapter.validServerUrl(cleanBaseUrl)) {
+            "Ungültige Serveradresse. HTTPS ohne Zugangsdaten verwenden."
         }
         val next = StoredProfile(profile, enabled, cleanBaseUrl)
-        persist(load().filterNot { it.profile.id == profile.id } + next)
+        persist(load().filterNot { it.profile.id.equals(profile.id, true) } + next)
     }
 
     @Synchronized
@@ -125,7 +125,7 @@ class CustomSourceProfilesStore(context: Context) {
                     StoredProfile(
                         profile = DeclarativeSourceProfile.fromMap(jsonToMap(profileObj)),
                         enabled = obj.optBoolean("enabled", true),
-                        serverBaseUrl = obj.optString("serverBaseUrl").trim()
+                        serverBaseUrl = obj.str("serverBaseUrl").trim().takeIf(MitfahrtServerAdapter::validServerUrl).orEmpty()
                     )
                 }.getOrNull()
             }
@@ -156,6 +156,27 @@ class CustomSourceProfilesStore(context: Context) {
                 .put("schedulePriority", JSONArray(profile.schedulePriority))
                 .put("vehiclePositionPriority", JSONArray(profile.vehiclePositionPriority))
         }
+
+        fun preview(root: JSONObject): StoredProfile {
+            val list = root.optJSONArray("profiles")
+            require(list == null || list.length() == 1) { "Bitte ein einzelnes Profil auswählen." }
+            val entry = list?.getJSONObject(0) ?: root
+            val obj = entry.optJSONObject("profile") ?: entry
+            require((root.opt("schemaVersion") ?: obj.opt("schemaVersion")) == 1 &&
+                (!obj.has("schemaVersion") || obj.opt("schemaVersion") == 1)) { "Schema-Version 1 erforderlich." }
+            val urls = listOf(root, entry, obj).map { it.str("serverBaseUrl").trim().trimEnd('/') }
+                .filter { it.isNotBlank() }.distinct()
+            require(urls.size <= 1 && urls.all { it.startsWith("https://", true) && MitfahrtServerAdapter.validServerUrl(it) }) {
+                "Eine eindeutige HTTPS-Adresse ohne Zugangsdaten angeben."
+            }
+            val profile = profileFromJson(obj)
+            require(validId(profile.id)) { "Ungültige oder reservierte Regionskennung." }
+            require(profile.sources.none { it.id == de.luca.mitfahrt.shared.transit.TransitSources.VRR_EFA_ID })
+            return StoredProfile(profile, false, urls.singleOrNull().orEmpty())
+        }
+
+        fun validId(id: String) = Regex("[A-Za-z0-9._-]{1,128}").matches(id) &&
+            de.luca.mitfahrt.shared.transit.BuiltInRegionProfiles.all.none { it.id.equals(id, true) }
 
         fun profileFromJson(obj: JSONObject): DeclarativeSourceProfile =
             DeclarativeSourceProfile.fromMap(jsonToMap(obj))

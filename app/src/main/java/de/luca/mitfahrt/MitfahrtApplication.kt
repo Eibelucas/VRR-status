@@ -79,11 +79,8 @@ class MitfahrtApplication : Application() {
     /** Builds the region-scoped stop-board query service for the active [AppSettings] profile. */
     fun stopBoardService(activeSettings: de.luca.mitfahrt.data.AppSettings = settingsStore.current()): StopBoardQueryService {
         stopBoardServiceOverride?.let { return it(activeSettings) }
-        // An enabled user-added declarative profile wins over the built-in profile of the same id.
-        val regionId = activeSettings.string(TransitSources.SETTING_REGION_ID, "")
-        val customStored = if (regionId.isNotBlank()) customSourceProfiles.storedFor(regionId) else null
-        val profile = customStored?.takeIf { it.enabled }?.profile?.toRegionProfile()
-            ?: activeSettings.regionProfile()
+        val profile = activeSettings.regionProfile()
+        val customStored = activeSettings.customRegion?.let { customSourceProfiles.storedFor(it.id) }
         val policy = profile.toPolicy(
             disabledSources = if (activeSettings.vrrEnabled()) emptySet() else setOf(TransitSources.VRR_EFA_ID)
         )
@@ -99,7 +96,7 @@ class MitfahrtApplication : Application() {
             profile.entryFor(TransitSources.VRR_EFA_ID)?.let { entry ->
                 add(VrrStopBoardAdapter(vrr, entry.descriptor))
             }
-            if (!serverBacked) profile.sources
+            if (!serverBacked && activeSettings.customRegion == null) profile.sources
                 .filter { it.descriptor.kind == SourceKind.LOCAL_SCHEDULE }
                 .forEach { entry ->
                     if (entry.descriptor.id in GTFS_SOURCE_IDS) {

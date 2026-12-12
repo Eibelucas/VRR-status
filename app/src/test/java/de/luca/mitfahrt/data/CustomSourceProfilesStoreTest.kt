@@ -36,6 +36,25 @@ class CustomSourceProfilesStoreTest {
         )
     )
 
+    @Test fun previewPreservesTargetAndDisabledRegionNeverFallsBackToVrr() {
+        val json = JSONObject().put("schemaVersion", 1).put("serverBaseUrl", "https://server.invalid/")
+            .put("profiles", org.json.JSONArray().put(JSONObject().put("id", "sample")
+                .put("capabilities", org.json.JSONArray().put("STOPS_AND_SCHEDULE"))))
+        val preview = CustomSourceProfilesStore.preview(json)
+        assertFalse(preview.enabled)
+        assertEquals("https://server.invalid", preview.serverBaseUrl)
+        store.upsert(preview.profile, serverBaseUrl = preview.serverBaseUrl)
+        val settings = AppSettingsStore(app)
+        val key = de.luca.mitfahrt.shared.transit.TransitSources.SETTING_REGION_ID
+        assertTrue(settings.set(key, "custom:sample"))
+        assertEquals("sample", settings.current().regionProfile().id)
+        store.setEnabled("sample", false)
+        assertEquals("local-only", settings.current().regionProfile().id)
+        settings.close()
+        json.put("serverBaseUrl", "https://user:pw@server.invalid")
+        assertTrue(runCatching { CustomSourceProfilesStore.preview(json) }.isFailure)
+    }
+
     @Before
     fun setUp() {
         app.getSharedPreferences(CustomSourceProfilesStore.PREFERENCES, Context.MODE_PRIVATE).edit().clear().commit()
