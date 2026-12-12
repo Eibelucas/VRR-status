@@ -199,6 +199,30 @@ class GtfsSubsetFixesTest(unittest.TestCase):
         with zipfile.ZipFile(self.output) as archive, archive.open(name + ".txt") as data:
             return {row[key] for row in csv.DictReader(io.TextIOWrapper(data, encoding="utf-8"))}
 
+    def test_large_stop_times_require_opt_in_and_keep_compact_output(self):
+        self._write_source()
+        with zipfile.ZipFile(self.source) as z:
+            size = sum(row.file_size for row in z.infolist())
+        with mock.patch.object(gtfs_subset, "SOURCE_MAX_BYTES", size - 1):
+            with self.assertRaisesRegex(ValueError, "--large-feed"):
+                gtfs_subset.subset(self.source, self.output, "a")
+            self.assertFalse(self.output.exists())
+            counts = gtfs_subset.subset(self.source, self.output, "a", large_feed=True)
+        self.assertEqual(2, counts["stop_times"])
+        self.assertEqual({"p1", "p2"}, self._column("stops", "stop_id"))
+
+    def test_extra_budget_is_bounded_and_exclusive_to_stop_times(self):
+        self._write_source()
+        with zipfile.ZipFile(self.source) as z:
+            size = sum(row.file_size for row in z.infolist())
+            other = size - z.getinfo("stop_times.txt").file_size
+        for limit, extra in [(size - 2, 1), (other - 1, size)]:
+            with mock.patch.object(gtfs_subset, "SOURCE_MAX_BYTES", limit), \
+                    mock.patch.object(gtfs_subset, "LARGE_STOP_TIMES_EXTRA", extra):
+                with self.assertRaises(ValueError):
+                    gtfs_subset.subset(self.source, self.output, "a", large_feed=True)
+                self.assertFalse(self.output.exists())
+
     def test_translations_preserved_when_present(self):
         self._write_source(extra={
             "translations": "table_name,field_name,language,resource_id,resource_value\n"

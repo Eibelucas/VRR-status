@@ -16,6 +16,10 @@ SUPPORTED = REQUIRED | CALENDARS | {"feed_info", "attributions", "licenses", "tr
 # Bounds for the (otherwise unbounded) stops.txt scan used to resolve parent
 # stations. The ZIP header ``file_size`` alone is never trusted: bytes are
 # counted while streaming and rows are counted as they are read.
+# One extra GiB is available only for streamed stop_times on explicit request.
+# The limits on all other input tables and on the mobile output stay unchanged.
+SOURCE_MAX_BYTES = 1024 * MIB
+LARGE_STOP_TIMES_EXTRA = 1024 * MIB
 STOPS_MAX_BYTES = 256 * MIB
 STOPS_MAX_ROWS = 1_000_000
 
@@ -23,7 +27,8 @@ STOPS_MAX_ROWS = 1_000_000
 class _CountingStream(io.RawIOBase):
     """Wrap a binary stream, counting bytes actually read from it."""
 
-    def __init__(self, stream, limit):
+    def __init__(self, stream, limit, name="stops"):
+        self.name = name
         self._stream = stream
         self._limit = limit
         self.bytes_read = 0
@@ -34,7 +39,7 @@ class _CountingStream(io.RawIOBase):
     def _account(self, count):
         self.bytes_read += count
         if self.bytes_read > self._limit:
-            raise ValueError("stops.txt überschreitet das Byte-Limit.")
+            raise ValueError(f"{self.name}.txt überschreitet das Byte-Limit.")
         return count
 
     def readinto(self, buffer):
@@ -80,13 +85,14 @@ def _link_or_copy(result, destination):
 
 def rows(archive, infos, table):
     with archive.open(infos[table]) as stream:
-        reader = csv.DictReader(io.TextIOWrapper(stream, encoding="utf-8-sig", newline=""))
+        counted = _CountingStream(stream, infos[table].file_size, table)
+        reader = csv.DictReader(io.TextIOWrapper(counted, encoding="utf-8-sig", newline=""))
         if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames):
             raise ValueError(f"{table}.txt: ungültige Spalten")
         yield reader.fieldnames, reader
 
 
-def subset(source, destination, agency, selected_routes=()):
+def subset(source, destination, agency, selected_routes=(), *, large_feed=False):
     if destination.exists():
         raise FileExistsError(f"Zieldatei existiert bereits: {destination}")
     with zipfile.ZipFile(source) as src:
@@ -100,8 +106,12 @@ def subset(source, destination, agency, selected_routes=()):
             infos[table] = info
         if not REQUIRED.issubset(infos) or not CALENDARS.intersection(infos):
             raise ValueError("Erwartet ein GTFS-Archiv mit Tabellen auf der obersten Ebene.")
-        if sum(info.file_size for info in infos.values()) > 1024 * MIB:
-            raise ValueError("GTFS-Quelltabellen überschreiten 1 GiB.")
+        total = sum(info.file_size for info in infos.values())
+        if total > SOURCE_MAX_BYTES:
+            if total - infos["stop_times"].file_size > SOURCE_MAX_BYTES or total > SOURCE_MAX_BYTES + LARGE_STOP_TIMES_EXTRA:
+                raise ValueError("GTFS-Quelltabellen überschreiten das Größenlimit auch für große Feeds.")
+            if not large_feed:
+                raise ValueError("GTFS-Quelltabellen überschreiten 1 GiB. Für große stop_times.txt --large-feed verwenden.")
         with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
             result = Path(tmp) / "fahrplan.zip"
             with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as out:
@@ -228,9 +238,11 @@ def main():
     parser.add_argument("destination", type=Path)
     parser.add_argument("--agency-id", required=True)
     parser.add_argument("--route-id", action="append", default=[])
+    parser.add_argument("--large-feed", action="store_true",
+                        help="Allow up to 2 GiB of input for large stop_times.txt. App limits remain unchanged.")
     args = parser.parse_args()
     try:
-        counts = subset(args.source, args.destination, args.agency_id, args.route_id)
+        counts = subset(args.source, args.destination, args.agency_id, args.route_id, large_feed=args.large_feed)
     except (OSError, ValueError, zipfile.BadZipFile, csv.Error) as exc:
         parser.exit(1, f"Kein Fahrplan erstellt: {exc}\n")
     print(f"{args.destination}: {counts['routes']} Linien, {counts['trips']} Fahrten, {counts['stops']} Haltestellen")
