@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Lokalen Mitfahrt-Server verbinden",
-        "description": "Adresse des selbst betriebenen Mitfahrt-Servers im lokalen Netzwerk, zum Beispiel http://192.168.1.20:8080. Es werden keine Cloud-Dienste kontaktiert.",
+        "description": "Adresse des selbst betriebenen Mitfahrt-Servers im lokalen Netzwerk. Es werden keine Cloud-Dienste kontaktiert.",
         "data": {
           "base_url": "Server-Adresse"
         }
