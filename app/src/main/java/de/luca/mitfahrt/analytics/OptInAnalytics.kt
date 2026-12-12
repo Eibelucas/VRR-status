@@ -1,7 +1,7 @@
 package de.luca.mitfahrt.analytics
 
 import de.luca.mitfahrt.data.AppSettings
-import java.net.URI
+import de.luca.mitfahrt.data.IntegrationEndpoint
 
 /**
  * Opt-in, privacy-first usage/error analytics core (Roadmap 4).
@@ -40,7 +40,7 @@ class OptInAnalytics(
         if (!isAllowed(counter, value)) return false
         val key = "$counter=$value"
         synchronized(lock) {
-            if (revoked) return false
+            if (!isOptedIn()) return false
             queue[key] = (queue[key] ?: 0) + 1
         }
         return true
@@ -63,10 +63,16 @@ class OptInAnalytics(
         val url = endpoint().trim()
         if (!isValidEndpoint(url)) return 0
         return synchronized(lock) {
-            if (!isOptedIn() || queue.isEmpty()) return 0
+            if (queue.isEmpty() || endpoint().trim() != url || !isOptedIn()) return 0
             val snapshot = queue.toMap()
+            // A transport failure must not silently erase the local counters.
             queue.clear()
-            transport(url, snapshot)
+            try {
+                transport(url, snapshot)
+            } catch (failure: Exception) {
+                if (isOptedIn()) snapshot.forEach { (key, count) -> queue[key] = (queue[key] ?: 0) + count }
+                throw failure
+            }
             snapshot.values.sum()
         }
     }
@@ -107,29 +113,9 @@ class OptInAnalytics(
         }
 
         /** HTTPS anywhere, or plain HTTP only to localhost/LAN/private addresses. No credentials in the URL. */
-        fun isValidEndpoint(url: String): Boolean {
-            if (url.isBlank() || url.any { it.isISOControl() || it == ' ' }) return false
-            val uri = runCatching { URI(url) }.getOrNull() ?: return false
-            val host = uri.host?.lowercase() ?: return false
-            if (uri.userInfo != null || host.isBlank()) return false
-            return when (uri.scheme?.lowercase()) {
-                "https" -> true
-                "http" -> isLocalOrPrivateHost(host)
-                else -> false
-            }
-        }
+        fun isValidEndpoint(url: String): Boolean = IntegrationEndpoint.valid(url)
 
-        fun isLocalOrPrivateHost(host: String): Boolean {
-            val h = host.lowercase().trimEnd('.')
-            if (h == "localhost" || h.endsWith(".local")) return true
-            val parts = h.split('.')
-            if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
-                val a = parts[0].toInt(); val b = parts[1].toInt()
-                return a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && b in 16..31)
-            }
-            // A bare intranet hostname (single label) is treated as local; public names need HTTPS.
-            return parts.size == 1
-        }
+        fun isLocalOrPrivateHost(host: String): Boolean = IntegrationEndpoint.localHost(host)
     }
 
     /** Wires the analytics core to the persisted settings. Transport defaults to no network call. */

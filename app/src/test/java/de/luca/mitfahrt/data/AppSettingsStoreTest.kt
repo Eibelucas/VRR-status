@@ -147,4 +147,37 @@ class AppSettingsStoreTest {
         assertEquals("https://server.invalid/private", store.current().string("ha_webhook_url"))
         store.close()
     }
+
+    @Test fun backupsCannotChangeWhichEventsAnExistingLocalWebhookReceives() {
+        val store = AppSettingsStore(app)
+        store.set("ha_webhook_url", "https://home.invalid/private")
+        store.set("ha_webhook_enabled", "true")
+        store.set("ha_webhook_events", "ride_ended")
+        assertFalse(store.exportSettings(true).contains("ride_ended"))
+        val crafted = AppSettingsCodec.encode(mapOf("ha_webhook_events" to "ride_started,ride_ended"),
+            listOf(SettingsProfile("test", "Profil", mapOf("ha_webhook_events" to "ride_started"))),
+            "test", emptyList(), false)
+        assertTrue(store.importSettings(crafted))
+        assertTrue(store.current().bool("ha_webhook_enabled"))
+        assertEquals("ride_ended", store.current().string("ha_webhook_events"))
+        store.selectProfile("test")
+        assertEquals("ride_ended", store.current().string("ha_webhook_events"))
+        store.close()
+    }
+
+    @Test fun importCannotRestoreConsentRevokedInTheActiveProfileOrPromoteTemporaryOptIns() {
+        val store = AppSettingsStore(app)
+        store.set("ha_webhook_enabled", "true")
+        store.set("ha_webhook_url", "https://home.invalid/target")
+        store.addProfile("Pause")
+        store.set("ha_webhook_enabled", "false")
+        store.set("analytics_opt_in", "true")
+        store.set("analytics_endpoint", "https://local.invalid/target")
+        assertTrue(store.importSettings(store.exportSettings(true)))
+        assertFalse(store.current().bool("ha_webhook_enabled"))
+        assertFalse(store.current().bool("analytics_opt_in"))
+        assertEquals("https://home.invalid/target", store.current().string("ha_webhook_url"))
+        assertEquals("", store.current().string("analytics_endpoint"))
+        store.close()
+    }
 }

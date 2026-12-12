@@ -125,4 +125,29 @@ class OptInAnalyticsTest {
         assertEquals(1, on.flush())
         assertEquals(1, transport.calls)
     }
+
+    @Test fun failedTransportKeepsCountersLocallyUnlessRevoked() {
+        var fail = true
+        val stats = OptInAnalytics({ true }, { "https://home.invalid/stats" }) { _, _ ->
+            if (fail) throw java.io.IOException()
+        }
+        assertTrue(stats.record(OptInAnalytics.COUNTER_LATENCY, "lt1s"))
+        assertTrue(runCatching { stats.flush() }.isFailure)
+        assertEquals(1, stats.pendingCount())
+        fail = false
+        assertEquals(1, stats.flush())
+        assertEquals(0, stats.pendingCount())
+    }
+
+    @Test fun changingDestinationWhileCheckingConsentCannotSendAnOldSnapshot() {
+        var checks = 0
+        val analytics = OptInAnalytics({ true }, { if (checks++ == 0) "https://first.invalid" else "https://second.invalid" }) { _, _ ->
+            fail("target changed before flush")
+        }
+        analytics.recordParityMatch(false)
+        assertEquals(0, analytics.flush())
+        assertEquals(1, analytics.pendingCount())
+        analytics.revoke()
+        assertEquals(0, analytics.pendingCount())
+    }
 }

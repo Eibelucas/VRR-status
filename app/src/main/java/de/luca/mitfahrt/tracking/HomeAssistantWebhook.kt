@@ -3,7 +3,7 @@ package de.luca.mitfahrt.tracking
 import de.luca.mitfahrt.data.AppSettings
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
-import java.net.URI
+import de.luca.mitfahrt.data.IntegrationEndpoint
 import java.net.URL
 import java.time.Instant
 
@@ -34,6 +34,8 @@ class HomeAssistantWebhook(
         val target = url().trim()
         if (!isValidWebhookUrl(target)) return false
         val body = buildPayload(event, line, clock()).toByteArray(Charsets.UTF_8)
+        // The user may change the URL, event selection or consent while preparing the payload.
+        if (target != url().trim() || event !in enabledEvents() || !enabled()) return false
         return runCatching { transport(target, body) }.isSuccess
     }
 
@@ -51,28 +53,9 @@ class HomeAssistantWebhook(
             .toSet()
 
         /** HTTPS anywhere, or plain HTTP only to localhost/LAN/private addresses. Rejects control chars, spaces and embedded credentials. */
-        fun isValidWebhookUrl(raw: String): Boolean {
-            if (raw.isBlank() || raw.any { it.isISOControl() || it == ' ' }) return false
-            val uri = runCatching { URI(raw) }.getOrNull() ?: return false
-            val host = uri.host?.lowercase() ?: return false
-            if (uri.userInfo != null || host.isBlank()) return false
-            return when (uri.scheme?.lowercase()) {
-                "https" -> true
-                "http" -> isLocalOrPrivateHost(host)
-                else -> false
-            }
-        }
+        fun isValidWebhookUrl(raw: String): Boolean = IntegrationEndpoint.valid(raw)
 
-        fun isLocalOrPrivateHost(host: String): Boolean {
-            val h = host.lowercase().trimEnd('.')
-            if (h == "localhost" || h.endsWith(".local")) return true
-            val parts = h.split('.')
-            if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
-                val a = parts[0].toInt(); val b = parts[1].toInt()
-                return a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && b in 16..31)
-            }
-            return parts.size == 1
-        }
+        fun isLocalOrPrivateHost(host: String): Boolean = IntegrationEndpoint.localHost(host)
 
         /** Builds the exact wire payload. The line label is sanitized (no controls, capped length). */
         fun buildPayload(event: String, line: String, at: Instant): String {

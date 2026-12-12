@@ -248,8 +248,19 @@ class RideService : Service(), LocationListener {
      * No-ops entirely unless all three privacy settings are configured by the user.
      */
     private fun fireHomeAssistantWebhook(event: String, line: String) {
+        val atEvent = customization.state.value
+        if (!atEvent.bool("ha_webhook_enabled") || event !in HomeAssistantWebhook.parseEvents(atEvent.string("ha_webhook_events"))) return
+        val target = atEvent.string("ha_webhook_url")
         scope.launch(Dispatchers.IO) {
-            runCatching { HomeAssistantWebhook(customization.current()).send(event, line) }
+            runCatching {
+                val current = customization.current()
+                if (current.string("ha_webhook_url") != target) return@runCatching
+                HomeAssistantWebhook(
+                    enabled = { customization.state.value.bool("ha_webhook_enabled") },
+                    url = { customization.state.value.string("ha_webhook_url").takeIf { it == target }.orEmpty() },
+                    events = { customization.state.value.string("ha_webhook_events") }
+                ).send(event, line)
+            }
         }
     }
 

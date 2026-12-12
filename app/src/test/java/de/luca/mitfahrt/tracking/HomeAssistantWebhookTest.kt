@@ -90,4 +90,33 @@ class HomeAssistantWebhookTest {
         assertEquals(setOf("ride_started", "ride_ended"), HomeAssistantWebhook.parseEvents("ride_started,bogus, ride_ended"))
         assertEquals(emptySet<String>(), HomeAssistantWebhook.parseEvents(""))
     }
+
+    @Test fun consentDestinationOrEventChangesPreventThePendingPost() {
+        for (change in listOf("toggle", "url", "event")) {
+            var enabled = true
+            var url = "https://home.invalid/events"
+            var events = HomeAssistantWebhook.EVENT_RIDE_STARTED
+            val transport = CapturingTransport()
+            val hook = HomeAssistantWebhook({ enabled }, { url }, { events }, transport.send) {
+                when (change) {
+                    "toggle" -> enabled = false
+                    "url" -> url = "https://second.invalid/events"
+                    "event" -> events = ""
+                }
+                Instant.EPOCH
+            }
+            assertFalse(hook.send(HomeAssistantWebhook.EVENT_RIDE_STARTED, "F10"))
+            assertEquals(0, transport.calls)
+        }
+    }
+
+    @Test fun optionalDestinationsCannotPointBackToDisabledProvidersOrInvalidAddressForms() {
+        for (url in listOf("https://vrr.de", "https://openservice.vrr.de./", "https://vrs.de", "https://vrsinfo.de",
+            "http://[2001:db8::1]/", "https://home.invalid:0", "https://home.invalid:65536", "https://home.invalid/#fragment")) {
+            assertFalse(url, HomeAssistantWebhook.isValidWebhookUrl(url))
+            assertFalse(url, de.luca.mitfahrt.analytics.OptInAnalytics.isValidEndpoint(url))
+        }
+        assertTrue(HomeAssistantWebhook.isValidWebhookUrl("http://[::1]:8123/"))
+        assertTrue(HomeAssistantWebhook.isValidWebhookUrl("https://home.invalid/path"))
+    }
 }

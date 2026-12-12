@@ -424,7 +424,16 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
     }
     @Synchronized fun importSettings(value: String): Boolean = runCatching {
         val parsed = AppSettingsCodec.decode(value, clock())
-        val base = (AppSettingsCodec.base(value) - privateIntegrationKeys) + rawBase().filterKeys { it in privateIntegrationKeys }
+        // A backup cannot opt in, replace a local target or broaden the selected outbound events.
+        // Never promote temporary profile permissions to the base profile on import.
+        val local = rawBase().filterKeys { it in privateIntegrationKeys }.toMutableMap()
+        val current = read()
+        if (!current.bool("analytics_opt_in") || current.string("analytics_endpoint") != local["analytics_endpoint"].orEmpty())
+            local.remove("analytics_opt_in")
+        if (!current.bool("ha_webhook_enabled") || current.string("ha_webhook_url") != local["ha_webhook_url"].orEmpty() ||
+            current.string("ha_webhook_events") != local["ha_webhook_events"].orEmpty())
+            local.remove("ha_webhook_enabled")
+        val base = (AppSettingsCodec.base(value) - privateIntegrationKeys) + local
         persist(base, parsed.profiles.map { it.copy(values = it.values - privateIntegrationKeys) }, "base", emptyList(), parsed.advanced)
         true
     }.getOrDefault(false)
@@ -457,7 +466,7 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
     }
     companion object {
         const val PREFERENCES = "app_customization"
-        private val privateIntegrationKeys = setOf("ha_webhook_url", "analytics_endpoint", "ha_webhook_enabled", "analytics_opt_in")
+        private val privateIntegrationKeys = setOf("ha_webhook_url", "ha_webhook_events", "analytics_endpoint", "ha_webhook_enabled", "analytics_opt_in")
     }
 }
 
