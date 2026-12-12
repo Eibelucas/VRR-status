@@ -176,6 +176,53 @@ class ExpressiveAccessibilityTest {
         assertEquals("Nordplatz", LocalGtfsStore(root, clock = { now }).nextDepartures("a").single().stopName)
     }
 
+    @Test fun iconSettingsHaveSelectablePreviewsAndLanguageChoice() {
+        val settings = AppSettingsStore(compose.activity)
+        settings.set("font_scale", "150")
+        settings.set("app_language", "en")
+        settings.close()
+        compose.setContent {
+            MitfahrtTheme {
+                Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    AppIconPickerRow()
+                    AppLanguageCard()
+                }
+            }
+        }
+        compose.onNodeWithText("Default").assertIsSelected()
+        compose.onNodeWithText("Dark").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("Default").assertIsNotSelected()
+        compose.onNodeWithText("Dark").assertIsSelected()
+        compose.onNodeWithText("English").assertIsSelected()
+        capture("settings-150")
+    }
+
+    @Test fun activeRideExposesScheduledTimeDetailsAtLargeType() {
+        val settings = AppSettingsStore(compose.activity)
+        settings.set("font_scale", "150")
+        settings.set("app_language", "en")
+        settings.set("reduce_motion", "true")
+        settings.close()
+        val departure = Departure("offline:F10", "F10", "Nordplatz", "a", "Westplatz", "trip", now, null, "")
+        val ride = Ride(departure, listOf(RideStop("a", "Westplatz", null, now, now),
+            RideStop("b", "Nordplatz", null, now.plusSeconds(600), null)), 0, now, boarded = true)
+        compose.setContent {
+            MitfahrtTheme {
+                Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    RideHero(ride, now, liveAllowed = false)
+                }
+            }
+        }
+        compose.onNodeWithText("to Nordplatz").assertIsDisplayed()
+        val source = compose.onNodeWithText("Schedule")
+        source.assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        capture("ride-150")
+        source.performClick()
+        compose.onNodeWithText("Where does this time come from?").assertIsDisplayed()
+        compose.onNodeWithText("Close").performClick()
+    }
+
     @Test fun widgetAndSystemReset() {
         val context = compose.activity
         val english = AppLocale.resources(context, "en")

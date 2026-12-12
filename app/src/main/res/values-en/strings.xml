@@ -198,4 +198,18 @@
     <string name="gtfs_uninstall">Remove imported timetable</string>
     <string name="gtfs_limits">Limit of 50 MB compressed and 200 MB extracted. Confirm the preview to replace an existing timetable. Local timetable mode uses no live data for departures.</string>
     <string name="gtfs_version">Version · %1$s</string>
+    <string name="icon_default">Default</string>
+    <string name="icon_dark">Dark</string>
+    <string name="icon_minimal">Minimal</string>
+    <string name="icon_retro">Retro</string>
+    <string name="theme_status">Status preview</string>
+    <string name="preview_live">Live · current prediction</string>
+    <string name="preview_schedule">Schedule · planned time only</string>
+    <string name="preview_estimate">Estimated from position</string>
+    <string name="preview_late">Delay</string>
+    <string name="preview_cancel">Cancelled trip</string>
+    <string name="preview_booking">Booking required</string>
+    <string name="preview_platform">Platform or track</string>
+    <string name="preview_stale">Stale · last update</string>
+    <string name="demo_basis">Demo data</string>
 </resources>

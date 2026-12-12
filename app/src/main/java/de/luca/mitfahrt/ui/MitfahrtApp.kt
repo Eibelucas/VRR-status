@@ -797,10 +797,10 @@ internal fun RideHero(
                 val minutes = if (countdownAvailable && targetTime != null && targetTime.isAfter(now)) minutesLabel(targetTime, now) else null
                 val soon = minutes == "jetzt"
                 Text(if (calculated != null) stringResource(R.string.bus_due) else if (!countdownAvailable) stringResource(R.string.your_bus)
-                    else if (soon) (if (boarding.isArrival) stringResource(R.string.bus_arriving) else "Abfahrt")
+                    else if (soon) (if (boarding.isArrival) stringResource(R.string.bus_arriving) else stringResource(R.string.departure_label))
                     else if (boarding.isArrival) stringResource(R.string.bus_in) else stringResource(R.string.departure_in), fontSize = 15.sp)
                 Spacer(Modifier.height(8.dp))
-                Text(if (cancelled) "Fällt aus" else if (calculated != null) "${calculated.minutes} Min" else if (!countdownAvailable) stringResource(R.string.no_live)
+                Text(if (cancelled) stringResource(R.string.status_cancelled) else if (calculated != null) "${calculated.minutes} Min" else if (!countdownAvailable) stringResource(R.string.no_live)
                     else minutes ?: stringResource(R.string.expected),
                     style = MaterialTheme.typography.displayMedium.copy(
                         fontSize = if (calculated != null || minutes != null && !cancelled) (if (largeText) 40.sp else 68.sp) else 30.sp,
@@ -811,7 +811,7 @@ internal fun RideHero(
             } else {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text((positionEstimate?.minutes ?: remaining)?.toString() ?: "–", fontSize = if (largeText) 54.sp else 88.sp,
-                        fontWeight = FontWeight.Medium, letterSpacing = (-6).sp, lineHeight = 88.sp)
+                        fontWeight = FontWeight.Medium, letterSpacing = if (largeText) (-2).sp else (-6).sp, lineHeight = if (largeText) 60.sp else 88.sp)
                     Text(" Min", fontSize = 23.sp, modifier = Modifier.padding(bottom = 10.dp), fontWeight = FontWeight.Medium)
                 }
                 Text(stringResource(R.string.ride_until, shortName(ride.displayTarget().name)), fontSize = 19.sp, fontWeight = FontWeight.Medium)
@@ -837,7 +837,7 @@ internal fun RideHero(
             val source = resolved?.time?.liveProvenance?.source ?: resolved?.time?.plannedProvenance?.source
             val basis = when {
                 calculated != null -> stringResource(R.string.time_position)
-                ride.demo -> "Beispieldaten"
+                ride.demo -> stringResource(R.string.demo_basis)
                 observation != null -> stringResource(R.string.time_live)
                 else -> stringResource(R.string.nav_schedule)
             }

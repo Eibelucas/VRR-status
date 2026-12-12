@@ -25,7 +25,10 @@ import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.DirectionsBus
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -41,7 +44,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
@@ -291,29 +293,22 @@ internal fun LineSign(line: String, onBrand: Boolean = false, large: Boolean = f
 internal fun ThemePreviewCard() {
     Surface(shape = ControlShape, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Vorschau: Zustände vor dem Anwenden prüfen", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(stringResource(R.string.theme_status), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             listOf(
-                "Live" to "Live · Prognose frisch",
-                "Fahrplan" to "Fahrplan · nur Planzeit",
-                "Geschätzt" to "Geschätzt · aus Position",
-                "Verspätung" to "Verspätung",
-                "Ausfall" to "Ausfall · Fahrt entfällt",
-                "Anmeldung" to "Anmeldung / Rufbus nötig",
-                "Steig" to "Steig oder Gleis",
-                "Veraltet" to "Veraltet · letzter Stand"
-            ).forEach { (kind, label) ->
+                R.string.preview_live to Icons.Outlined.Sensors,
+                R.string.preview_schedule to Icons.Outlined.Schedule,
+                R.string.preview_estimate to Icons.Outlined.Schedule,
+                R.string.preview_late to Icons.Outlined.Schedule,
+                R.string.preview_cancel to Icons.Outlined.Cancel,
+                R.string.preview_booking to Icons.Outlined.Call,
+                R.string.preview_platform to Icons.Outlined.LocationOn,
+                R.string.preview_stale to Icons.Outlined.History
+            ).forEach { (label, icon) ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val icon = when (kind) {
-                        "Live" -> Icons.Outlined.Sensors
-                        "Ausfall" -> Icons.Outlined.Cancel
-                        "Anmeldung" -> Icons.Outlined.Call
-                        "Steig" -> Icons.Outlined.LocationOn
-                        "Veraltet" -> Icons.Outlined.History
-                        else -> Icons.Outlined.Schedule
-                    }
-                    Icon(icon, null, tint = when (kind) { "Ausfall" -> Amber; "Veraltet" -> Amber; else -> Lime }, modifier = Modifier.size(16.dp))
-                    Text(label, fontSize = 13.sp, color = Paper,
-                        textDecoration = if (kind == "Ausfall") androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
+                    val warning = label == R.string.preview_cancel || label == R.string.preview_stale
+                    Icon(icon, null, tint = if (warning) Amber else Lime, modifier = Modifier.size(16.dp))
+                    Text(stringResource(label), fontSize = 13.sp, color = Paper,
+                        textDecoration = if (label == R.string.preview_cancel) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
                 }
             }
         }
@@ -329,26 +324,35 @@ internal fun AppIconPickerRow() {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.icon_title), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Text(stringResource(R.string.icon_help), color = Soft, fontSize = 12.sp)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "default" to "Standard",
-                "dark" to "Dunkel",
-                "minimal" to "Minimal",
-                "retro" to "Retro"
-            ).forEach { (key, label) ->
-                val selected = current == key
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
-                        .background(when (key) { "dark" -> Color(0xFF18131D); "minimal" -> Well; "retro" -> Color(0xFF8A6D3B); else -> Color(0xFFB40055) })
-                        .border(if (selected) 2.5.dp else 1.dp, if (selected) Paper else Hairline, RoundedCornerShape(12.dp))
-                        .clickable(role = Role.RadioButton) {
-                            store.set("app_icon", key)
+        val context = LocalContext.current
+        val perRow = if (LocalDensity.current.fontScale > 1.25f) 2 else 4
+        val icons = listOf(
+            Triple("default", R.string.icon_default, R.mipmap.ic_launcher_default),
+            Triple("dark", R.string.icon_dark, R.mipmap.ic_launcher_dark),
+            Triple("minimal", R.string.icon_minimal, R.mipmap.ic_launcher_minimal),
+            Triple("retro", R.string.icon_retro, R.mipmap.ic_launcher_retro)
+        )
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            icons.chunked(perRow).forEach { line ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    line.forEach { (key, label, icon) ->
+                        val selected = current == key
+                        val preview = remember(context, icon) {
+                            requireNotNull(context.getDrawable(icon)).toBitmap(144, 144).asImageBitmap()
                         }
-                        .semantics { contentDescription = "App-Symbol $label"; stateDescription = if (selected) "ausgewählt" else "nicht ausgewählt" },
-                        contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.DirectionsBus, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                        Column(
+                            Modifier.weight(1f).clip(ControlShape)
+                                .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Well)
+                                .border(if (selected) 2.dp else 1.dp, if (selected) Paper else Hairline, ControlShape)
+                                .selectable(selected, role = Role.RadioButton) { store.set("app_icon", key) }
+                                .padding(vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            androidx.compose.foundation.Image(preview, null, modifier = Modifier.size(48.dp))
+                            Text(stringResource(label), fontSize = 12.sp,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else Paper)
+                        }
                     }
-                    Text(label, fontSize = 11.sp, color = if (selected) Paper else Soft, maxLines = 1)
                 }
             }
         }
