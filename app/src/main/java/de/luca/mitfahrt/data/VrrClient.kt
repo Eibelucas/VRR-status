@@ -138,14 +138,14 @@ class VrrClient(
                 rows[departure.key] = OfflineDeparture(departure.line, departure.destination, departure.planned, departure.platform)
             }
             if (last == null || !last.isBefore(end)) {
-                return OfflineBoard(day, java.time.Instant.now(), rows.values.sortedBy { it.time }, true)
+                return OfflineBoard(day, java.time.Instant.now(), rows.values.sortedBy { it.time }, true, fromVrr = true)
             }
             val next = last.truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
             if (next <= cursor)
-                return OfflineBoard(day, java.time.Instant.now(), rows.values.sortedBy { it.time }, false)
+                return OfflineBoard(day, java.time.Instant.now(), rows.values.sortedBy { it.time }, false, fromVrr = true)
             cursor = next
         }
-        return OfflineBoard(day, java.time.Instant.now(), rows.values.sortedBy { it.time }, false)
+        return OfflineBoard(day, java.time.Instant.now(), rows.values.sortedBy { it.time }, false, fromVrr = true)
     }
 
     suspend fun ride(departure: Departure): Ride {

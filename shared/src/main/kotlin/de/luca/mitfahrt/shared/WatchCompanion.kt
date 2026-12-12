@@ -28,6 +28,7 @@ object WatchCompanion {
     private const val PLANNED_BOARDING = "ride_planned_boarding"
     private const val PLANNED_TERMINAL = "ride_planned_terminal"
     private const val TIME_STATE = "ride_time_state"
+    private const val VRR = de.luca.mitfahrt.shared.transit.TransitSources.SETTING_VRR_ENABLED
     private val rideMetadata = setOf(POSITION_ESTIMATE, PLANNED_BOARDING, PLANNED_TERMINAL, TIME_STATE)
     private val actions = setOf(
         "browse", "start", "board", "arrival", "stop", "target", "refresh",
@@ -47,7 +48,7 @@ object WatchCompanion {
             EncodeLimits(30, 8, 80, 32, 384),
             EncodeLimits(12, 4, 40, 16, 192),
             EncodeLimits(4, 2, 12, 8, 96),
-            EncodeLimits(0, 0, 0, 4, 64, includeTile = false)
+            EncodeLimits(0, 0, 0, 5, 64, includeTile = false)
         )
         var lastFailure: IllegalArgumentException? = null
         for (limits in attempts) {
@@ -59,7 +60,7 @@ object WatchCompanion {
         }
         // Final safety net: an empty library always fits and keeps the channel decodable.
         return write { out -> encodeInto(out, value.copy(entries = emptyList(), departures = emptyList(),
-            targets = emptyList(), settings = value.settings.filterKeys { it in rideMetadata },
+            targets = emptyList(), settings = value.settings.filterKeys { it == VRR || it in rideMetadata },
             message = "", tile = null), attempts.last()) }
             .also { check(it.size <= MAX_BYTES) { "Watch companion payload exceeds limit" } }
             ?: throw lastFailure ?: IllegalStateException("Watch companion encode failed")
@@ -81,6 +82,7 @@ object WatchCompanion {
         value.targets.take(limits.targets).forEach { out.writeInt(it.index); text(it.name) }
         // Optional metadata on the existing channel: older watches keep decoding the same ride.
         val settings = buildMap {
+            value.settings[VRR]?.let { put(VRR, it) }
             value.ride?.let { ride ->
                 ride.positionEstimate?.let { put(POSITION_ESTIMATE, it.encode()) }
                 ride.plannedBoardingAt?.let { put(PLANNED_BOARDING, it.toEpochMilli().toString()) }

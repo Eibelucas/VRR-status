@@ -50,7 +50,8 @@ internal fun OfflineDepartureBoard(stop: Stop, now: Instant, store: OfflineBoard
     val today = now.atZone(OfflineBoards.zone).toLocalDate()
     var chosenDay by rememberSaveable(stop.id) { mutableStateOf(today.toString()) }
     val day = LocalDate.parse(chosenDay).coerceIn(today, today.plusDays(6))
-    var board by remember(stop.id, day) { mutableStateOf(store.get(stop, day)) }
+    val allowed = LocalAppSettings.current.vrrEnabled()
+    var board by remember(stop.id, day, allowed) { mutableStateOf(store.getById(stop.id, day, allowed)) }
     var error by remember(stop.id, day) { mutableStateOf<String?>(null) }
     var loading by remember(stop.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -68,7 +69,7 @@ internal fun OfflineDepartureBoard(stop: Stop, now: Instant, store: OfflineBoard
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = !loading, onClick = {
+                    Button(enabled = allowed && !loading, onClick = {
                         error = null
                         loading = true
                         scope.launch {

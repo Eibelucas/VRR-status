@@ -132,6 +132,18 @@ internal fun NetworkPlanScreen(onBack: () -> Unit, onStop: (Stop) -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
+    val liveSettings by app.settingsStore.state.collectAsState()
+    if (!liveSettings.vrrEnabled() || liveSettings.regionProfile().entryFor(TransitSources.VRR_EFA_ID) == null) {
+        LaunchedEffect(Unit) {
+            job?.cancel()
+            lines = emptyList(); stopsFound = emptyList(); line = null; lineStops = emptyList(); geometry = null
+        }
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            ScreenHeader("Liniennetz", onBack)
+            Text("VRR ist für dieses Betriebsgebiet deaktiviert.", Modifier.padding(20.dp))
+        }
+        return
+    }
     fun vrrAllowed(): Boolean {
         val settings = app.settingsStore.current()
         return settings.vrrEnabled() && settings.regionProfile().entryFor(TransitSources.VRR_EFA_ID) != null

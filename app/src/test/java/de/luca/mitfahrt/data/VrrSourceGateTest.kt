@@ -257,6 +257,11 @@ class VrrSourceGateTest {
                 reachedEnd = true
             )
         )
+        val local = requireNotNull(boards.get(fictionalStop, today))
+        boards.save(fictionalStop, local.copy(fromVrr = true))
+        assertTrue(repoWithoutBoard.fetch(stopConfig, stalePrevious, now).departures.isEmpty())
+        assertTrue(boards.get(fictionalStop, today)!!.fromVrr)
+        boards.save(fictionalStop, local)
         val localSnap = repoWithoutBoard.fetch(stopConfig, stalePrevious, now)
         assertEquals(0, requests.get())
         assertTrue(localSnap.offlineFallback)

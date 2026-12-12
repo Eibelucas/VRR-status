@@ -113,7 +113,7 @@ internal class WidgetRepository(
     fun offlineFallback(config: WidgetConfig, now: Instant, failure: FetchFailure = FetchFailure.OFFLINE, flippedRouteId: String? = null): WidgetSnapshot? {
         return when (config.kind) {
             WidgetKind.STOP -> {
-                val board = offlineBoardsProvider().getById(config.targetId, now.atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDate()) ?: return null
+                val board = localBoard(config.targetId, now, failure) ?: return null
                 val deps = board.asDepartures(Stop(config.targetId, config.targetName), now).take(12)
                 if (deps.isEmpty()) null else WidgetSnapshot(
                     fetchedAt = board.savedAt, departures = deps, failure = failure, failedAt = now, offlineFallback = true
@@ -133,8 +133,20 @@ internal class WidgetRepository(
         }
     }
 
+    private fun localBoard(id: String, now: Instant, failure: FetchFailure): de.luca.mitfahrt.data.OfflineBoard? {
+        val day = now.atZone(de.luca.mitfahrt.data.OfflineBoards.zone).toLocalDate()
+        val allowVrr = failure != FetchFailure.SOURCE_DISABLED && isVrrEnabled()
+        val gtfs = (context.applicationContext as? MitfahrtApplication)?.localGtfs
+        val rows = gtfs?.nextDepartures(id, now, limit = 12).orEmpty()
+        if (rows.isNotEmpty()) return de.luca.mitfahrt.data.OfflineBoard(day,
+            gtfs?.currentMetadata()?.importedAt ?: now, rows.map {
+                de.luca.mitfahrt.data.OfflineDeparture(it.line, it.destination, it.departureInstant, it.platform)
+            }, false)
+        return offlineBoardsProvider().getById(id, day, includeVrr = allowVrr)
+    }
+
     private fun offlineForPlan(plan: RoutePlan, now: Instant, failure: FetchFailure): WidgetSnapshot? {
-        val board = offlineBoardsProvider().getById(plan.origin.id, now.atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDate()) ?: return null
+        val board = localBoard(plan.origin.id, now, failure) ?: return null
         val allowed = (plan.allowedLines + plan.line).map { it.trim() }.filter { it.isNotBlank() }
         val deps = board.asDepartures(plan.origin, now).filter { dep ->
             plan.match == RouteMatch.STOP || allowed.isEmpty() || allowed.any { it.equals(dep.line, true) }

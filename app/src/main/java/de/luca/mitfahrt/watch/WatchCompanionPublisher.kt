@@ -43,12 +43,12 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
             WatchEntry("route", it.id, it.name, "${shortName(it.origin.name)} → ${shortName(it.effectiveDestination().name)}")
         } + app.savedStops.state.value.favorites.map { WatchEntry("stop", it.id, shortName(it.name), "Haltestelle") }
 
-        val vrrAllowed = config.vrrEnabled()
+        val vrrAllowed = config.vrrEnabled() && settings.current().vrrEnabled()
         if (!vrrAllowed) {
             tile = null
             tileKey = ""
             tileAttempt = Instant.EPOCH
-            if (ride == null) {
+            if (choices.any { !it.lineId.startsWith("offline:") }) {
                 choices = emptyList()
                 choicesAt = Instant.EPOCH
             }
@@ -123,6 +123,7 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
                 "ride_line_id" to active.departure.lineId, "ride_trip_code" to active.departure.tripCode,
                 "ride_planned" to active.departure.planned.toString()) } ?: emptyMap() else emptyMap())
         if (vrrAllowed) refreshTile(config, now)
+        if (vrrAllowed && !settings.current().vrrEnabled()) return
         if (now < lastLibrarySentAt) return
         val library = WatchLibrary(now, entries, selected,
             choices.map { departure -> WatchDeparture(departure.key, departure.line, shortName(departure.destination),

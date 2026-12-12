@@ -20,12 +20,13 @@ class WatchCompanionBoundsTest {
         val settings = (0..200).associate { "key_$it" to "value ".repeat(300) }
         val library = WatchLibrary(
             sentAt = now, entries = huge, selected = "route/x".repeat(200),
-            departures = departures, targets = targets, settings = settings,
+            departures = departures, targets = targets, settings = settings + (de.luca.mitfahrt.shared.transit.TransitSources.SETTING_VRR_ENABLED to "false"),
             message = "Nachricht ".repeat(1000)
         )
         val encoded = WatchCompanion.encode(library)
         assertTrue(encoded.size <= WatchCompanion.MAX_BYTES)
         val decoded = WatchCompanion.decode(encoded)
+        assertEquals("false", decoded.settings[de.luca.mitfahrt.shared.transit.TransitSources.SETTING_VRR_ENABLED])
         assertTrue(decoded.entries.size <= 60)
         assertTrue(decoded.targets.size <= 150)
     }

@@ -87,7 +87,12 @@ object MitfahrtWidgets {
         ids.filter { it in currentIds }.forEach { id ->
             runCatching {
                 val config = store.config(id)
-                val model = WidgetPresenter.present(config, store.snapshot(id), now, loading = id in loading,
+                val repo = WidgetRepository(app)
+                val snapshot = if (config != null && !repo.vrrAllowed()) {
+                    repo.offlineFallback(config, now, FetchFailure.SOURCE_DISABLED, store.smartFlip(id, now))
+                        ?: WidgetSnapshot(failure = FetchFailure.SOURCE_DISABLED)
+                } else store.snapshot(id)
+                val model = WidgetPresenter.present(config, snapshot, now, loading = id in loading,
                     active = if (config?.kind == WidgetKind.ACTIVE) active else null)
                 manager.updateAppWidget(id, WidgetRenderer.build(app, id, config, model, manager.getAppWidgetOptions(id)))
             }
