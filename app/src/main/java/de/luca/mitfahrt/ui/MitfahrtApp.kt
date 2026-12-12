@@ -1,7 +1,10 @@
 package de.luca.mitfahrt.ui
 
+import androidx.compose.material.icons.automirrored.outlined.AltRoute
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import de.luca.mitfahrt.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import android.app.NotificationManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1395,6 +1398,8 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
     onCustomize: () -> Unit, onManageData: () -> Unit, onOpenModule: (String) -> Unit,
     onBack: (() -> Unit)? = null) {
     val context = LocalContext.current
+    val shareTitle = stringResource(R.string.prefs_share)
+    val shareText = stringResource(R.string.prefs_share_text, UpdateInfo.REPOSITORY + "/releases/latest")
     var nowBarStatus by remember { mutableStateOf(NowBarSupport.status(context)) }
     var samsungCompat by remember { mutableStateOf(NowBarSupport.samsungEnabled(context)) }
     var ownTitle by remember { mutableStateOf(NowBarSupport.ownTitleEnabled(context)) }
@@ -1412,9 +1417,9 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
     val quick by quickStore.state.collectAsStateWithLifecycle()
     val activeRoutes = routePlans.routes.count { it.enabled }
     val updateBadge = when (updates.phase) {
-        UpdatePhase.AVAILABLE, UpdatePhase.READY -> "Update"
+        UpdatePhase.AVAILABLE, UpdatePhase.READY -> stringResource(R.string.prefs_update)
         UpdatePhase.DOWNLOADING -> "${(updates.progress * 100).toInt()} %"
-        UpdatePhase.CURRENT -> "Aktuell"
+        UpdatePhase.CURRENT -> stringResource(R.string.prefs_up_to_date)
         else -> "v${BuildConfig.VERSION_NAME}"
     }
     val updateHighlight = updates.phase in setOf(UpdatePhase.AVAILABLE, UpdatePhase.READY)
@@ -1423,7 +1428,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
             Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (onBack != null) {
                     IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Zurück", tint = Paper)
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.accessibility_navigate_back), tint = Paper)
                     }
                 }
                 Text(stringResource(R.string.nav_settings), fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
@@ -1439,79 +1444,79 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
         item { CustomSourcesCard() }
         item { AppLanguageCard() }
         item {
-            SettingsGroup("Automatik während der Fahrt") {
+            SettingsGroup(stringResource(R.string.prefs_automation)) {
                 SettingsSwitch(
                     icon = Icons.Outlined.DirectionsBus,
-                    title = "Einstieg und Ausstieg erkennen",
-                    hint = "Wechselt selbst von Warten zu Im Bus. Korrigieren geht immer.",
+                    title = stringResource(R.string.prefs_auto_board),
+                    hint = stringResource(R.string.prefs_auto_board_hint),
                     checked = quick.bool("boarding_auto", true)
                 ) { quickStore.set("boarding_auto", it.toString()) }
                 SettingsDivider()
                 SettingsSwitch(
                     icon = Icons.Outlined.MyLocation,
-                    title = "Bus automatisch zuordnen",
-                    hint = "Ordnet deinen Bus über NEW-Haltestelle, Live-Zeit und optional GPS zu.",
+                    title = stringResource(R.string.prefs_auto_match),
+                    hint = stringResource(R.string.prefs_auto_match_hint),
                     checked = quick.bool("vehicle_auto", true)
                 ) { quickStore.set("vehicle_auto", it.toString()) }
                 SettingsDivider()
                 SettingsSwitch(
                     icon = Icons.Outlined.Description,
-                    title = "Fahrtbericht vorbereiten",
-                    hint = "Zu jeder begleiteten Verbindung. Geteilt wird nur auf deinen Wunsch.",
+                    title = stringResource(R.string.prefs_auto_report),
+                    hint = stringResource(R.string.prefs_auto_report_hint),
                     checked = quick.bool("report_auto", true)
                 ) { quickStore.set("report_auto", it.toString()) }
             }
         }
         item { AlertPreferencesCard(alertPreferences, onArrival, onExit, onLead, hapticTest, onHapticTest) }
         item {
-            SettingsGroup("Routen & Schulalltag") {
+            SettingsGroup(stringResource(R.string.prefs_routes)) {
                 SettingsLink(
-                    icon = Icons.Outlined.AltRoute,
-                    title = "Routen und Zeiten",
-                    hint = "Namen, Richtung, Wochentage und Zeitfenster",
-                    badge = if (activeRoutes > 0) "$activeRoutes aktiv" else null,
+                    icon = Icons.AutoMirrored.Outlined.AltRoute,
+                    title = stringResource(R.string.prefs_route_times),
+                    hint = stringResource(R.string.prefs_route_times_hint),
+                    badge = if (activeRoutes > 0) pluralStringResource(R.plurals.prefs_active_routes, activeRoutes, activeRoutes) else null,
                     onClick = onManageRoutes
                 )
                 SettingsDivider()
                 SettingsLink(
                     icon = Icons.Outlined.CalendarMonth,
-                    title = "Schulkalender NRW",
-                    hint = "Ferien, Feiertage und freie Tage",
+                    title = stringResource(R.string.prefs_calendar),
+                    hint = stringResource(R.string.prefs_calendar_hint),
                     onClick = { onOpenModule("calendar") }
                 )
                 SettingsDivider()
                 SettingsLink(
                     icon = Icons.Outlined.EventBusy,
-                    title = "Routenausnahmen",
-                    hint = "Einzelne Tage später starten oder ausblenden",
+                    title = stringResource(R.string.prefs_exceptions),
+                    hint = stringResource(R.string.prefs_exceptions_hint),
                     onClick = { onOpenModule("exceptions") }
                 )
                 SettingsDivider()
                 SettingsSwitch(
                     icon = Icons.Outlined.AutoAwesome,
-                    title = "Häufige Strecken vorschlagen",
-                    hint = "Schlägt oft genutzte Verbindungen lokal vor",
+                    title = stringResource(R.string.prefs_suggest),
+                    hint = stringResource(R.string.prefs_suggest_hint),
                     checked = routePlans.automaticLearning,
                     onChange = onAutomaticLearning
                 )
             }
         }
         item {
-            SettingsGroup("Geräte & Integrationen") {
+            SettingsGroup(stringResource(R.string.prefs_integrations)) {
                 SettingsExpander(
                     icon = Icons.Outlined.Smartphone,
-                    title = "Sperrbildschirm und Now Bar",
+                    title = stringResource(R.string.prefs_lock),
                     badge = if (Build.VERSION.SDK_INT >= 36) "Android 16+" else null
                 ) {
-                    Text(if (Build.VERSION.SDK_INT >= 36) "Bus auswählen, Live-Benachrichtigungen erlauben und die App verlassen. Die Now Bar prüfst du anschließend auf dem Sperrbildschirm."
-                    else "Deine Fahrt erscheint als laufende Benachrichtigung. Für die Now Bar ist eine unterstützte Samsung-Version mit Android 16 nötig.", color = Soft, fontSize = 14.sp, lineHeight = 20.sp)
+                    Text(if (Build.VERSION.SDK_INT >= 36) stringResource(R.string.prefs_live_lock_help)
+                    else stringResource(R.string.prefs_lock_help), color = Soft, fontSize = 14.sp, lineHeight = 20.sp)
                     Surface(shape = ControlShape, color = Well, modifier = Modifier.fillMaxWidth()) {
                         Text(nowBarStatus, color = Paper, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(12.dp))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Buskarte auf Sperrbildschirm & Now Bar", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("Live-Karte in der erweiterten Now Bar und als große Karte auf dem Sperrbildschirm", color = Soft, fontSize = 12.sp)
+                            Text(stringResource(R.string.prefs_map), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(stringResource(R.string.prefs_map_hint), color = Soft, fontSize = 12.sp)
                         }
                         Switch(
                             checked = quick.bool("notification_map", true),
@@ -1524,8 +1529,8 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                     if (Build.MANUFACTURER.equals("samsung", true) && Build.VERSION.SDK_INT >= 36) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("Samsung-Kompatibilität", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                Text("Experimentelle Now-Bar-Anpassung", color = Soft, fontSize = 12.sp)
+                                Text(stringResource(R.string.prefs_samsung), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(stringResource(R.string.prefs_samsung_hint), color = Soft, fontSize = 12.sp)
                             }
                             Switch(checked = samsungCompat, onCheckedChange = { enabled ->
                                 samsungCompat = enabled
@@ -1535,8 +1540,8 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                         }
                         if (samsungCompat && Build.VERSION.SDK_INT >= 37) Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("Eigenen Titel verwenden", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                Text("Bei Darstellungsproblemen ausschalten", color = Soft, fontSize = 12.sp)
+                                Text(stringResource(R.string.prefs_own_title), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(stringResource(R.string.prefs_own_title_hint), color = Soft, fontSize = 12.sp)
                             }
                             Switch(checked = ownTitle, onCheckedChange = { enabled ->
                                 ownTitle = enabled
@@ -1545,74 +1550,74 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                             })
                         }
                     }
-                    OutlinedButton(shape = ControlShape, onClick = { RideNotifications.openSettings(context) }, modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)) { Text("Benachrichtigungen öffnen") }
+                    OutlinedButton(shape = ControlShape, onClick = { RideNotifications.openSettings(context) }, modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)) { Text(stringResource(R.string.prefs_notifications)) }
                 }
                 SettingsDivider()
                 SettingsExpander(
                     icon = Icons.Outlined.Watch,
-                    title = "Wear OS Uhr",
-                    badge = "Kachel & Zifferblatt"
+                    title = stringResource(R.string.prefs_watch),
+                    badge = stringResource(R.string.prefs_watch_face)
                 ) {
-                    Text("Linie, nächster Halt und Restzeit auf Wear OS. Die Fahrt wählst du am Handy.", color = Soft, fontSize = 14.sp, lineHeight = 20.sp)
-                    Text("Für die Kachel auf der Uhr: Kachel hinzufügen → Fahrtstatus.", color = Soft, fontSize = 13.sp, lineHeight = 19.sp)
+                    Text(stringResource(R.string.prefs_watch_info), color = Soft, fontSize = 14.sp, lineHeight = 20.sp)
+                    Text(stringResource(R.string.prefs_tile_info), color = Soft, fontSize = 13.sp, lineHeight = 19.sp)
                     TextButton(onClick = {
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("${UpdateInfo.REPOSITORY}/blob/main/WATCH.md"))) }
-                    }) { Text("Watch-App & Installation") }
+                    }) { Text(stringResource(R.string.prefs_watch_setup)) }
                     WatchUpdateSettings()
-                    Text("Das Zifferblatt „Mitfahrt Live“ zeigt während einer Fahrt die Karte, den nächsten Halt und die Ankunft. Das untere Feld belegst du auf der Uhr selbst, etwa mit Musik: Zifferblatt lang drücken, dann „Anpassen“.", color = Soft, fontSize = 12.sp, lineHeight = 18.sp)
+                    Text(stringResource(R.string.prefs_face_info), color = Soft, fontSize = 12.sp, lineHeight = 18.sp)
                 }
                 SettingsDivider()
                 SettingsLink(
                     icon = Icons.Outlined.EditNote,
-                    title = "Eigene Texte",
-                    hint = "Now Bar, Benachrichtigung und Widget selbst formulieren",
+                    title = stringResource(R.string.prefs_templates),
+                    hint = stringResource(R.string.prefs_templates_hint),
                     onClick = { onOpenModule("templates") }
                 )
                 SettingsDivider()
                 SettingsExpander(
                     icon = Icons.Outlined.Wifi,
-                    title = "Bus per WLAN finden"
+                    title = stringResource(R.string.prefs_wifi)
                 ) {
-                    Text("Der NEW-Hotspot und dein Standort schlagen Fahrten vor. Welche es ist, bestätigst du selbst. Die Suche läuft nur, wenn du sie startest.", color = Soft, fontSize = 14.sp, lineHeight = 20.sp)
+                    Text(stringResource(R.string.prefs_wifi_hint), color = Soft, fontSize = 14.sp, lineHeight = 20.sp)
                     OutlinedButton(shape = ControlShape, onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) } },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)) { Text("Berechtigungen öffnen") }
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)) { Text(stringResource(R.string.prefs_permissions)) }
                 }
             }
         }
         item {
-            SettingsGroup("Verlauf, Daten & Sicherung") {
+            SettingsGroup(stringResource(R.string.prefs_history)) {
                 SettingsLink(
                     icon = Icons.Outlined.History,
-                    title = "Fahrtenarchiv",
-                    hint = "Vergangene Fahrten ansehen oder Berichte öffnen",
+                    title = stringResource(R.string.prefs_archive),
+                    hint = stringResource(R.string.prefs_archive_hint),
                     onClick = { onOpenModule("archive") }
                 )
                 SettingsDivider()
                 SettingsLink(
                     icon = Icons.Outlined.Flag,
-                    title = "Eigene Ankünfte",
-                    hint = "Selbst festgehaltene Ankunftszeiten",
+                    title = stringResource(R.string.prefs_arrivals),
+                    hint = stringResource(R.string.prefs_arrivals_hint),
                     onClick = { onOpenModule("arrivals") }
                 )
                 SettingsDivider()
                 SettingsLink(
                     icon = Icons.Outlined.Insights,
-                    title = "Pünktlichkeit",
-                    hint = "Auswertung deiner gespeicherten Fahrten",
+                    title = stringResource(R.string.prefs_punctuality),
+                    hint = stringResource(R.string.prefs_punctuality_hint),
                     onClick = { onOpenModule("punctuality") }
                 )
                 SettingsDivider()
                 SettingsLink(
                     icon = Icons.Outlined.CloudUpload,
-                    title = "Sicherung",
-                    hint = "Fahrten & Berichte sichern oder importieren (ZIP)",
+                    title = stringResource(R.string.prefs_backup),
+                    hint = stringResource(R.string.prefs_backup_hint),
                     onClick = { onOpenModule("backup") }
                 )
                 SettingsDivider()
                 SettingsLink(
                     icon = Icons.Outlined.Storage,
-                    title = "Gespeicherte Daten",
-                    hint = "Ansehen, sichern und löschen",
+                    title = stringResource(R.string.prefs_stored_data),
+                    hint = stringResource(R.string.prefs_stored_data_hint),
                     onClick = onManageData
                 )
             }
@@ -1622,14 +1627,14 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                 val gtfsMeta by (context.applicationContext as de.luca.mitfahrt.MitfahrtApplication)
                     .localGtfs.metadata.collectAsStateWithLifecycle()
                 val gtfsBadge = when {
-                    gtfsMeta == null -> "Leer"
-                    gtfsMeta!!.isExpired(Instant.now()) -> "Abgelaufen"
-                    else -> "Aktiv"
+                    gtfsMeta == null -> stringResource(R.string.prefs_empty)
+                    gtfsMeta!!.isExpired(Instant.now()) -> stringResource(R.string.prefs_expired)
+                    else -> stringResource(R.string.prefs_active)
                 }
                 SettingsLink(
                     icon = Icons.Outlined.FolderOpen,
                     title = stringResource(R.string.settings_gtfs),
-                    hint = gtfsMeta?.let { "${it.sourceDisplayName} · ${it.stopCount} Halte" } ?: "GTFS-ZIP lokal importieren (offline)",
+                    hint = gtfsMeta?.let { pluralStringResource(R.plurals.prefs_gtfs_stops, it.stopCount, it.sourceDisplayName, it.stopCount) } ?: stringResource(R.string.prefs_gtfs_hint),
                     badge = gtfsBadge,
                     onClick = { onOpenModule("gtfs") }
                 )
@@ -1637,7 +1642,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                 SettingsLink(
                     icon = Icons.Outlined.Public,
                     title = stringResource(R.string.settings_sources),
-                    hint = "${quick.regionProfile().displayName} · VRR ${if (quick.vrrEnabled()) "an" else "aus"}",
+                    hint = stringResource(if (quick.vrrEnabled()) R.string.prefs_vrr_on else R.string.prefs_vrr_off, quick.regionProfile().displayName),
                     badge = quick.regionProfile().cityLabel,
                     onClick = onCustomize
                 )
@@ -1645,76 +1650,76 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                 SettingsLink(
                     icon = Icons.Outlined.Tune,
                     title = stringResource(R.string.settings_all),
-                    hint = "Zeitpläne, Karte, Hinweise, Berichte, Datenschutz",
-                    badge = "Alle",
+                    hint = stringResource(R.string.prefs_all_hint),
+                    badge = stringResource(R.string.prefs_all_badge),
                     onClick = onCustomize
                 )
                 SettingsDivider()
                 SettingsExpander(
                     icon = Icons.Outlined.SystemUpdate,
-                    title = "App-Update",
+                    title = stringResource(R.string.prefs_app_update),
                     badge = updateBadge,
                     highlightBadge = updateHighlight,
                     open = updates.phase in setOf(UpdatePhase.AVAILABLE, UpdatePhase.READY, UpdatePhase.DOWNLOADING, UpdatePhase.ERROR)
                 ) {
-                    Text("Installiert: ${BuildConfig.VERSION_NAME}", color = Soft, fontSize = 13.sp)
+                    Text(stringResource(R.string.prefs_installed, BuildConfig.VERSION_NAME), color = Soft, fontSize = 13.sp)
                     Text(when (updates.phase) {
-                        UpdatePhase.IDLE -> "Updates über GitHub"
-                        UpdatePhase.CHECKING -> "Suche nach Updates …"
-                        UpdatePhase.CURRENT -> "Du bist auf dem neuesten Stand."
-                        UpdatePhase.EMPTY -> "Noch keine Update-Version veröffentlicht."
-                        UpdatePhase.AVAILABLE -> "Version ${updates.info?.versionName} ist verfügbar."
-                        UpdatePhase.DOWNLOADING -> "Wird heruntergeladen · ${(updates.progress * 100).toInt()} %"
-                        UpdatePhase.READY -> "Version ${updates.info?.versionName} ist bereit."
-                        UpdatePhase.ERROR -> updates.message ?: "Das Update konnte nicht geladen werden."
+                        UpdatePhase.IDLE -> stringResource(R.string.prefs_via_github)
+                        UpdatePhase.CHECKING -> stringResource(R.string.prefs_checking)
+                        UpdatePhase.CURRENT -> stringResource(R.string.prefs_current)
+                        UpdatePhase.EMPTY -> stringResource(R.string.prefs_none)
+                        UpdatePhase.AVAILABLE -> stringResource(R.string.prefs_available, updates.info?.versionName.orEmpty())
+                        UpdatePhase.DOWNLOADING -> stringResource(R.string.prefs_downloading, (updates.progress * 100).toInt())
+                        UpdatePhase.READY -> stringResource(R.string.prefs_ready, updates.info?.versionName.orEmpty())
+                        UpdatePhase.ERROR -> updates.message ?: stringResource(R.string.prefs_failed)
                     }, color = if (updates.phase == UpdatePhase.ERROR) Amber else Paper, fontSize = 14.sp, lineHeight = 20.sp)
                     updates.changes?.let { Text(it, fontSize = 13.sp, color = Soft, maxLines = 12, overflow = TextOverflow.Ellipsis) }
                     if (updates.phase == UpdatePhase.DOWNLOADING) AppLinearProgressIndicator(progress = { updates.progress }, modifier = Modifier.fillMaxWidth())
                     when (updates.phase) {
                         UpdatePhase.CHECKING -> AppCircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                         UpdatePhase.DOWNLOADING -> Unit
-                        UpdatePhase.AVAILABLE -> Button(shape = ControlShape, onClick = onDownloadUpdate, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Herunterladen") }
-                        UpdatePhase.READY -> Button(shape = ControlShape, onClick = { updates.file?.let(onInstallUpdate) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Installieren") }
-                        else -> OutlinedButton(shape = ControlShape, onClick = onCheckUpdate, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Nach Updates suchen") }
+                        UpdatePhase.AVAILABLE -> Button(shape = ControlShape, onClick = onDownloadUpdate, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.prefs_download)) }
+                        UpdatePhase.READY -> Button(shape = ControlShape, onClick = { updates.file?.let(onInstallUpdate) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.prefs_install)) }
+                        else -> OutlinedButton(shape = ControlShape, onClick = onCheckUpdate, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.prefs_check)) }
                     }
                     if (updates.phase == UpdatePhase.ERROR && updates.info != null)
-                        TextButton(onClick = onDownloadUpdate) { Text("Download erneut versuchen") }
-                    TextButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateInfo.REPOSITORY))) } }) { Text("Projekt auf GitHub") }
+                        TextButton(onClick = onDownloadUpdate) { Text(stringResource(R.string.prefs_retry)) }
+                    TextButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateInfo.REPOSITORY))) } }) { Text(stringResource(R.string.prefs_github)) }
                 }
                 SettingsDivider()
                 SettingsLink(
-                    icon = Icons.Outlined.HelpOutline,
-                    title = "Einführung ansehen",
+                    icon = Icons.AutoMirrored.Outlined.HelpOutline,
+                    title = stringResource(R.string.prefs_intro),
                     hint = null,
                     onClick = onIntro
                 )
                 SettingsDivider()
                 SettingsLink(
                     icon = Icons.Outlined.PlayCircleOutline,
-                    title = "Demofahrt ansehen",
-                    hint = "Beispieldaten, ohne echte Fahrt",
+                    title = stringResource(R.string.prefs_demo),
+                    hint = stringResource(R.string.prefs_demo_hint),
                     onClick = onDemo
                 )
                 SettingsDivider()
                 SettingsLink(
                     icon = Icons.Outlined.Share,
-                    title = "App teilen",
+                    title = stringResource(R.string.prefs_share),
                     hint = null
                 ) {
                     runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, "Mitfahrt · Busstatus für Mönchengladbach\n${UpdateInfo.REPOSITORY}/releases/latest")
-                    }, "App teilen")) }
+                        putExtra(Intent.EXTRA_TEXT, shareText)
+                    }, shareTitle)) }
                 }
             }
         }
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Daten vom VRR, NEW und OpenStreetMap (Photon). Standort wird nur für Haltestellenabfragen und bei „Mein Standort“ verwendet, nicht gespeichert. Kein Konto, keine Werbung, keine Tracker.",
+                Text(stringResource(R.string.prefs_data),
                     color = Soft, fontSize = 12.sp, lineHeight = 18.sp)
-                Text("Letzte Fahrt, selbst erfasste Ankünfte und Berichte bleiben auf deinem Gerät.", color = Soft, fontSize = 12.sp, lineHeight = 18.sp)
+                Text(stringResource(R.string.prefs_local), color = Soft, fontSize = 12.sp, lineHeight = 18.sp)
                 Spacer(Modifier.height(4.dp))
-                Text("Mitfahrt ${BuildConfig.VERSION_NAME} · Inoffizielle App", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text(stringResource(R.string.prefs_version, BuildConfig.VERSION_NAME), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
