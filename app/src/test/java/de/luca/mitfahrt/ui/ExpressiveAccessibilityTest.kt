@@ -153,6 +153,50 @@ class ExpressiveAccessibilityTest {
         }
     }
 
+    @Config(qualifiers = "de-w320dp-h760dp-xhdpi")
+    @Test fun transferActionsFollowTheMatchedDepartureAndSourceSwitch() {
+        val store = AppSettingsStore(compose.activity)
+        try {
+            store.set("font_scale", "150")
+            store.set("app_language", "en")
+            store.set(TransitSources.SETTING_VRR_ENABLED, "true")
+            val start = TripStopTime("a", "Westplatz", plannedDeparture = now)
+            val exit = TripStopTime("b", "Nordplatz", plannedArrival = now.plusSeconds(300))
+            val origin = exit.copy(platform = "Gleis 2", plannedDeparture = now.plusSeconds(600))
+            val end = TripStopTime("c", "Musterstadt Zentralbahnhof", plannedArrival = now.plusSeconds(1500))
+            val first = TripLeg(LegKind.TRANSIT, start, exit, "route1", "F10", tripCode = "first")
+            val second = TripLeg(LegKind.TRANSIT, origin, end, "route2", "F11", tripCode = "second")
+            val companion = JourneyCompanions.start(TripJourney(listOf(first, second), 1, now), now)!!
+            val stop = RideStop("b", origin.name, null, null, origin.plannedDeparture, cancelled = true)
+            val cancelled = Ride(second.asDeparture(now)!!.copy(platform = "Gleis 9"), listOf(stop), 0, now)
+            val current = androidx.compose.runtime.mutableStateOf(cancelled)
+            var continued = 0
+            compose.setContent {
+                MitfahrtTheme {
+                    Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(12.dp)) {
+                        CompanionCard(companion, CompanionPhase.TRANSFER, null, current.value, now,
+                            false, { continued++ }, {}, {}, {})
+                    }
+                }
+            }
+            compose.onNodeWithText("VRR reports the connection is cancelled.").assertIsDisplayed()
+            compose.onNodeWithText("Track 9", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("Track next leg").assertIsNotEnabled()
+            compose.onNodeWithText("Find alternatives").assertHasClickAction()
+            capture("transfer-150")
+            compose.runOnIdle { current.value = cancelled.copy(fetchedAt = now.minusSeconds(121)) }
+            compose.onNodeWithText("Find alternatives").assertDoesNotExist()
+            compose.onNodeWithText("scheduled · Track 2", substring = true).assertExists()
+            compose.onNodeWithText("Track next leg").assertIsEnabled().assertHeightIsAtLeast(48.dp).performClick()
+            assertEquals(1, continued)
+            compose.runOnIdle { store.set(TransitSources.SETTING_VRR_ENABLED, "false") }
+            compose.onNodeWithText("Track next leg").assertDoesNotExist()
+            compose.onNodeWithText("Track 2", substring = true).assertDoesNotExist()
+            compose.runOnIdle { store.set(TransitSources.SETTING_VRR_ENABLED, "true") }
+            compose.onNodeWithText("Track next leg").assertIsEnabled()
+        } finally { store.close() }
+    }
+
     @Test fun selectedPlatformShowsAllLinesAtLargeType() {
         val store = AppSettingsStore(compose.activity)
         store.set("font_scale", "150")

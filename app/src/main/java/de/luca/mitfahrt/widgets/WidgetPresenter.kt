@@ -3,6 +3,7 @@ package de.luca.mitfahrt.widgets
 import de.luca.mitfahrt.data.Departure
 import de.luca.mitfahrt.data.LeaveCountdown
 import de.luca.mitfahrt.data.PlatformHubHelper
+import de.luca.mitfahrt.data.platformText
 import de.luca.mitfahrt.data.ReachabilityState
 import de.luca.mitfahrt.data.Ride
 import de.luca.mitfahrt.data.forVrrSetting
@@ -153,14 +154,7 @@ object WidgetPresenter {
         val baseDestination = shortName(departure.destination).ifBlank { resources.word(R.string.widget_unknown_dest, "Ziel unbekannt") }
         val formattedPlatform = PlatformHubHelper.departurePlatformLabel(
             departure.platform, departure.stopId, departure.stopName, departure.platformCount
-        )?.let { label ->
-            when {
-                label == "Steig nicht angegeben" -> resources?.getString(R.string.missing_platform) ?: label
-                label.startsWith("Gleis ") -> (resources?.getString(R.string.stop_track) ?: "Gleis") + label.removePrefix("Gleis")
-                label.startsWith("Steig ") -> (resources?.getString(R.string.stop_platform) ?: "Steig") + label.removePrefix("Steig")
-                else -> label
-            }
-        }
+        )?.let { label -> resources?.platformText(label) ?: label }
         val hubProminent = formattedPlatform != null && (departure.platformCount > 2 || PlatformHubHelper.isMultiPlatformHub(departure.stopId, departure.stopName))
         val title = if (hubProminent && info != InfoLevel.DETAILED) "$formattedPlatform · $baseDestination" else baseDestination
         val leaveChip = if (walkMinutes != null && !departure.cancelled) {

@@ -1,6 +1,8 @@
 package de.luca.mitfahrt.data
 
 import android.content.Context
+import android.content.res.Resources
+import de.luca.mitfahrt.R
 import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
@@ -67,4 +69,18 @@ object AppLocale {
         configuration.setLocale(locale)
         return context.createConfigurationContext(configuration)
     }
+}
+
+/** Preserve the platform code while translating the label used by the board and alerts. */
+internal fun Resources.platformText(label: String): String = when {
+    label == "Steig nicht angegeben" -> getString(R.string.missing_platform)
+    label.startsWith("Gleis ") -> getString(R.string.stop_track) + label.removePrefix("Gleis")
+    label.startsWith("Steig ") -> getString(R.string.stop_platform) + label.removePrefix("Steig")
+    else -> label
+}
+
+internal fun Resources.walkDuration(seconds: Long): String {
+    val minutes = (seconds + 59) / 60
+    return if (minutes < 60) getString(R.string.departure_minutes, minutes)
+        else getString(R.string.leg_hours, minutes / 60, minutes % 60)
 }

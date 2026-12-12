@@ -113,7 +113,9 @@ fun MitfahrtApp(
     val planner: de.luca.mitfahrt.TripPlannerViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val plannerForm by planner.form.collectAsStateWithLifecycle()
     val tripPlaces by planner.places.collectAsStateWithLifecycle()
-    val companion by vm.companion.collectAsStateWithLifecycle()
+    val storedCompanion by vm.companion.collectAsStateWithLifecycle()
+    // The stored EFA journey remains available when the user enables the source again.
+    val companion = storedCompanion.takeIf { settings.vrrEnabled() }
     val companionSeen by vm.companionSeen.collectAsStateWithLifecycle()
     val companionNext by vm.companionNext.collectAsStateWithLifecycle()
     val journeyReports by vm.journeyReports.collectAsStateWithLifecycle()
@@ -1345,12 +1347,7 @@ private fun ResolvedDepartureRow(
 @Composable
 internal fun DeparturePlatformLabel(platform: String?, stopId: String, stopName: String, distinctPlatformCount: Int = 0) {
     val raw = PlatformHubHelper.departurePlatformLabel(platform, stopId, stopName, distinctPlatformCount) ?: return
-    val label = when {
-        raw == "Steig nicht angegeben" -> stringResource(R.string.missing_platform)
-        raw.startsWith("Gleis ") -> stringResource(R.string.stop_track) + raw.removePrefix("Gleis")
-        raw.startsWith("Steig ") -> stringResource(R.string.stop_platform) + raw.removePrefix("Steig")
-        else -> raw
-    }
+    val label = androidx.compose.ui.platform.LocalResources.current.platformText(raw)
     Text(
         label,
         fontSize = 13.sp,
