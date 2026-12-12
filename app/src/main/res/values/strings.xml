@@ -129,7 +129,7 @@
     <string name="time_phone">Zuletzt vom Handy erhalten</string>
     <string name="time_phone_value">Vom Handy: %1$s Uhr</string>
     <string name="time_another">Bitte eine andere Fahrt wählen.</string>
-    <string name="close_sheet">Schließen</string>
+    <string name="mitfahrt_close_sheet">Schließen</string>
     <string name="departure_label">Abfahrt</string>
     <string name="arrival_label">Ankunft</string>
     <string name="ride_until">bis %1$s</string>
@@ -213,4 +213,10 @@
     <string name="preview_platform">Steig oder Gleis</string>
     <string name="preview_stale">Veraltet · letzter Stand</string>
     <string name="demo_basis">Beispieldaten</string>
+    <string name="preview_line_name">Linie</string>
+    <string name="preview_dest_name">Ziel</string>
+    <string name="preview_clock">Uhrzeit</string>
+    <string name="preview_prediction">Prognose</string>
+    <string name="preview_plan">Plan</string>
+    <string name="preview_bus">Bus</string>
 </resources>

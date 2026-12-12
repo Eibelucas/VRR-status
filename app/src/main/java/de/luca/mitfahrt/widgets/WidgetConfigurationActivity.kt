@@ -1,6 +1,8 @@
 package de.luca.mitfahrt.widgets
 
 import android.appwidget.AppWidgetManager
+import androidx.compose.ui.res.stringResource
+import de.luca.mitfahrt.R
 import android.content.Intent
 import android.content.ComponentName
 import android.os.Bundle
@@ -288,7 +290,7 @@ private fun OptionRow(title: String, subtitle: String?, selected: Boolean, onCli
     }
 }
 
-/** Static sample in the chosen colors; times here are illustrative and labeled like the widget. */
+/** Display field names in the chosen colors without inventing a departure. */
 @Composable
 private fun Preview(config: WidgetConfig) {
     val dark = when (config.theme) {
@@ -305,8 +307,12 @@ private fun Preview(config: WidgetConfig) {
         ) {
             Text(config.targetName.takeIf { it.isNotBlank() }?.let(::shortName) ?: config.kind.label,
                 color = Color(palette.text), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            PreviewRow(palette, "Linie A", "Ziel", "Uhrzeit", "Prognose", live = true)
-            if (config.info != InfoLevel.MINIMAL) PreviewRow(palette, "Linie B", "Haltestelle", "Uhrzeit", "Plan", live = false)
+            val line = stringResource(R.string.preview_line_name)
+            val clock = stringResource(R.string.preview_clock)
+            PreviewRow(palette, line, stringResource(R.string.preview_dest_name), clock,
+                stringResource(R.string.preview_prediction), live = true)
+            if (config.info != InfoLevel.MINIMAL) PreviewRow(palette, line,
+                stringResource(R.string.mitfahrt_widget_preview_title), clock, stringResource(R.string.preview_plan), live = false)
         }
     }
 }

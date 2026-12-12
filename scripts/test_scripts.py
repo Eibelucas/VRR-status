@@ -24,6 +24,29 @@ BADGING = (
 )
 
 
+class PreviewResources(unittest.TestCase):
+    def test_previews_use_no_sample_line_or_fake_countdown(self):
+        import re
+        import xml.etree.ElementTree as ET
+        root = Path(__file__).resolve().parents[1]
+        example = re.compile(r"\b(?:Linie|Line) (?:[A-Z]|[A-Z]?\d+)\b|\b4 min\b")
+        for module in ("app", "wear"):
+            main = root / module / "src/main"
+            for name in ("WidgetConfigurationActivity.kt", "RideComplicationService.kt", "WatchFaceComplications.kt"):
+                for file in main.rglob(name):
+                    self.assertNotRegex(file.read_text(encoding="utf-8"), example)
+            for values in ("values", "values-en"):
+                strings = ET.parse(main / "res" / values / "strings.xml")
+                for node in strings.findall("string"):
+                    if node.get("name", "").startswith("preview_"):
+                        self.assertNotRegex(node.text or "", example)
+        preview = ET.parse(root / "app/src/main/res/layout/mitfahrt_widget_preview.xml")
+        for node in preview.iter("TextView"):
+            label = node.get("{http://schemas.android.com/apk/res/android}text")
+            if label:
+                self.assertTrue(label.startswith("@string/"), label)
+
+
 class LauncherChecks(unittest.TestCase):
     def test_requires_matching_filter_export_and_individual_icon(self):
         manifest = "".join(f"""  E: activity-alias (line=1)

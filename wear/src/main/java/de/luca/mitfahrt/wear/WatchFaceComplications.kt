@@ -241,7 +241,7 @@ class RideMapComplicationService : ComplicationDataSourceService() {
         val validUntil = WatchFaceTransitFormat.validUntil(map, ride, now)
         val data = PhotoImageComplicationData.Builder(
             Icon.createWithBitmap(bitmap),
-            PlainComplicationText.Builder("Mitfahrt Live-Buskarte").build()
+            PlainComplicationText.Builder(getString(R.string.preview_bus_map)).build()
         ).setTapAction(tap)
             .apply { if (validUntil != null) setValidTimeRange(TimeRange.between(now, validUntil)) }.build()
 
@@ -251,10 +251,10 @@ class RideMapComplicationService : ComplicationDataSourceService() {
 
     override fun getPreviewData(type: ComplicationType): ComplicationData {
         if (type != ComplicationType.PHOTO_IMAGE) return NoDataComplicationData()
-        val bitmap = WatchFaceFallbackMapRenderer.renderPreview()
+        val bitmap = WatchFaceFallbackMapRenderer.renderPreview(getString(R.string.preview_line), getString(R.string.preview_destination))
         return PhotoImageComplicationData.Builder(
             Icon.createWithBitmap(bitmap),
-            PlainComplicationText.Builder("Mitfahrt Live-Buskarte").build()
+            PlainComplicationText.Builder(getString(R.string.preview_bus_map)).build()
         ).build()
     }
 }
@@ -311,17 +311,17 @@ class RideDetailComplicationService : ComplicationDataSourceService() {
 
     override fun getPreviewData(type: ComplicationType): ComplicationData = when (type) {
         ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(
-            PlainComplicationText.Builder("Nächster Halt · Linie A").build(),
-            PlainComplicationText.Builder("Linie A, nächster Halt Haltestelle").build()
+            PlainComplicationText.Builder(getString(R.string.next_stop)).build(),
+            PlainComplicationText.Builder(getString(R.string.preview_next)).build()
         )
-            .setTitle(PlainComplicationText.Builder("Linie A · Ankunft Uhrzeit").build())
+            .setTitle(PlainComplicationText.Builder(getString(R.string.preview_arrival)).build())
             .build()
 
         ComplicationType.SHORT_TEXT -> ShortTextComplicationData.Builder(
-            PlainComplicationText.Builder("Linie A").build(),
-            PlainComplicationText.Builder("Linie A · Haltestelle").build()
+            PlainComplicationText.Builder(getString(R.string.preview_line)).build(),
+            PlainComplicationText.Builder(getString(R.string.preview_next)).build()
         )
-            .setTitle(PlainComplicationText.Builder("Linie A").build())
+            .setTitle(PlainComplicationText.Builder(getString(R.string.preview_line)).build())
             .build()
 
         else -> NoDataComplicationData()
@@ -362,7 +362,7 @@ internal object WatchFaceFallbackMapRenderer {
         } ?: renderActive(map, ride, stale)
     }
 
-    fun renderPreview(): Bitmap = render(line = "Linie A", destination = "Ziel", boarded = true,
+    fun renderPreview(line: String, destination: String): Bitmap = render(line = line, destination = destination, boarded = true,
         progress = 0.54f, totalStops = 8, remainingStops = 4)
 
     private fun renderActive(map: WatchFaceMapSnapshot?, ride: WatchRide?, stale: Boolean = false): Bitmap {

@@ -61,4 +61,12 @@
     <string name="querying_source">Checking VRR …</string>
     <string name="watch_offline">Offline · as of %1$s</string>
     <string name="watch_paused">Trip paused · as of %1$s</string>
+    <string name="preview_line">Line</string>
+    <string name="preview_time">Time</string>
+    <string name="preview_arrival">Arrival</string>
+    <string name="preview_destination">Destination</string>
+    <string name="preview_status">Bus status</string>
+    <string name="preview_board">Line · Time</string>
+    <string name="preview_bus_map">Mitfahrt live bus map</string>
+    <string name="preview_next">Line · Next stop</string>
 </resources>

@@ -61,4 +61,12 @@
     <string name="querying_source">Frage VRR …</string>
     <string name="watch_offline">Offline · Stand %1$s</string>
     <string name="watch_paused">Fahrt pausiert · Stand %1$s</string>
+    <string name="preview_line">Linie</string>
+    <string name="preview_time">Zeit</string>
+    <string name="preview_arrival">Ankunft</string>
+    <string name="preview_destination">Ziel</string>
+    <string name="preview_status">Busstatus</string>
+    <string name="preview_board">Linie · Uhrzeit</string>
+    <string name="preview_bus_map">Mitfahrt Live-Buskarte</string>
+    <string name="preview_next">Linie · Nächster Halt</string>
 </resources>

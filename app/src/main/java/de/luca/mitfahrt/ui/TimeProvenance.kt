@@ -177,7 +177,7 @@ internal fun ProvenanceBadge(provenance: TimeProvenance, now: Instant, modifier:
 internal fun TimeProvenanceSheet(provenance: TimeProvenance, now: Instant, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel) {
         ProvenanceBody(provenance, now, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp))
-        TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End).padding(16.dp)) { Text(stringResource(R.string.close_sheet)) }
+        TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End).padding(16.dp)) { Text(stringResource(R.string.mitfahrt_close_sheet)) }
     }
 }
 
@@ -188,7 +188,7 @@ internal fun TimeProvenanceDialog(provenance: TimeProvenance, now: Instant, onDi
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.time_source_title), modifier = Modifier.semantics { heading() }) },
         text = { ProvenanceBody(provenance, now, Modifier.verticalScroll(rememberScrollState()), showHeading = false) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close_sheet)) } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.mitfahrt_close_sheet)) } }
     )
 }
 

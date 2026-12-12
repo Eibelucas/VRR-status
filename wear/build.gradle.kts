@@ -7,6 +7,8 @@ plugins {
 android {
     namespace = "de.luca.mitfahrt.wear"
     compileSdk = 36
+    // Keep both translations available for offline language changes in bundled installs.
+    bundle { language { enableSplit = false } }
     buildToolsVersion = "36.0.0"
     defaultConfig {
         applicationId = "de.luca.mitfahrt"

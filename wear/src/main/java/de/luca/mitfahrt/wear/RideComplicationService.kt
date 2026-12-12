@@ -26,10 +26,10 @@ class RideComplicationService : ComplicationDataSourceService() {
     }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData = when (type) {
-        ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(text("Linie A · Uhrzeit"), text("Mitfahrt, Linie A"))
-            .setTitle(text("Busstatus")).build()
-        else -> ShortTextComplicationData.Builder(text("Uhrzeit"), text("Linie A"))
-            .setTitle(text("Linie A")).build()
+        ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(text(getString(R.string.preview_board)), text(getString(R.string.preview_status)))
+            .setTitle(text(getString(R.string.preview_status))).build()
+        else -> ShortTextComplicationData.Builder(text(getString(R.string.preview_time)), text(getString(R.string.preview_line)))
+            .setTitle(text(getString(R.string.preview_line))).build()
     }
 
     private fun content(type: ComplicationType): ComplicationData {
