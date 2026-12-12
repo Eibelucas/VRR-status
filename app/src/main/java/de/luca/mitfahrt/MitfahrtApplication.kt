@@ -6,6 +6,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import de.luca.mitfahrt.widgets.MitfahrtWidgets
 import de.luca.mitfahrt.data.RideStore
 import de.luca.mitfahrt.data.ArrivalStore
@@ -149,6 +151,11 @@ class MitfahrtApplication : Application() {
             }.collect { snapshot -> runCatching { journeyReports.sync(snapshot, settings.current().bool("report_auto", true)) } }
         }
         widgetScope.launch { runCatching { journeyReports.prune() } }
+        widgetScope.launch {
+            settings.state.map { it.vrrEnabled() }.distinctUntilChanged().collect { enabled ->
+                if (!enabled) runCatching { de.luca.mitfahrt.tracking.RideNotifications.clearVrrHints(this@MitfahrtApplication) }
+            }
+        }
         widgetScope.launch {
             settings.state.drop(1).collect { current ->
                 if (!current.vrrEnabled()) {

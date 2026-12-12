@@ -345,7 +345,6 @@
     <string name="ride_metres">%1$d m entfernt</string>
     <string name="ride_km">%1$.1f km entfernt</string>
     <string name="ride_distance">Bus %1$s · %2$s</string>
-    <string name="ride_age_seconds">vor %1$d s</string>
     <string name="ride_transfer_alert">Bald umsteigen</string>
     <string name="ride_exit_alert">Bald aussteigen</string>
     <string name="ride_exit_at">Nächster Ausstieg %1$s</string>
@@ -354,4 +353,10 @@
     <string name="transfer_invalid">Dieser Umstieg ist nicht mehr verfügbar.</string>
     <string name="transfer_starting">Starte nächsten Abschnitt</string>
     <string name="transfer_failed">Nächster Abschnitt konnte nicht geladen werden.</string>
+    <string name="alert_arriving">Dein Bus kommt</string>
+    <string name="alert_walk">Zeit loszugehen</string>
+    <string name="alert_walk_detail">%1$s Fußweg · %2$s Puffer · %3$s</string>
+    <string name="alert_cancelled">Dein Bus fällt aus</string>
+    <string name="alert_delay">Verspätung %1$s</string>
+    <string name="alert_platform">Steig geändert · %1$s → %2$s</string>
 </resources>

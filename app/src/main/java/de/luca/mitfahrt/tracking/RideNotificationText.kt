@@ -51,3 +51,15 @@ internal fun Resources.delayText(timing: ReportedTiming): String {
     }
     return if (timing.fromMonitor) getString(R.string.ride_at_boarding, label) else label
 }
+
+/** Pair each prediction with the timetable event it describes, even during long station stops. */
+internal fun Ride.alertDelayMinutes(now: Instant): Int? {
+    if (demo || departure.cancelled || isStale(now)) return null
+    val stop = if (boarded) displayTarget() else stops.getOrNull(boardingIndex) ?: return null
+    if (stop.cancelled) return null
+    val boarding = if (!boarded) liveBoardingTime(now) ?: return null else null
+    val arrival = boarding?.isArrival ?: (stop.estimatedArrival != null)
+    val forecast = boarding?.at ?: stop.estimated ?: return null
+    val planned = if (arrival) stop.arrival else stop.departure ?: departure.planned.takeUnless { boarded }
+    return planned?.let { ((forecast.epochSecond - it.epochSecond) / 60).toInt() }
+}

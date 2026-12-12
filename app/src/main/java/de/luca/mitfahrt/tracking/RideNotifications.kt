@@ -399,27 +399,27 @@ class RideNotifications(private val context: Context) {
         }
     }
 
+    private fun sameSession(original: TrackingState, current: TrackingState): Boolean =
+        current.running && original.ride?.departure?.key == current.ride?.departure?.key &&
+            original.transferHandoff?.actionId == current.transferHandoff?.actionId
+
     fun post(state: TrackingState) {
         ioExecutor.execute {
             val app = context.applicationContext as? de.luca.mitfahrt.MitfahrtApplication
             val latest = app?.store?.state?.value
-            val effective = latest?.takeIf { it.running || it.ride != null || it.transferHandoff != null } ?: state
-            if (latest != null && !latest.running && latest.ride == null && latest.transferHandoff == null && state.running) {
-                return@execute
-            }
+            val effective = latest ?: state
+            if (!effective.running) return@execute
             val config = readSettings()
             val now = Instant.now()
             val (primary, primaryMissing) = buildWithTiles(effective, now, config)
             val beforeNotify = app?.store?.state?.value
-            if (beforeNotify != null && !beforeNotify.running && beforeNotify.ride == null &&
-                beforeNotify.transferHandoff == null && effective.running) return@execute
+            if (beforeNotify != null && !sameSession(effective, beforeNotify)) return@execute
             // Settings changes enqueue a fresh render. Never publish a superseded one.
             if (config != readSettings()) return@execute
             manager.notify(ID, primary)
             val mapResult = buildMapNotificationWithTiles(effective, now, config)
             val beforeMapNotify = app?.store?.state?.value
-            if (beforeMapNotify != null && !beforeMapNotify.running && beforeMapNotify.ride == null &&
-                beforeMapNotify.transferHandoff == null && effective.running) return@execute
+            if (beforeMapNotify != null && !sameSession(effective, beforeMapNotify)) return@execute
             if (config != readSettings()) return@execute
             if (mapResult != null) {
                 manager.notify(MAP_ID, mapResult.first)
@@ -447,7 +447,8 @@ class RideNotifications(private val context: Context) {
 
     fun toggleMapMode(): MapWidgetMode = toggleMapMode(context)
 
-    fun hint(eventId: String, title: String, text: String) {
+    fun hint(eventId: String, title: String, text: String, requiresVrr: Boolean = true) {
+        if (requiresVrr && !readSettings().vrrEnabled()) return
         val open = PendingIntent.getActivity(context, 0, openAppIntent(),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val details = readSettings().bool("lockscreen_details", true)
@@ -456,7 +457,11 @@ class RideNotifications(private val context: Context) {
             .setTimeoutAfter(120_000).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_REMINDER)
             .setVisibility(if (details) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
             .setColor(Color.rgb(180, 0, 85)).build()
-        manager.notify(100 + (eventId.hashCode() and 0x7fff), notification)
+        val id = 100 + (eventId.hashCode() and 0x7fff)
+        if (requiresVrr) {
+            manager.notify(VRR_HINT_TAG, id, notification)
+            if (!readSettings().vrrEnabled()) manager.cancel(VRR_HINT_TAG, id)
+        } else manager.notify(id, notification)
     }
 
     fun hintAlternateBus(suggestion: AlternateBusSuggestion) {
@@ -496,6 +501,12 @@ class RideNotifications(private val context: Context) {
         const val CHANNEL = "ride_status"
         const val MAP_CHANNEL = "ride_map"
         const val HINT_CHANNEL = "journey_hints"
+        private const val VRR_HINT_TAG = "mitfahrt.vrr.hint"
+
+        internal fun clearVrrHints(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.activeNotifications.filter { it.tag == VRR_HINT_TAG }.forEach { manager.cancel(it.tag, it.id) }
+        }
         private const val PREFS = "mitfahrt_notification_map"
 
         fun mapMode(context: Context): MapWidgetMode {

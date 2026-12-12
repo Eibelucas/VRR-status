@@ -126,6 +126,36 @@ class RideNotificationsTest {
         assertFalse(notification.actions.any { it.title == "Bin im Bus" })
     }
 
+    @Test fun alertDelayUsesTheMatchingEventAndRejectsAnUnpairedArrival() {
+        val dep = Departure("route", "F10", "Nordplatz", "a", "Westplatz", "trip",
+            now.plusSeconds(300), null, "")
+        val stop = RideStop("a", "Westplatz", null, now, dep.planned, estimatedDeparture = dep.planned.plusSeconds(60))
+        val ride = Ride(dep, listOf(stop), 0, now, boarded = false)
+        assertEquals(1, ride.alertDelayMinutes(now))
+        assertEquals(1, ride.copy(boarded = true).alertDelayMinutes(now))
+        assertNull(ride.alertDelayMinutes(now.plusSeconds(121)))
+        assertNull(ride.copy(stops = listOf(stop.copy(arrival = null, estimatedArrival = now.plusSeconds(120)))).alertDelayMinutes(now))
+        assertNull(ride.copy(stops = listOf(stop.copy(cancelled = true))).alertDelayMinutes(now))
+    }
+
+    @Test fun disablingVrrClearsOnlySourceHintsAndRejectsLateAlerts() {
+        val settings = AppSettingsStore(context)
+        try {
+            settings.set(TransitSources.SETTING_VRR_ENABLED, "true")
+            val notifications = RideNotifications(context)
+            val manager = context.getSystemService(NotificationManager::class.java)
+            fun titles() = manager.activeNotifications.filter { it.notification.channelId == RideNotifications.HINT_CHANNEL }
+                .map { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }.toSet()
+            notifications.hint("1", "Transfer", "F10")
+            notifications.hint("2", "GPS", "Exit", requiresVrr = false)
+            assertEquals(setOf("Transfer", "GPS"), titles())
+            settings.set(TransitSources.SETTING_VRR_ENABLED, "false")
+            RideNotifications.clearVrrHints(context)
+            notifications.hint("3", "Delayed", "F11")
+            assertEquals(setOf("GPS"), titles())
+        } finally { settings.close() }
+    }
+
     @Test fun englishBoardingUsesTheDepartureAndNeverRepeatsAnOldDelay() {
         val settings = AppSettingsStore(context)
         try {

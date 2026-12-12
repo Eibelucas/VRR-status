@@ -400,8 +400,9 @@ class RideService : Service(), LocationListener {
                         // older lead windows, rather than buzzing several times in one loop.
                         if (lead != null) {
                             runtime.leads.filter { it > lead }.forEach { markEvent(arrivalId(currentRide, it)) }
-                            emitAlert(arrivalId(currentRide, lead), "arrival", "Dein Bus kommt",
-                                "Linie ${currentRide.departure.line} · ${shortName(currentRide.departure.stopName)}",
+                            val res = AppLocale.resources(this@RideService, settings.string(AppLocale.SETTING_KEY))
+                            emitAlert(arrivalId(currentRide, lead), "arrival", res.getString(R.string.alert_arriving),
+                                res.getString(R.string.ride_line, currentRide.departure.line) + " · " + shortName(currentRide.departure.stopName),
                                 currentRide.liveBoardingTime(checkNow)?.at ?: checkNow.plusSeconds(60), runtime)
                         }
                         checkWalkingAlert(current, settings, runtime, checkNow)
@@ -433,7 +434,8 @@ class RideService : Service(), LocationListener {
                         val exitAt = res.getString(R.string.ride_exit_at, shortName(currentRide.exitTargetStop()?.name.orEmpty()))
                         val emitted = id != null && emitAlert(id, "exit", exitTitle,
                             listOfNotNull(exitAt, res.getString(R.string.ride_gps).takeIf { gpsBased }, transfer).joinToString(" · "),
-                            currentRide.exitTargetStop()?.estimated?.takeIf { it > checkNow } ?: checkNow.plusSeconds(60), runtime)
+                            currentRide.exitTargetStop()?.estimated?.takeIf { it > checkNow } ?: checkNow.plusSeconds(60), runtime,
+                            requiresVrr = transfer != null || (!gpsBased && currentSettings.vrrEnabled()))
                         if (emitted) fireHomeAssistantWebhook(HomeAssistantWebhook.EVENT_EXIT_APPROACHING, currentRide.departure.line)
                         // Spoken only together with the vibration it accompanies, so it never repeats.
                         val exitRoute = SpeechRoute.of(settings.string("exit_audio", "off"))
@@ -564,7 +566,8 @@ class RideService : Service(), LocationListener {
     }
 
     private fun emitAlert(id: String, kind: String, title: String, text: String, expires: Instant,
-        options: RuntimeAlertOptions): Boolean {
+        options: RuntimeAlertOptions, requiresVrr: Boolean = true): Boolean {
+        if (requiresVrr && !customization.current().vrrEnabled()) return false
         if (eventSeen(id) || !options.allowed(kind, Instant.now())) return false
         val connected = app.watch.hasConnectedWatch()
         val phone = options.phone(connected)
@@ -573,7 +576,7 @@ class RideService : Service(), LocationListener {
         markEvent(id)
         if (phone) {
             de.luca.mitfahrt.alerts.ArrivalHaptics.pulse(this, id, kind)
-            notifications.hint(id, title, text)
+            notifications.hint(id, title, text, requiresVrr)
         }
         if (watch) app.watch.arrivalAlert(id, expires, kind)
         return true
@@ -582,48 +585,47 @@ class RideService : Service(), LocationListener {
     private fun checkWalkingAlert(state: TrackingState, settings: AppSettings, runtime: RuntimeAlertOptions, now: Instant) {
         if (!settings.bool("alert_walking", false) || !state.running) return
         val ride = state.ride?.takeUnless { it.boarded || it.demo } ?: return
-        val dataFreshEnough = now.epochSecond - ride.fetchedAt.epochSecond in -30..180
-        if (state.lastRefreshFailed && !dataFreshEnough) return
+        if (state.lastRefreshFailed) return
         val at = ride.liveBoardingTime(now)?.at ?: return
         val route = LeaveCountdown.matchingRoute(ride, app.routePlans.current().routes)
         val walk = route?.walkingMinutes ?: settings.int("routes_default_walk_minutes", 5)
         val buffer = route?.bufferMinutes ?: settings.int("routes_default_buffer_minutes", 2)
         val seconds = at.epochSecond - now.epochSecond
         if (seconds in 1..((walk.coerceIn(0, 60) + buffer.coerceIn(0, 30)) * 60L)) {
-            val staleNote = if (state.lastRefreshFailed) " · Stand ${clockTime(ride.fetchedAt)}" else ""
-            emitAlert("walking/${ride.departure.key}", "walking", "Zeit loszugehen",
-                "${walk.coerceIn(0, 60)} Min Fußweg · ${buffer.coerceIn(0, 30)} Min Puffer · Linie ${ride.departure.line}$staleNote",
+            val res = AppLocale.resources(this, settings.string(AppLocale.SETTING_KEY))
+            emitAlert("walking/${ride.departure.key}", "walking", res.getString(R.string.alert_walk),
+                res.getString(R.string.alert_walk_detail, res.getString(R.string.departure_minutes, walk.coerceIn(0, 60)),
+                    res.getString(R.string.departure_minutes, buffer.coerceIn(0, 30)), res.getString(R.string.ride_line, ride.departure.line)),
                 at, runtime)
         }
     }
 
     private fun checkDisruptionAlerts(state: TrackingState, settings: AppSettings, runtime: RuntimeAlertOptions, now: Instant) {
         val ride = state.ride?.takeUnless { it.demo } ?: return
-        if (!state.running) return
-        if (ride.departure.cancelled) {
+        if (!state.running || state.lastRefreshFailed || !settings.vrrEnabled()) return
+        val res = AppLocale.resources(this, settings.string(AppLocale.SETTING_KEY))
+        val line = res.getString(R.string.ride_line, ride.departure.line)
+        val boardingCancelled = !ride.boarded && ride.stops.getOrNull(ride.boardingIndex)?.cancelled == true
+        if (ride.departure.cancelled || boardingCancelled) {
+            val observed = if (boardingCancelled) ride.fetchedAt else ride.departure.observedAt
             if (settings.bool("alert_cancelled", true) &&
-                ride.departure.observedAt?.let { now.epochSecond - it.epochSecond in -30..180 } == true) {
-                emitAlert("cancelled/${ride.departure.key}", "cancelled", "Dein Bus fällt aus",
-                    "Linie ${ride.departure.line} · ${shortName(ride.departure.stopName)}", now.plusSeconds(60), runtime)
+                observed?.let { now.epochSecond - it.epochSecond in -30..120 } == true) {
+                emitAlert("cancelled/${ride.departure.key}", "cancelled", res.getString(R.string.alert_cancelled),
+                    "$line · ${shortName(ride.departure.stopName)}", now.plusSeconds(60), runtime)
             }
             return
         }
-        val dataFreshEnough = now.epochSecond - ride.fetchedAt.epochSecond in -30..180
-        if (!settings.bool("alert_delay", false) || !dataFreshEnough) return
+        if (!settings.bool("alert_delay", false)) return
         val stop = if (ride.boarded) ride.displayTarget() else ride.stops.getOrNull(ride.boardingIndex) ?: return
-        val forecast = if (ride.boarded) stop.estimated else ride.liveBoardingTime(now)?.at
-        val planned = if (!ride.boarded && ride.liveBoardingTime(now)?.isArrival == true)
-            stop.arrival ?: stop.planned else stop.planned
-        if (forecast == null || planned == null) return
-        val minutes = ((forecast.epochSecond - planned.epochSecond) / 60).toInt()
+        val minutes = ride.alertDelayMinutes(now) ?: return
         val threshold = settings.int("delay_threshold", 5).coerceIn(1, 60)
         if (minutes < threshold) return
         val prefs = getSharedPreferences("journey_alert_events", MODE_PRIVATE)
         val previous = if (prefs.getString("delay_journey", null) == ride.departure.key) prefs.getInt("delay_minutes", 0) else 0
         if (previous >= threshold && minutes - previous < settings.int("delay_change", 3).coerceIn(1, 30)) return
-        val staleNote = if (state.lastRefreshFailed) " · Stand ${clockTime(ride.fetchedAt)}" else ""
-        if (emitAlert("delay/${ride.departure.key}/$minutes", "delay", "Verspätung: +$minutes Min",
-                "Linie ${ride.departure.line} · ${shortName(stop.name)}$staleNote", now.plusSeconds(60), runtime)) {
+        if (emitAlert("delay/${ride.departure.key}/$minutes", "delay",
+                res.getString(R.string.alert_delay, res.getString(R.string.status_delayed_minutes, minutes)),
+                "$line · ${shortName(stop.name)}", now.plusSeconds(60), runtime)) {
             prefs.edit().putString("delay_journey", ride.departure.key).putInt("delay_minutes", minutes).apply()
         }
     }
@@ -666,10 +668,14 @@ class RideService : Service(), LocationListener {
                     val change = PlatformHubHelper.detectChange(prevPlatform, newPlatform)
                     lastKnownPlatform = merged.departure.key to newPlatform
                     if (change != null && !merged.boarded) {
-                        val runtime = RuntimeAlertOptions.from(customization.current())
+                        val currentSettings = customization.current()
+                        val res = AppLocale.resources(this, currentSettings.string(AppLocale.SETTING_KEY))
+                        val runtime = RuntimeAlertOptions.from(currentSettings)
                         emitAlert("platform/${merged.departure.key}/$newPlatform", "delay",
-                            "Steig geändert: ${change.previous} -> ${change.current}",
-                            "Linie ${merged.departure.line} · ${shortName(merged.departure.stopName)}",
+                            res.getString(R.string.alert_platform,
+                                PlatformHubHelper.formatPlatform(change.previous)?.let(res::platformText) ?: change.previous,
+                                PlatformHubHelper.formatPlatform(change.current)?.let(res::platformText) ?: change.current),
+                            res.getString(R.string.ride_line, merged.departure.line) + " · " + shortName(merged.departure.stopName),
                             Instant.now().plusSeconds(120), runtime)
                     }
                 }

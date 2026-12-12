@@ -16,7 +16,7 @@ object PositionHint {
         val bus = live.vehicle?.takeIf { live.journeyKey == ride.departure.key && it.isFresh(now) &&
             (live.confirmed || live.selectedVehicleId == it.id || live.auto.holdsVehicle) } ?: return null
         val age = Duration.between(bus.observedAt, now).seconds.coerceAtLeast(0)
-        val ageText = if (age < 60) res?.getString(R.string.ride_age_seconds, age) ?: "vor $age s"
+        val ageText = if (age < 60) res?.getString(R.string.time_seconds, age) ?: "vor $age s"
             else res?.getString(R.string.time_minutes, age / 60) ?: "vor ${age / 60} Min"
         if (ride.boarded) return res?.getString(R.string.ride_position, ageText) ?: "Bus laut NEW $ageText"
         val boarding = ride.stops.getOrNull(ride.boardingIndex)?.point ?: return res?.getString(R.string.ride_position, ageText) ?: "Bus laut NEW $ageText"
