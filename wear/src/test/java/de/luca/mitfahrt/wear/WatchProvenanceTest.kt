@@ -17,10 +17,10 @@ class WatchProvenanceTest {
             source = "NEW", sourceId = "test:1", dataAgeSeconds = 20
         )
         val info = WatchProvenance.from(ride, planned.plusSeconds(60))
-        assertEquals("Live", info.badge)
-        assertTrue(info.basis.contains("Live"))
+        assertEquals(R.string.nav_live, info.badge)
+        assertEquals(R.string.source_live, info.basis)
         assertEquals(planned.plusSeconds(50), info.phoneSentAt)
-        assertEquals("vor 20 s", info.ageLabel)
+        assertEquals(20L, info.ageSeconds)
         assertEquals("07:00", WatchProvenance.clock(info.phoneSentAt))
     }
 
@@ -30,12 +30,29 @@ class WatchProvenanceTest {
             plannedBoardingAt = planned
         )
         val info = WatchProvenance.from(ride, planned.plusSeconds(60))
-        assertEquals("Fahrplan", info.badge)
-        assertEquals("keine Live-Beobachtung", info.ageLabel)
+        assertEquals(R.string.nav_schedule, info.badge)
+        assertEquals(null, info.ageSeconds)
+    }
+
+    @Test fun oldObservationCannotBecomeLiveWhenRepublished() {
+        val now = planned.minusSeconds(30)
+        val ride = WatchRide(sentAt = now, fetchedAt = now, active = true, running = true,
+            plannedBoardingAt = planned, boardingAt = planned.plusSeconds(90),
+            liveObservedAt = now.minusSeconds(121), dataAgeSeconds = 15)
+        val info = WatchProvenance.from(ride, now)
+        assertEquals(planned, info.displayedAt)
+        assertEquals(R.string.nav_schedule, info.badge)
+        assertEquals(121L, info.ageSeconds)
+        assertEquals("07:00", rideTimeDisplay(ride, now).value)
+        assertEquals(null, ComplicationFace.of(ride, null, now).countdownTo)
+        assertEquals(null, WatchProvenance.from(ride, now.plusSeconds(3600)).displayedAt)
+        val fresh = ride.copy(liveObservedAt = now.minusSeconds(100))
+        assertEquals(now.plusSeconds(20), ComplicationFace.of(fresh, null, now).validUntil)
+        assertTrue(rideTileWindows(fresh, now).first().endMillis <= now.plusSeconds(21).toEpochMilli())
     }
 
     @Test fun `cancelled ride is Ausfall`() {
         val ride = WatchRide(sentAt = planned, active = true, cancelled = true, plannedBoardingAt = planned)
-        assertEquals("Ausfall", WatchProvenance.from(ride, planned).badge)
+        assertEquals(R.string.status_cancelled, WatchProvenance.from(ride, planned).badge)
     }
 }

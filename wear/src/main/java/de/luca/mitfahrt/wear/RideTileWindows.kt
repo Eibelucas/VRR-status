@@ -37,7 +37,7 @@ internal fun rideTileWindows(ride: WatchRide?, now: Instant): List<RideTileWindo
         }
         return emptyList()
     }
-    val expiry = minOf(ride.sentAt.epochSecond + 121, requireNotNull(ride.fetchedAt).epochSecond + 121) * 1000
+    val expiry = (ride.freshnessAnchor().epochSecond + 121) * 1000
     val target = ride.liveTargetAt()?.toEpochMilli()
     val windows = mutableListOf<RideTileWindow>()
     var cursor = now.toEpochMilli()

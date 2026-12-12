@@ -85,7 +85,7 @@ object WatchFaceTransitFormat {
         val plannedClock = (activeRide?.plannedTargetAt() ?: arrivalAt)?.atZone(zone)?.format(clockFormatter)
         val validUntil: Instant? = when {
             activeRide != null && activeRide.cancelled -> null
-            liveAllowed -> listOfNotNull(activeRide?.sentAt, activeRide?.fetchedAt, activeMap?.sentAt)
+            liveAllowed -> listOfNotNull(activeRide?.freshnessAnchor(), activeMap?.sentAt)
                 .minOrNull()?.plusSeconds(120)
             activeRide != null && WatchFreshness.state(activeRide, now) == WatchDataState.OFFLINE ->
                 activeRide.sentAt.plusSeconds(WatchFreshness.USABLE_MINUTES * 60)
@@ -199,7 +199,7 @@ object WatchFaceTransitFormat {
         return when {
             activeRide?.cancelled == true -> null
             activeRide != null && !activeRide.stale(now) ->
-                listOfNotNull(activeRide.sentAt, activeRide.fetchedAt, activeMap?.sentAt).minOrNull()?.plusSeconds(120)
+                listOfNotNull(activeRide.freshnessAnchor(), activeMap?.sentAt).minOrNull()?.plusSeconds(120)
             activeRide != null && WatchFreshness.state(activeRide, now) == WatchDataState.OFFLINE ->
                 activeRide.sentAt.plusSeconds(WatchFreshness.USABLE_MINUTES * 60)
             activeMap != null && !activeMap.stale(now) -> activeMap.sentAt.plusSeconds(180)

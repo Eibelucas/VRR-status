@@ -29,8 +29,12 @@ data class WatchRide(
     val dataAgeSeconds: Long = -1L,
     val positionEstimate: WatchPositionEstimate? = null
 ) {
+    /** Republishing a snapshot must never extend the life of an older observation. */
+    fun freshnessAnchor(): Instant = listOfNotNull(sentAt, fetchedAt, liveObservedAt).minOrNull() ?: sentAt
+
     fun stale(now: Instant): Boolean = !running || refreshFailed || fetchedAt == null ||
         now.epochSecond - fetchedAt.epochSecond !in -60..120 ||
+        liveObservedAt?.let { now.epochSecond - it.epochSecond !in -60..120 } == true ||
         now.epochSecond - sentAt.epochSecond !in -60..120
 
     fun hasV2Metadata(): Boolean = plannedBoardingAt != null || plannedTerminalAt != null ||

@@ -1,6 +1,7 @@
 package de.luca.mitfahrt.wear
 
 import de.luca.mitfahrt.shared.WatchRide
+import de.luca.mitfahrt.shared.transit.ResolvedTimeState
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -12,56 +13,46 @@ import java.time.format.DateTimeFormatter
 data class WatchProvenance(
     val plannedAt: Instant?,
     val displayedAt: Instant?,
-    val basis: String,
+    val basis: Int,
     val sourceLabel: String,
-    val ageLabel: String,
-    val badge: String,
+    val ageSeconds: Long?,
+    val badge: Int,
     val phoneSentAt: Instant
 ) {
     companion object {
         fun from(ride: WatchRide, now: Instant): WatchProvenance {
             val planned = ride.plannedTargetAt()
-            val displayed = ride.liveTargetAt() ?: ride.usablePositionEstimate(now)?.let {
-                now.plusSeconds(it.seconds)
-            } ?: planned
-            val observed = ride.liveObservedAt ?: ride.fetchedAt
-            val ageSeconds = ride.dataAgeSeconds.takeIf { it >= 0L }
-                ?: observed?.let { (now.epochSecond - it.epochSecond).coerceAtLeast(0) }
-            val liveFresh = ride.liveTargetAt() != null && observed != null &&
-                now.epochSecond - observed.epochSecond in -30..120
-            val basis = when {
-                ride.demo -> "Beispieldaten"
-                ride.cancelled -> "Ausfall von der Quelle gemeldet"
-                ride.usablePositionEstimate(now) != null && ride.liveTargetAt() == null -> "Aus der Busposition berechnet"
-                liveFresh -> "Betreiberprognose (Live)"
-                ride.liveTargetAt() != null -> "Prognose, aber nicht mehr frisch"
-                else -> "Fahrplan"
+            val estimate = ride.usablePositionEstimate(now)
+            val state = WatchFreshness.state(ride, now)
+            val resolved = ride.resolvedTimeState()
+            val live = ride.liveTargetAt()?.takeIf {
+                state == WatchDataState.LIVE && (resolved == null || resolved == ResolvedTimeState.LIVE ||
+                    resolved == ResolvedTimeState.DEMO)
             }
-            val badge = when {
-                ride.cancelled -> "Ausfall"
-                liveFresh -> "Live"
-                ride.liveTargetAt() != null && !liveFresh && displayed != planned -> "Veraltet"
-                displayed != null && planned != null && displayed != planned -> "Geschätzt"
-                else -> "Fahrplan"
+            val displayed = when {
+                ride.cancelled -> null
+                estimate != null -> now.plusSeconds(estimate.seconds)
+                live != null -> live
+                state == WatchDataState.EXPIRED -> null
+                else -> planned
             }
-            val sourceBits = listOfNotNull(
-                ride.source.takeIf { it.isNotBlank() },
-                ride.sourceId.takeIf { it.isNotBlank() }
-            ).distinct()
-            return WatchProvenance(
-                plannedAt = planned,
-                displayedAt = displayed,
-                basis = basis,
-                sourceLabel = sourceBits.joinToString(" · ").ifBlank { "Datenquelle" },
-                ageLabel = when {
-                    ageSeconds == null -> "keine Live-Beobachtung"
-                    ageSeconds < 5 -> "gerade eben"
-                    ageSeconds < 60 -> "vor $ageSeconds s"
-                    else -> "vor ${ageSeconds / 60} Min"
-                },
-                badge = badge,
-                phoneSentAt = ride.sentAt
-            )
+            val observed = estimate?.measuredAt ?: ride.liveObservedAt ?: ride.fetchedAt
+            val age = observed?.let { (now.epochSecond - it.epochSecond).coerceAtLeast(0) }
+                ?: ride.dataAgeSeconds.takeIf { it >= 0L }?.let {
+                    it + (now.epochSecond - ride.sentAt.epochSecond).coerceAtLeast(0)
+                }
+            val (basis, badge) = when {
+                ride.cancelled -> R.string.source_cancel to R.string.status_cancelled
+                displayed == null -> R.string.source_expired to R.string.status_stale
+                ride.demo -> R.string.source_demo to R.string.source_demo
+                estimate != null -> (if (estimate.basis == "bus") R.string.source_bus else R.string.source_gps) to R.string.source_estimate
+                live != null -> R.string.source_live to R.string.nav_live
+                ride.liveTargetAt() != null || resolved == ResolvedTimeState.STALE_FALLBACK_TO_SCHEDULE ->
+                    R.string.source_fallback to R.string.nav_schedule
+                else -> R.string.nav_schedule to R.string.nav_schedule
+            }
+            val source = listOf(ride.source, ride.sourceId).filter(String::isNotBlank).distinct().joinToString(" · ")
+            return WatchProvenance(planned, displayed, basis, source, age, badge, ride.sentAt)
         }
 
         fun clock(at: Instant?): String =

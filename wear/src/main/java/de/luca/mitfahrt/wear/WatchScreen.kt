@@ -276,22 +276,26 @@ fun WatchScreen(
                             }
                         }
                     } else {
-                        if (current.demo) item { StatusText("Demofahrt", Lime) }
+                        if (current.demo) item { StatusText(resources.getString(R.string.source_demo), Lime) }
                         val dataState = WatchFreshness.state(current, now)
                         if (dataState != WatchDataState.LIVE) item {
-                            StatusText(if (!current.running && dataState == WatchDataState.OFFLINE) "Fahrt pausiert · Stand ${WatchFreshness.clock(current.fetchedAt ?: current.sentAt)}"
-                                else WatchFreshness.label(current, now), Amber)
+                            val clock = WatchFreshness.clock(current.fetchedAt ?: current.sentAt)
+                            StatusText(when {
+                                dataState == WatchDataState.EXPIRED -> resources.getString(R.string.source_expired)
+                                !current.running -> resources.getString(R.string.watch_paused, clock)
+                                else -> resources.getString(R.string.watch_offline, clock)
+                            }, Amber)
                         }
                         if (dataState != WatchDataState.EXPIRED || current.usablePositionEstimate(now) != null) item {
                             RideHero(
-                                ride = current,
+                                resources = resources, ride = current,
                                 now = now,
                                 large = library.settings["watch_detail"] != "detail",
                                 leaveLabel = leaveLabel.takeIf { !current.boarded },
                                 hubPlatform = hubPlatform.takeIf { !current.boarded }
                             )
                         }
-                        // resources.getString(R.string.time_source_title) on the wrist, incl. when the phone sent this snapshot.
+                        // Include the time at which the phone sent this snapshot.
                         item {
                             FilledTonalButton(onClick = { showProvenance = !showProvenance }, modifier = Modifier.fillMaxWidth()) {
                                 Text(resources.getString(R.string.time_source_title))
@@ -299,12 +303,18 @@ fun WatchScreen(
                         }
                         if (showProvenance) {
                             val provenance = WatchProvenance.from(current, now)
-                            item { StatusText("Fahrplan: ${WatchProvenance.clock(provenance.plannedAt)}", Soft) }
-                            item { StatusText("Angezeigte Zeit: ${WatchProvenance.clock(provenance.displayedAt)} (${provenance.badge})", Lime) }
-                            item { StatusText("Basis: ${provenance.basis}", Soft) }
-                            item { StatusText("Quelle: ${provenance.sourceLabel}", Soft) }
-                            item { StatusText("Datenalter: ${provenance.ageLabel}", Soft) }
-                            item { StatusText("Vom Handy: ${WatchProvenance.clock(provenance.phoneSentAt)} Uhr", Lime) }
+                            val age = when (val seconds = provenance.ageSeconds) {
+                                null -> resources.getString(R.string.source_missing)
+                                in 0L..4L -> resources.getString(R.string.source_now)
+                                in 5L..59L -> resources.getString(R.string.source_seconds, seconds)
+                                else -> resources.getString(R.string.source_minutes, seconds / 60)
+                            }
+                            item { StatusText(resources.getString(R.string.source_schedule, WatchProvenance.clock(provenance.plannedAt)), Soft) }
+                            item { StatusText(resources.getString(R.string.source_time, WatchProvenance.clock(provenance.displayedAt), resources.getString(provenance.badge)), Lime) }
+                            item { StatusText(resources.getString(provenance.basis), Soft) }
+                            item { StatusText(resources.getString(R.string.source_name, provenance.sourceLabel.ifBlank { resources.getString(R.string.source_generic) }), Soft) }
+                            item { StatusText(resources.getString(R.string.source_age, age), Soft) }
+                            item { StatusText(resources.getString(R.string.source_phone, WatchProvenance.clock(provenance.phoneSentAt)), Lime) }
                         }
                         // Alternate bus suggestion right on the wrist.
                         if (altBusLine.isNotBlank()) {
@@ -388,7 +398,7 @@ fun WatchScreen(
                                         }
                                         directBusy = false
                                     }
-                                }, enabled = !directBusy, modifier = Modifier.fillMaxWidth()) { Text(if (directBusy) "Frage VRR …" else "Beim VRR prüfen") }
+                                }, enabled = !directBusy, modifier = Modifier.fillMaxWidth()) { Text(if (directBusy) resources.getString(R.string.querying_source) else resources.getString(R.string.query_source)) }
                             }
                         }
                         if (current.boarded) item {
@@ -432,8 +442,8 @@ fun WatchScreen(
                             enabled = !commandBusy && pendingStart == null, modifier = Modifier.fillMaxWidth()) { Text(if (current?.active == true) "Wechseln" else "Fahrt verfolgen") } }
                         item { FilledTonalButton(onClick = { confirmation = null }, modifier = Modifier.fillMaxWidth()) { Text(resources.getString(R.string.cancel)) } }
                     }
-                    if (pendingStart != null) item { StatusText("Wird am Handy gestartet …", Soft) }
-                    else if (commandBusy) item { StatusText("Wird am Handy ausgeführt …", Soft) }
+                    if (pendingStart != null) item { StatusText(resources.getString(R.string.starting_trip), Soft) }
+                    else if (commandBusy) item { StatusText(resources.getString(R.string.running_action), Soft) }
                     commandFeedback?.let { message -> item { StatusText(message, Amber) } }
                     if (library.settings["watch_show_connection"] != "false") syncMessage?.let { message -> item { StatusText(message, Amber) } }
                     if (rideFirst) navigation()
@@ -574,6 +584,7 @@ private fun WatchLiveMapView(
 
 @Composable
 private fun RideHero(
+    resources: android.content.res.Resources,
     ride: WatchRide,
     now: Instant,
     large: Boolean = true,
@@ -599,7 +610,7 @@ private fun RideHero(
         Text(primaryValue, color = Color.White, fontSize = if (!large || primaryValue.length > 7) 24.sp else 36.sp, fontWeight = FontWeight.Bold,
             style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
             textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.semantics { contentDescription = "Zeit $primaryValue, $secondaryDetail. Antippen für Herkunft." })
+            modifier = Modifier.semantics { contentDescription = resources.getString(R.string.time_spoken, primaryValue, secondaryDetail) })
         Spacer(Modifier.height(4.dp))
         Text(secondaryDetail, color = Color.White, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }

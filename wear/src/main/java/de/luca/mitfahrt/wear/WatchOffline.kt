@@ -155,7 +155,7 @@ data class ComplicationFace(val title: String, val value: String, val descriptio
                     state == WatchDataState.LIVE && liveTarget != null -> ComplicationFace(
                         title, WatchFreshness.clock(liveTarget),
                         "Linie ${current.line} · ${if (current.boarded) "Ankunft" else "Abfahrt"} ${WatchFreshness.clock(liveTarget)}",
-                        liveTarget, listOfNotNull(current.sentAt, current.fetchedAt).minOrNull()?.plusSeconds(120),
+                        liveTarget, current.freshnessAnchor().plusSeconds(120),
                         "${current.line} · ${WatchFreshness.clock(liveTarget)}"
                     )
                     plannedTarget != null -> {
