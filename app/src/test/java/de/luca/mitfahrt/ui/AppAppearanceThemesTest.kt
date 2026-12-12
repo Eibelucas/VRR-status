@@ -27,6 +27,13 @@ class AppAppearanceThemesTest {
         assertFalse(SettingsCatalog.byKey.containsKey("wifi_confirm"))
     }
 
+    @Test fun everyGrayAccentHasReadableText() {
+        for (level in 0..255) {
+            val color = Color(level, level, level)
+            assertTrue("level $level", contrastRatio(onColorFor(color), color) >= 4.5)
+        }
+    }
+
     @Test fun `contrast ratio of black on white is 21`() {
         assertEquals(21.0, contrastRatio(Color.Black, Color.White), 0.01)
         assertEquals(1.0, contrastRatio(Color.White, Color.White), 0.01)

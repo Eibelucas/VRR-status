@@ -1,5 +1,7 @@
 package de.luca.mitfahrt.ui
 
+import de.luca.mitfahrt.R
+import androidx.compose.ui.res.stringResource
 import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
@@ -99,7 +101,11 @@ internal fun safeAccent(seed: Color, backgrounds: List<Color>, minimum: Double =
 
 /** White or the dark ink, whichever reads better on [color]. */
 internal fun onColorFor(color: Color): Color =
-    if (contrastRatio(Color.White, color) >= contrastRatio(Color(0xFF18131D), color)) Color.White else Color(0xFF18131D)
+    when {
+        contrastRatio(Color.White, color) >= 4.5 -> Color.White
+        contrastRatio(Color(0xFF18131D), color) >= 4.5 -> Color(0xFF18131D)
+        else -> Color.Black
+    }
 
 /** True when the app setting or the system asks for less motion. */
 internal val reduceMotion: Boolean @Composable get() =
@@ -144,15 +150,16 @@ internal val MitfahrtShapes = Shapes(
 /** Expressive pill shape for buttons/chips that want the full Material 3 Expressive pill. */
 internal val PillShape = RoundedCornerShape(50)
 
-/** Expressive spring used while motion is allowed; instant (snap) when reduced motion is on. */
-@Composable
-internal fun expressiveSpring(): androidx.compose.animation.core.AnimationSpec<Float> =
-    if (reduceMotion) androidx.compose.animation.core.snap()
-    else androidx.compose.animation.core.spring(
-        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+internal object StillMotion : MotionScheme {
+    override fun <T> defaultSpatialSpec() = androidx.compose.animation.core.snap<T>()
+    override fun <T> fastSpatialSpec() = androidx.compose.animation.core.snap<T>()
+    override fun <T> slowSpatialSpec() = androidx.compose.animation.core.snap<T>()
+    override fun <T> defaultEffectsSpec() = androidx.compose.animation.core.snap<T>()
+    override fun <T> fastEffectsSpec() = androidx.compose.animation.core.snap<T>()
+    override fun <T> slowEffectsSpec() = androidx.compose.animation.core.snap<T>()
+}
 
-/** Tonal container colour a few steps between [base] and [towards] (0f = base, 1f = towards). */
 internal fun tonalStep(base: Color, towards: Color, fraction: Float): Color = Color(
     red = base.red + (towards.red - base.red) * fraction,
     green = base.green + (towards.green - base.green) * fraction,
@@ -170,6 +177,7 @@ internal fun rememberAppSettingsStore(): AppSettingsStore {
     return local
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun MitfahrtTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
@@ -212,7 +220,12 @@ internal fun MitfahrtTheme(content: @Composable () -> Unit) {
             }
         }
     }
-    CompositionLocalProvider(LocalPalette provides palette, LocalAppSettings provides settings,
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val resources = remember(context, configuration, settings.string("app_language")) {
+        de.luca.mitfahrt.data.AppLocale.resources(context, settings.string("app_language"))
+    }
+    CompositionLocalProvider(androidx.compose.ui.platform.LocalResources provides resources,
+        LocalPalette provides palette, LocalAppSettings provides settings,
         LocalDensity provides Density(density.density, density.fontScale * settings.int("font_scale", 100).coerceIn(85, 150) / 100f)) {
         // Every role is set on purpose: Material defaults (secondaryContainer, surfaceContainer*, tint) would bleed violet.
         val warningContainer = if (dark) Color(0xFF693C00) else Color(0xFFFFDDB8)
@@ -239,7 +252,8 @@ internal fun MitfahrtTheme(content: @Composable () -> Unit) {
             surfaceContainerHighest = tonalStep(palette.surface, palette.text, if (dark) 0.18f else 0.11f),
             inverseSurface = palette.text, inverseOnSurface = palette.background,
             outline = palette.outline, outlineVariant = palette.hairline, scrim = Color.Black)
-        MaterialTheme(colorScheme = scheme, typography = MitfahrtTypography, shapes = MitfahrtShapes) {
+        MaterialExpressiveTheme(motionScheme = if (reduceMotion) StillMotion else MotionScheme.expressive(),
+            colorScheme = scheme, typography = MitfahrtTypography, shapes = MitfahrtShapes) {
             // Text outside a Surface (lists on the page background) must not fall back to black.
             CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides palette.text, content = content)
         }
@@ -309,13 +323,12 @@ internal fun ThemePreviewCard() {
 /** App-icon picker with preview tiles; exactly one launcher alias stays enabled (see AppIconManager). */
 @Composable
 internal fun AppIconPickerRow() {
-    val context = LocalContext.current
     val store = rememberAppSettingsStore()
     val settings by store.state.collectAsStateWithLifecycle()
     val current = settings.string("app_icon", "default")
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("App-Symbol", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        Text("Nur ein Symbol ist im Launcher aktiv. Das Design der App bleibt unverändert.", color = Soft, fontSize = 12.sp)
+        Text(stringResource(R.string.icon_title), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(stringResource(R.string.icon_help), color = Soft, fontSize = 12.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
                 "default" to "Standard",
@@ -330,7 +343,6 @@ internal fun AppIconPickerRow() {
                         .border(if (selected) 2.5.dp else 1.dp, if (selected) Paper else Hairline, RoundedCornerShape(12.dp))
                         .clickable(role = Role.RadioButton) {
                             store.set("app_icon", key)
-                            de.luca.mitfahrt.data.AppIconManager.apply(context, key)
                         }
                         .semantics { contentDescription = "App-Symbol $label"; stateDescription = if (selected) "ausgewählt" else "nicht ausgewählt" },
                         contentAlignment = Alignment.Center) {
@@ -543,11 +555,12 @@ internal fun AppCard(onClick: () -> Unit, modifier: Modifier = Modifier, enabled
     Card(onClick = onClick, modifier = modifier, enabled = enabled, shape = shape, colors = colors, border = border, content = content)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AppCircularProgressIndicator(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary,
     strokeWidth: Dp = 4.dp) {
-    if (reduceMotion) Icon(Icons.Outlined.HourglassEmpty, "Wird geladen", modifier = modifier, tint = color)
-    else CircularProgressIndicator(modifier = modifier, color = color, strokeWidth = strokeWidth)
+    if (reduceMotion) Icon(Icons.Outlined.HourglassEmpty, stringResource(R.string.loading_label), modifier = modifier, tint = color)
+    else LoadingIndicator(modifier = modifier, color = color)
 }
 
 @Composable
