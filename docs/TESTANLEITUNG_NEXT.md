@@ -27,12 +27,16 @@ python scripts/check_release_components.py
 Der separate Integrationstest bindet den Produktionsserver an `127.0.0.1:0`.
 Der echte API-Client der Home-Assistant-Komponente und der Android-Adapter auf der
 JVM rufen dieselbe fiktive Tafel ab. Das Skript startet den gefilterten Gradle-Test
-selbst. In dessen XML muss ein Test ohne Skip stehen. Beim anschließenden allgemeinen
-Testlauf ist genau dieser Test ohne Server übersprungen. Nur einmal zählen.
+selbst. In dessen XML muss ein Test ohne Skip stehen. Im allgemeinen Testlauf
+werden der HTTP- und der externe GTFS-Vergleich ohne Eingaben übersprungen.
+Beide separat ausführen und ihre XML-Ergebnisse vor dem nächsten Gradle-Lauf
+sichern. Jeden erfolgreichen Test genau einmal zählen.
 Der Ablauf umfasst weder einen HA-Core-Start noch den TLS-Betrieb auf Android.
 
 `ExpressiveAccessibilityTest` erzeugt unter `app/build/reports/expressive/` PNGs
-bei 360 dp und 150 % Schrift. Bei fehlenden Bildern den Test mit
+bei 320 und 360 dp Breite und 150 % Schrift. Bei 320 dp simuliert der Test eine
+Animator-Skala von null und prüft, dass der Einstieg bei Ausfall gesperrt bleibt,
+während die Zeitquelle weiterhin die Erklärung öffnet. Bei fehlenden Bildern den Test mit
 `.\gradlew.bat :app:testDebugUnitTest --tests "*ExpressiveAccessibilityTest" --rerun`
 ausführen. Die Alias- und Komponentenprüfung liest Manifest und DEX der erzeugten
 Release-APKs sowie die WFF-Ressource. Zusätzlich jede APK mit `apksigner verify` prüfen.
@@ -58,6 +62,11 @@ private Signaturschlüssel erforderlich.
    Start, Steigliste, Suche, aktive Fahrt und Einstellungen prüfen. Die Quellenangabe
    öffnen, bei Alterung mit der Hauptanzeige vergleichen und wieder schließen.
    Nur fiktive Daten auf Screenshots festhalten.
+6. Ein Haltestellenwidget und ein Widget für die aktive Fahrt auf dem Testgerät
+   einrichten. Sprache ohne Regionswechsel ändern, nach Aktualisierung Steig,
+   Gleis, fehlende Angabe, Alter und Ziel mit TalkBack prüfen. Ein erneuter Abruf
+   darf eine ältere Einstiegsprognose nicht verjüngen. Ohne Beobachtungszeit
+   oder nach mehr als 15 Minuten muss die Planzeit erscheinen.
 
 ---
 
@@ -73,11 +82,50 @@ private Signaturschlüssel erforderlich.
 ## 2. Fahrplan, Steige, Einstieg & NEW-Daten
 
 1. **Hauptbahnhof Mönchengladbach (mehrere echte Steige):** Abfahrtstafel öffnen und prüfen, dass der Steig (bzw. „Gleis“ bei Zügen) direkt neben der Abfahrtszeit steht. Fehlt eine Quellenangabe, steht ausdrücklich „Steig nicht angegeben“.
-2. **Ausstehende Realdatenprüfung für NEW, Linie 015, Hehn Pauen und MG Hbf**
-   - Zuerst die aktuelle Betreiberkennung aus `agency.txt` im offiziellen Archiv ermitteln. Mit `python scripts/gtfs_subset.py NRW.zip NEW.zip --agency-id <Kennung>` außerhalb des Git-Verzeichnisses ein kompaktes Archiv erzeugen. Verkehrstag, Steig, Fahrtfolge und Einstiegsrechte mit dem Original vergleichen. Es lag kein solches Archiv vor.
+2. **NEW, Linie 015, Hehn Pauen und MG Hbf auf dem Gerät**
+   - Der automatisierte Vergleich ist unten dokumentiert. Für den Praxistest einen aktuellen Auszug erzeugen und nur den gefilterten Fahrplan auf das Testgerät übertragen.
    - Unter **Einstellungen → Lokaler Fahrplan (GTFS)** auswählen → Vorschau mit Linien, Haltestellen, Fahrten, Gültigkeit, Lizenz sowie On-Demand-/No-Pickup-Hinweisen prüfen → erst **Abbrechen** (alter Plan bleibt erhalten), dann erneut öffnen und **Fahrplan übernehmen** bestätigen.
    - Prüfen, dass Fahrten ohne Einstieg (`pickup_type=1` / Endhalt) nicht in der Abfahrtstafel stehen, Rufbusse sichtbar als „Anmeldung / Rufbus“ markiert sind und Planzeiten klar als **Fahrplan** (nie als Live) gekennzeichnet sind.
 3. **VRR vollständig abschalten:** Unter **Einstellungen → Datenquellen** VRR ausschalten → prüfen, dass weder Suche, Fahrtaktualisierung, Widgets, Netzansichten noch die Uhr alte VRR-Werte als live anzeigen oder VRR anfragen; im Profil „Nur lokaler Fahrplan“ bzw. mit lokalem GTFS arbeiten die Abfahrten offline weiter.
+
+### Externer GTFS-Abgleich auf dem Rechner
+
+Original und Auszug außerhalb des Repositorys speichern. Zuerst Betreiberkennung aus
+`agency.txt`, Linienbezeichnung aus `routes.txt` und die gewünschten Stations- oder
+Steigkennungen aus `stops.txt` ermitteln. Die Parameter in spitzen Klammern ersetzen.
+Der Vergleich setzt explizite Haltezeiten und strukturierte Steigangaben voraus.
+
+```powershell
+python scripts/gtfs_subset.py "<Original.zip>" "<Auszug.zip>" --agency-id "<Betreiberkennung>" --large-feed
+python app/src/test/python/gtfs_integration.py "<Original.zip>" "<Auszug.zip>" --agency-id "<Betreiberkennung>" --line "<Linie>" --date "<JJJJ-MM-TT>" --stop-id "<Station>" --stop-id "<Steig A>" --stop-id "<Steig B>"
+```
+
+Nur für große regionale Quelldateien `--large-feed` setzen. Die normale Grenze
+für die eingelesenen Tabellen beträgt 1 GiB. Nur `stop_times.txt` darf das
+Gesamtbudget um bis zu 1 GiB erhöhen. Die Importgrenzen auf dem Handy bleiben
+unverändert. Der zweite Befehl vergleicht die Haltezeitzeilen der ausgewählten Linie
+und ermittelt die Sollwerte einschließlich Verkehrskalender, Ausnahmen und
+Einstiegsverboten. `GtfsArchiveComparisonTest` lädt den Auszug im temporären
+Speicher, aktiviert die Vorschau und öffnet den Index erneut. Er prüft pro Abfahrt
+Fahrtkennung, Halt, Reihenfolge, Zeit, Steig, Steiganzahl und Ziel, zusätzlich
+je Abfragepunkt einen Fahrtverlauf inklusive Endhalt und die Planzeit im Adapter.
+
+**Messprotokoll vom 12.12.2026** auf Basis des [NRW-Oktoberarchivs](OPEN_SOURCES_GUIDE.md#datenquelle-des-offline-tests)
+mit SHA-256 `514fe204181045b476ba7af3a39c8ab4094fdf39fe0569c72ece7eea86014a12`.
+Der NEW-Auszug enthält 46 Linienkennungen, 6.993 Fahrten, 1.797 Haltestelleneinträge
+und 221.827 Haltezeitzeilen. Für die Linie 015 stimmen 170 Fahrten und 7.795
+Haltezeitzeilen über den Archivzeitraum überein. Am Verkehrstag 12.12.2026
+stimmen alle 84 Einträge an den drei Abfragepunkten mit der Referenz überein.
+
+| Abfrage | Abfahrten der Linie 015 |
+|---|---:|
+| MG Hbf / Europaplatz, Gesamtstation | 42, davon je 21 an den Steigen 13 und 20 |
+| Hehn Pauen, Steig 1 | 21 |
+| Hehn Pauen, Steig 2 | 21 |
+
+Eine Fahrt kann an mehreren Halten gezählt werden. Die Prüfung umfasst den
+statischen Sollfahrplan. Der tatsächliche Betrieb und die Dateiauswahl auf
+Android sind damit weiterhin ungeprüft.
 
 ## 3. Livezeit, „Woher kommt diese Zeit?“ & Galaxy Watch 5 Pro (Hardware-Pflichtteil)
 

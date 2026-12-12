@@ -1,6 +1,8 @@
 ## Mitfahrt 26.12.1 – lokaler Teststand, unveröffentlicht
 
 - **Abfahrten und Steige.** Abfahrten ohne Einstieg und Endhalte bleiben aus der Tafel heraus. Der Fahrtverlauf enthält sie weiterhin. Die Tafel zeigt Buchungspflichten und die gemeldeten Steige oder Gleise. Bei großer Schrift verteilen sich die Linien auf mehrere Reihen.
+- **Widgets und Abfahrtstafel.** Widgets berücksichtigen bei Einstiegsprognosen das Alter der ursprünglichen Meldung. Fehlt der Beobachtungszeitpunkt, erscheint die Planzeit. Die englische Sprachwahl gilt auch für Steig- und Gleisansagen, das Prognosealter und die Einstiegsaktion. Bei Ausfall bleibt die Zeitquelle erreichbar.
+- **Große Regionalfahrpläne.** Mit `--large-feed` kann das lokale Skript jetzt größere Haltezeittabellen verarbeiten. Die Importgrenzen auf dem Handy bleiben gleich.
 - **Start und aktive Fahrt.** Die Zielsuche ist hervorgehoben. Die Zeitquelle öffnet eine Erklärung der angezeigten Zeit. Veraltete Prognosen werden bei der Aufschlüsselung auf Handy und Uhr berücksichtigt. Die Uhr begrenzt die Aktualität auch anhand des Beobachtungszeitpunkts.
 - **Darstellung.** Das Handy verwendet experimentelle Material-3-Expressive-Komponenten, sieben Akzentoptionen und eine statische Ladeanzeige bei reduzierter Bewegung. Die Symbolauswahl zeigt die vier tatsächlichen Launcher-Grafiken. Ab Android 13 wechseln die Aliase gemeinsam. Auf der Uhr sitzt die Aktualisierung am unteren Rand.
 - **Sprache.** Deutsch und Englisch sind unabhängig vom Betriebsgebiet wählbar. Einrichtung, Suche, Fahrplandetails, Symbolauswahl, Teile der Meldungen, Widgets und Uhr berücksichtigen die Sprachwahl. Die Demofahrt verwendet übersetzte Bezeichnungen ohne feste Liniennummer. Widgets und Komplikationen zeigen in ihren Vorschauen Feldnamen. Einige Ansichten und Detailtexte bleiben deutsch.
@@ -8,7 +10,7 @@
 - **Datenquellen.** Der VRS-Livezugriff bleibt entfernt. Die VRR-Sperre erfasst auch gespeicherte Tafeln, verspätete Aktualisierungen und alte Prognosen, Ausfälle und Hinweise in gespeicherten Fahrten. Bei der Übertragung an die Uhr hat der Schalter Vorrang.
 - **Datenschutz und Zuverlässigkeit.** Einwilligungen und Webhook-Ziele werden vom Backup getrennt. Die freiwillige Analyse ist standardmäßig aus. Der Widerruf ist gegen gleichzeitige Zählerzugriffe abgesichert. Weitere Korrekturen betreffen Fahrtdienst, Standortabfragen, Widgets, PDF-Export, Updateplanung und Watch-APK-Prüfung.
 
-Die aktuelle Geräteabnahme, ein offizieller NRW-Fahrplan und die Freigabe zur Veröffentlichung stehen aus. Die Prüfstände sind in [Roadmap](docs/ROADMAP_CHECKLIST.md) und [Testanleitung](docs/TESTANLEITUNG_NEXT.md) getrennt dokumentiert.
+Der Offline-Vergleich mit dem offiziellen NRW-Archiv vom 29.10.2026 ist bestanden. Die Geräteabnahme und die Freigabe zur Veröffentlichung stehen aus. Die Prüfstände sind in [Roadmap](docs/ROADMAP_CHECKLIST.md) und [Testanleitung](docs/TESTANLEITUNG_NEXT.md) getrennt dokumentiert.
 
 ## Mitfahrt 26.12.0
 

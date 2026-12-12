@@ -15,10 +15,9 @@ Einheitliche Master-Checkliste für Zweig `test/android-next-261210` (Version `2
 - [x] Fahrten ohne Einstieg (`pickup_type=1`, Endhaltestellen, EFA `disembarkOnly`/`noPickup`) aus der Abfahrtstafel entfernt, Halt im Fahrtverlauf (`tripStops`, `EfaParser.ride`) erhalten
 - [x] Rufbusse & Fahrten mit Anmeldung in GTFS (`pickup_type=2/3`, `route_type` 715 / 1500–1599, Bezeichner) und EFA sichtbar als „Anmeldung / Rufbus“ markiert (nie nur über Farbe)
 - [x] GTFS-`translations.txt` geparst und ohne Raten (Fallback auf Original) angewendet
-- [x] Historischer Stand 74fce72 mit 1.074 bestandenen Tests.
-- [x] **1.099 bestandene Prüfungen** auf dem Testzweig. 888 App-Tests, 71 Shared-Tests, 37 Wear-Tests, 22 Skripttests, 25 Servertests, 55 Tests der Home-Assistant-Komponente und ein separater HTTP-Integrationstest. Der eine Skip im regulären App-Lauf ist dieser separat ausgeführte Serververgleich.
-- [x] Sechs native Robolectric-Renderings bei 150 % Schrift. Start auf Deutsch und Englisch, Steige, Fahrt und Symbolauswahl auf API 36 sowie GTFS-Vorschau auf API 35. Kein Emulator-Screenshot.
-- [ ] **Manueller Praxistest mit vollständigem aktuellem NRW-Soll-GTFS-Download:** lokaler Import eines selbst erstellten `scripts/gtfs_subset.py`-NEW-Archivs im Alltag am Handy (erfordert aktuellen NRW-GTFS-Download vom Nutzer)
+- [x] Das Skript `gtfs_subset.py` kann mit `--large-feed` große Haltezeittabellen verarbeiten. Die normalen Grenzen und die Importgrenzen auf dem Handy bleiben erhalten.
+- [x] [Abgleich des offiziellen NRW-Oktoberarchivs](TESTANLEITUNG_NEXT.md#externer-gtfs-abgleich-auf-dem-rechner) mit dem NEW-Auszug und dem erneut geöffneten Android-Index. Bei der Linie 015 stimmen 170 Fahrten und 7.795 Haltezeitzeilen im Auszug mit dem Original überein. Für den 12.12.2026 stimmen alle 84 Abfahrtseinträge an den drei Abfragepunkten MG Hbf und den beiden Steigen von Hehn Pauen.
+- [ ] Manueller Praxistest mit einem aktuellen Auszug auf dem Handy, einschließlich Dateiauswahl, Auskunft und Steigdarstellung vor Ort.
 
 ## 2. Betreiber, Regionen und eigene Daten
 
@@ -37,6 +36,7 @@ Einheitliche Master-Checkliste für Zweig `test/android-next-261210` (Version `2
 - [x] Einheitliche Auflösung auf Handy & Uhr; `/mitfahrt/ride/v2` auf der Uhr in Manifest & `WatchActivity` aktiviert; alle 3 Wear-Komplikations-Intent-Filter korrigiert (`android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST`)
 - [x] Komplikationen & Tile respektieren Ausfall, Pause und Veraltung inkl. `setValidTimeRange`, `TimeDifferenceComplicationText` und v2-Planzeit-Fallback im Tile
 - [x] „Woher kommt diese Zeit?“-Aufschlüsselung auf Handy (`TimeProvenance.kt`) und Uhr (`WatchProvenance.kt` inkl. `Vom Handy: HH:mm`)
+- [x] Das Widget der aktiven Fahrt verwendet den ursprünglichen Beobachtungszeitpunkt der Einstiegsprognose. Nach mehr als zwei Minuten wird sie als älter markiert. Nach mehr als 15 Minuten oder ohne Beobachtungszeit gilt die Planzeit. Steig, Gleis, Alter und Einstiegsaktion berücksichtigen die Sprachwahl.
 - [x] Automatisierte Paritäts-, Veraltungs-, Trennungs-/Wiederverbindungs-, VRR-Aus- und Widget-/Service-Tests (`PhoneWatchLiveParityTest`, `WatchParityAndComplicationsTest`, `WatchCompanionBoundsTest` etc.)
 - [ ] **Hardware-Abnahme (Galaxy Watch 5 Pro):** Kein Wear-OS-Systemimage lokal installiert und keine physische Galaxy Watch 5 Pro angeschlossen. Echte Bluetooth-/DataLayer-Kopplung, Runddisplay, Kachel, Watchface-Komplikationen, Haptik und Watch-APK-Transfer müssen auf echter Uhr geprüft werden (siehe `docs/TESTANLEITUNG_NEXT.md`).
 
@@ -44,6 +44,7 @@ Einheitliche Master-Checkliste für Zweig `test/android-next-261210` (Version `2
 
 - [x] Vereinfachte Alltagsoberfläche mit Fokus auf Suche, nächste Abfahrten, Richtung, Steig/Gleis und Zeit-Herkunft; bestehende Funktionen, Einstellungen, Favoriten, Routen und Offline-GTFS bleiben erhalten
 - [x] MaterialExpressiveTheme, MotionScheme und LoadingIndicator auf dem Handy, TransformingLazyColumn und EdgeButton auf der Uhr. Komponenten- und Kontrasttests mit begrenzter Abdeckung sind in der [Material-Checkliste](MATERIAL3_EXPRESSIVE_CHECKLIST.md) dokumentiert.
+- [x] Abfahrtstafel mit 320 dp Breite, 150 % Schrift und simulierter Animator-Skala null. Bei Ausfall ist die Fahrt gesperrt und die Erklärung der Zeitquelle weiterhin bedienbar.
 - [x] 7 Themes (NEW Beere, Android Systemfarben/Material You, Ozeanblau, Signalgrün, Bernstein, Monochrom, Eigene Farbe) + Hell/Dunkel/OLED/Hoher Kontrast mit Live-`ThemePreviewCard`
 - [x] Vier adaptive App-Symbole mit Vorschau und exklusiver Auswahl. AppIconManagerTest prüft die Übergänge und wiederholte Auswahl auf Robolectric API 35 und 36.
 - [x] Freiwillige Nutzungsanalyse (`OptInAnalytics` + Datenschutz-UI): standardmäßig aus, ausdrückliches Opt-in, jederzeit widerrufbar mit sofortigem Löschen, nur 4 grobe nicht-personenbezogene Zähler, 0 Netzwerkanfragen ohne Einwilligung/nach Widerruf, keine Monetarisierung
@@ -62,9 +63,9 @@ Einheitliche Master-Checkliste für Zweig `test/android-next-261210` (Version `2
 
 - [x] Review der 16 Ausgangscommits von 0991d47 bis 74fce72. Nacharbeiten betreffen insbesondere Quellenprofile, Einwilligung und Backup, Nebenläufigkeit, Zeitauflösung, GTFS, VRR-Sperren und Komponenten im Release-Paket.
 - [x] Historischer Stand 74fce72 mit 1.074 bestandenen Tests.
-- [x] **1.099 bestandene Prüfungen** auf dem Testzweig. 888 App-Tests, 71 Shared-Tests, 37 Wear-Tests, 22 Skripttests, 25 Servertests, 55 Tests der Home-Assistant-Komponente und ein separater HTTP-Integrationstest. Der eine Skip im regulären App-Lauf ist dieser separat ausgeführte Serververgleich.
-- [x] Sechs native Robolectric-Renderings bei 150 % Schrift. Start auf Deutsch und Englisch, Steige, Fahrt und Symbolauswahl auf API 36 sowie GTFS-Vorschau auf API 35. Kein Emulator-Screenshot.
-- [x] Android Lint (`:app:lintDebug`, `:wear:lintDebug`, `:watchface:lintDebug`): **0 Fehler**. 176 Warnungen, davon 126 in der App, 39 auf Wear und 11 im Watchface. Dazu 5 Hinweise.
+- [x] **1.106 bestandene Prüfungen** auf dem Testzweig. 892 App-Tests, 71 Shared-Tests, 37 Wear-Tests, 24 Skripttests, 25 Servertests, 55 Tests der Home-Assistant-Komponente sowie je ein HTTP- und GTFS-Integrationstest. Die zwei im regulären App-Lauf übersprungenen Vergleiche liefen separat erfolgreich und sind jeweils einmal gezählt.
+- [x] Sieben native Robolectric-Renderings bei 150 % Schrift. Start auf Deutsch und Englisch, Steige, Fahrt, Symbolauswahl und schmale Tafel auf API 36 sowie GTFS-Vorschau auf API 35. Kein Emulator-Screenshot.
+- [x] Android Lint (`:app:lintDebug`, `:wear:lintDebug`, `:watchface:lintDebug`): **0 Fehler**. 177 Warnungen, davon 127 in der App, 39 auf Wear und 11 im Watchface. Dazu 5 Hinweise. Zwei Pluralwarnungen betreffen die unveränderliche Abkürzung „Min“ in den neuen Texten.
 - [x] Debug und Release für alle drei Module, R8 für App und Wear. Das Watchface ist ein WFF-Ressourcenpaket. Die lokalen Release-APKs tragen die Android-Debugsignatur.
 - [x] `scripts/check_release_components.py` prüft das erzeugte Manifest und DEX-Klassendefinitionen. 11 App- und 8 Wear-Komponenten sind vorhanden. Vier exportierte Aliase haben unterschiedliche Icons, jeweils MAIN/LAUNCHER und ein gemeinsames Ziel. Standardmäßig ist nur der Standard-Alias aktiv. Zusätzliche pauschale Keep-Regeln waren dafür nicht erforderlich.
 - [ ] Android-35-Lauf des neuen Stands mit installierter Release-APK, In-Place-Upgrade, Aliaswechsel, echter Dateiauswahl, VRR-Netzwerkprüfung und Zeitauskunft. Der WHPX-Zugriff scheiterte mit 0x80070005, die Softwareemulation blieb offline.

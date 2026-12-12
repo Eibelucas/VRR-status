@@ -9,6 +9,17 @@ Keine Quelle wird automatisch aktiviert. Jede neue Quelle braucht eine vor der
 Aktivierung sichtbare Offenlegung (Name, Fähigkeiten, Lizenz) — siehe
 `docs/ADAPTER_CONTRACT.md`. Was eine Lizenz nicht erlaubt, wird nicht eingebaut.
 
+## Datenquelle des Offline-Tests
+
+[OpenData ÖPNV, Soll-Fahrplandaten NRW](https://www.opendata-oepnv.de/ht/de/organisation/bundeslaender/nrw/startseite?cHash=e20afa92ae9d4da19f001a9297011768&tx_vrrkit_view%5Baction%5D=details&tx_vrrkit_view%5Bcontroller%5D=View&tx_vrrkit_view%5Bdataset_name%5D=soll-fahrplandaten-nrw),
+[Oktoberarchiv vom 29.10.2026](https://www.opendata-oepnv.de/dataset/3c97be05-1f89-4fc8-89f0-a9228ae0395e/resource/bc42ba01-dcdf-49e2-8a4c-defe62f95be1/download/oktober-2026.zip).
+Autorinnen und Autoren laut Portal sind AVV, NWL, VRR und VRS. Quelle ist
+[ZKS NRW](https://www.zks-nrw.de/), Lizenz [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Das Portal kennzeichnet den Datensatz als Beta. Für den Test wurde das Archiv lokal
+auf einen Betreiber gefiltert und mit dem Original verglichen. Beide ZIP-Dateien
+bleiben außerhalb des Repositorys. Der Test aktiviert keine Datenquelle in der App
+und ruft keine Live-Dienste auf.
+
 ## Quellen und Lizenzen
 
 | Quelle | Lizenz (Angabe des Anbieters) | Nutzung in Mitfahrt |

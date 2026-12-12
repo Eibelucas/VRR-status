@@ -23,13 +23,19 @@ Einstellungen, Benachrichtigungen und Widgets. Bei „System“ wird die lokale
 Sprachvorgabe ab Android 13 aufgehoben. Compose verwendet die konfigurierten
 Ressourcen auch auf älteren Android-Versionen.
 
+Die Abfahrtstafel übersetzt auch die Einstiegsaktion, Verspätung, Restzeit,
+Ausfall und Quellenhinweise. Widgets übersetzen die Zeilenbeschreibung für
+Bedienungshilfen, das Alter der Prognose und die Einträge der aktiven Fahrt.
+Alte gespeicherte Leermeldungen für intelligente Routen bleiben lesbar.
+Namen und Hinweise aus den Datenquellen bleiben in der gelieferten Sprache.
+
 Die Uhr übernimmt `app_language` über die Begleitdaten. Bei „System“ verwendet sie
 die Sprache der Uhr. Navigation, Kernaktionen und Zeitauskunft sind übersetzt.
 Die Vorschauen der Komplikationen folgen der Gerätesprache. In App und Wear ist die
 Aufteilung nach Sprache für Bundles deaktiviert, damit beide Übersetzungen lokal
 verfügbar bleiben. Geprüft wurden die APKs. Die Bundle-Installation bleibt offen.
 Einzelne Detailtexte, Fehler, Quellenbezeichnungen, Karten, Widget-Zeilen und
-Komplikationen bleiben teilweise deutsch. Die Hauptdateien `strings.xml` enthalten auf dem Handy 226 und auf der Uhr 68 Schlüssel, jeweils deckungsgleich für Deutsch und Englisch. Das belegt nur die vorhandenen Ressourcen.
+Komplikationen bleiben teilweise deutsch. Die Hauptdateien `strings.xml` enthalten auf dem Handy 265 und auf der Uhr 68 Schlüssel, jeweils deckungsgleich für Deutsch und Englisch. Das belegt nur die vorhandenen Ressourcen.
 
 `ExpressiveAccessibilityTest` wechselt bei konstantem lokalem Betriebsgebiet
 und ausgeschaltetem VRR von Deutsch auf Englisch. Der Test prüft auch den
