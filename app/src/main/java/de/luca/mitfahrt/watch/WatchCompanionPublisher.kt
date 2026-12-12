@@ -44,19 +44,22 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
             WatchEntry("route", it.id, it.name, "${shortName(it.origin.name)} → ${shortName(it.effectiveDestination().name)}")
         } + app.savedStops.state.value.favorites.map { WatchEntry("stop", it.id, shortName(it.name), "Haltestelle") }
 
-        val vrrAllowed = config.vrrEnabled() && settings.current().vrrEnabled()
+        val vrrAllowed = config.vrrEnabled()
+        // Never attach a newly disabled flag to a snapshot computed before the change.
+        if (vrrAllowed != settings.current().vrrEnabled()) return
         if (!vrrAllowed) {
             tile = null
             tileKey = ""
             tileAttempt = Instant.EPOCH
-            if (choices.any { !it.lineId.startsWith("offline:") }) {
+            quickRouteAttempt = Instant.EPOCH
+            if (choices.any { !it.localSchedule }) {
                 choices = emptyList()
                 choicesAt = Instant.EPOCH
             }
         }
 
         // Preload active route departures for 1-tap quick start when idle on the watch.
-        val quickRoute = if (ride == null) {
+        val quickRoute = if (vrrAllowed && ride == null) {
             enabledRoutes.firstOrNull { plan ->
                 CustomizationPolicy.active(plan, now, emptyList(), config, app.dayOverrides.current(), app.schoolCalendar.state.value)
             } ?: enabledRoutes.firstOrNull()
@@ -67,16 +70,16 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
                 runCatching {
                     val loaded = planner.load(listOf(quickRoute), now).departures[quickRoute.id].orEmpty()
                         .filter { !it.cancelled && it.effective.isAfter(now.minusSeconds(30)) }.take(4)
-                    if (settings.current().vrrEnabled() && loaded.isNotEmpty()) {
+                    if (settings.current().vrrEnabled()) {
                         selected = "route/${quickRoute.id}"
                         choices = loaded
                         choicesAt = Instant.now()
                     }
-                }
+                }.onFailure { if (it is CancellationException) throw it }
             }
         }
 
-        val leaveLabel = if (ride != null && !ride.boarded && !ride.departure.cancelled) {
+        val leaveLabel = if ((vrrAllowed || snapshot.independentSchedule) && ride != null && !ride.boarded && !ride.departure.cancelled) {
             val matchedRoute = LeaveCountdown.matchingRoute(ride, allRoutes)
             val stopPoint = ride.stops.getOrNull(ride.boardingIndex)?.point
             val boardingAt = ride.liveBoardingTime(now)?.at ?: ride.boardingTime().at
@@ -91,7 +94,7 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
                 walkSpeedCmPerSec = config.int("walk_speed_cm", 120)
             )?.chipLabel().orEmpty()
         } else ""
-        val hubPlatform = if (ride != null && !ride.boarded && (ride.departure.platformCount > 2 ||
+        val hubPlatform = if ((vrrAllowed || snapshot.independentSchedule) && ride != null && !ride.boarded && (ride.departure.platformCount > 2 ||
                 PlatformHubHelper.isMultiPlatformHub(ride.departure.stopId, ride.departure.stopName))) {
             val dep = ride.departure
             PlatformHubHelper.departurePlatformLabel(dep.platform, dep.stopId, dep.stopName, dep.platformCount).orEmpty()
@@ -125,19 +128,18 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
                 TransitSources.SETTING_VRR_ENABLED to vrrAllowed.toString()
             ) +
             // Identity of the tracked departure, only when VRR is enabled.
-            (if (vrrAllowed) ride?.takeUnless { it.demo }?.let { active -> mapOf("ride_stop_id" to active.departure.stopId,
+            (if (vrrAllowed) ride?.takeUnless { it.demo || it.departure.localSchedule }?.let { active -> mapOf("ride_stop_id" to active.departure.stopId,
                 "ride_line_id" to active.departure.lineId, "ride_trip_code" to active.departure.tripCode,
                 "ride_planned" to active.departure.planned.toString()) } ?: emptyMap() else emptyMap())
         if (vrrAllowed) refreshTile(config, now)
-        if (vrrAllowed && !settings.current().vrrEnabled()) return
+        if (vrrAllowed != settings.current().vrrEnabled()) return
         if (now < lastLibrarySentAt) return
-        val library = WatchLibrary(now, entries, selected,
-            choices.map { departure -> WatchDeparture(departure.key, departure.line, shortName(departure.destination),
-                departure.liveEstimate(now) ?: departure.planned, departure.liveEstimate(now) != null, departure.cancelled) },
+        val board = watchBoard(choices, choicesAt, Instant.now())
+        val library = WatchLibrary(now, entries, selected, board.departures,
             ride?.let { active -> active.stops.mapIndexedNotNull { index, stop ->
                 if (index > active.boardingIndex && !stop.cancelled) WatchTarget(index, shortName(stop.name)) else null
-            } }.orEmpty(), preferences, message, tile, snapshot)
-        val normalizedKey = library.copy(sentAt = Instant.EPOCH, ride = snapshot.copy(sentAt = Instant.EPOCH)).toString()
+            } }.orEmpty(), preferences, message, tile, snapshot, board.choicesAt, board.localChoices).restrictSources()
+        val normalizedKey = library.copy(sentAt = Instant.EPOCH, ride = library.ride?.copy(sentAt = Instant.EPOCH)).toString()
         val changed = normalizedKey != lastLibraryKey
         val heartbeatDue = now.epochSecond - lastLibrarySentAt.epochSecond >= 55
         if (changed || heartbeatDue || forceUrgent) {
@@ -242,8 +244,10 @@ internal class WatchCompanionPublisher(private val app: MitfahrtApplication) {
             app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) { "Mitfahrt am Handy einrichten" }
         val previous = app.store.state.value.ride?.departure?.key.orEmpty()
         require(previous == command.journey) { "Aktuelle Fahrt hat sich geändert" }
-        require(WatchCommandPolicy.startAllowed(command, previous, selected, choicesAt, Instant.now(),
-            choices.filterNot { it.cancelled }.map { it.key }.toSet())) { "Abfahrten bitte erneut auswählen" }
+        val now = Instant.now()
+        val board = watchBoard(choices, choicesAt, now)
+        require(!board.localChoices && WatchCommandPolicy.startAllowed(command, previous, selected,
+            board.choicesAt ?: Instant.EPOCH, now, board.departures.filterNot { it.cancelled }.map { it.id }.toSet())) { "Abfahrten bitte erneut auswählen" }
         val departure = choices.firstOrNull { it.key == command.id && !it.cancelled } ?: error("Abfahrt nicht mehr verfügbar")
         val started = Instant.now()
         var ride = app.vrr.ride(departure).copy(boarded = false, trackingStartedAt = started)

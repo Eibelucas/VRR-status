@@ -7,6 +7,7 @@ import de.luca.mitfahrt.data.forVrrSetting
 import de.luca.mitfahrt.data.vrrEnabled
 import de.luca.mitfahrt.data.RideStore
 import de.luca.mitfahrt.shared.WatchProtocol
+import de.luca.mitfahrt.shared.independentSchedule
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
@@ -114,8 +115,15 @@ class WatchPublisher(context: Context, private val store: RideStore) {
                 connected = Wearable.getNodeClient(contextRef).connectedNodes.await().isNotEmpty(); connectedAt = now
             }
             val currentSettings = settings.current()
-            val tracking = store.state.value.forVrrSetting(currentSettings.vrrEnabled())
+            val enabled = currentSettings.vrrEnabled()
+            val tracking = store.state.value.forVrrSetting(enabled)
             val snapshot = tracking.snapshotForWatch(now, currentSettings)
+            // Opt-out must not wait behind image rendering or the two legacy ride channels.
+            if (!enabled) {
+                runCatching { companion.publish(tracking, currentSettings, snapshot, forceUrgent = urgent) }
+                    .onFailure { if (it is CancellationException) throw it }
+            }
+            if (enabled != settings.current().vrrEnabled()) return@withLock
             val normalizedKey = snapshot.copy(sentAt = Instant.EPOCH).toString()
             val rideChanged = normalizedKey != lastRideKey
             val heartbeatDue = now.epochSecond - lastRideSentAt.epochSecond >= 55
@@ -127,14 +135,19 @@ class WatchPublisher(context: Context, private val store: RideStore) {
                     v2Request.setUrgent()
                 }
                 client.putDataItem(v1Request).await()
+                if (enabled != settings.current().vrrEnabled()) return@withLock
                 client.putDataItem(v2Request).await()
                 lastRideKey = normalizedKey
                 lastRideSentAt = now
             }
             val gpsEnabled = currentSettings.bool("gps_next_stop", true) && currentSettings.string("location_mode") != "off"
-            runCatching { watchFaceMap.publish(tracking, gpsEnabled = gpsEnabled, force = forceMap) }
-                .onFailure { if (it is CancellationException) throw it }
+            val mapState = if (enabled || snapshot.independentSchedule) tracking else TrackingState()
+            if (enabled != settings.current().vrrEnabled()) return@withLock
             runCatching {
+                watchFaceMap.publish(mapState, gpsEnabled = gpsEnabled, now = now, force = forceMap,
+                    stillAllowed = { enabled == settings.current().vrrEnabled() })
+            }.onFailure { if (it is CancellationException) throw it }
+            if (enabled) runCatching {
                 companion.publish(tracking, currentSettings, snapshot, forceUrgent = urgent && (rideChanged || forceMap))
             }.onFailure { if (it is CancellationException) throw it }
         } catch (cancelled: CancellationException) { throw cancelled

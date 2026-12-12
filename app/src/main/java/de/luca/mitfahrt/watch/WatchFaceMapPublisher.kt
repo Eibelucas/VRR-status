@@ -35,7 +35,8 @@ class WatchFaceMapPublisher(
         state: TrackingState,
         gpsEnabled: Boolean,
         now: Instant = Instant.now(),
-        force: Boolean = false
+        force: Boolean = false,
+        stillAllowed: () -> Boolean = { true }
     ) {
         val activeMode = mode(appContext)
         // Cheap pre-render key: skip the expensive bitmap render when nothing visible changed.
@@ -48,6 +49,7 @@ class WatchFaceMapPublisher(
         if (!force && fingerprint == lastFingerprint && elapsed in 0 until MIN_REFRESH_SECONDS) return
 
         val payload = WatchFaceMapProtocol.encode(snapshot)
+        if (!stillAllowed()) return
         client.putDataItem(
             PutDataRequest.create(WatchFaceMapProtocol.PATH)
                 .setData(payload)
