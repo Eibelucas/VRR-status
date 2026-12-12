@@ -96,9 +96,18 @@ private fun PlaceLine(label: String, place: TripPlace?, empty: String, icon: and
         verticalAlignment = Alignment.CenterVertically) {
         Icon(if (place?.isMyLocation == true) Icons.Outlined.MyLocation else icon, null, tint = Soft, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(10.dp))
-        Text(label, color = Soft, fontSize = 13.sp, maxLines = 1, modifier = Modifier.widthIn(min = 44.dp).padding(end = 8.dp))
-        Text(place?.let { localizedPlaceTitle(it) } ?: empty, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = if (place == null) Soft else Paper,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        val title = place?.let { localizedPlaceTitle(it) } ?: empty
+        val titleColor = if (place == null) Soft else Paper
+        if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f) {
+            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                Text(label, color = Soft, fontSize = 13.sp, modifier = Modifier.fillMaxWidth())
+                Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = titleColor)
+            }
+        } else {
+            Text(label, color = Soft, fontSize = 13.sp, modifier = Modifier.widthIn(min = 44.dp).padding(end = 8.dp))
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = titleColor,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        }
     }
 }
 

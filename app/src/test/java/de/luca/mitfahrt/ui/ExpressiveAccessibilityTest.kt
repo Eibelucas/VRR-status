@@ -94,8 +94,9 @@ class ExpressiveAccessibilityTest {
             compose.onNodeWithText("From", useUnmergedTree = true)
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertEquals(1, layouts.single().lineCount)
-            assertFalse(layouts.single().hasVisualOverflow)
             capture("en-150")
+            assertEquals("From".length, layouts.single().getLineEnd(0, visibleEnd = true))
+            assertFalse(layouts.single().hasVisualOverflow)
             source.performClick()
             compose.onNodeWithText("Where does this time come from?").assertIsDisplayed()
             compose.onNodeWithText("Scheduled time", useUnmergedTree = true).assertExists()
