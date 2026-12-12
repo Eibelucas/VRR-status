@@ -33,6 +33,7 @@ class AppIconManagerTest {
             AppIconManager.plan("nope"))
     }
 
+    @Config(sdk = [35, 36])
     @Test fun `apply switches aliases cleanly and reverts to default`() {
         val context = RuntimeEnvironment.getApplication()
         val pkg = context.packageName
@@ -46,7 +47,12 @@ class AppIconManagerTest {
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, state("retro"))
         assertEquals("dark", AppIconManager.currentEnabled(context, "default"))
 
-        AppIconManager.apply(context, "default")
+        for (target in listOf("minimal", "retro", "retro", "default")) {
+            AppIconManager.apply(context, target)
+            assertEquals(listOf(target), AppIconManager.ICONS.filter {
+                state(it) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            })
+        }
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, state("default"))
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, state("dark"))
         assertEquals("default", AppIconManager.currentEnabled(context, "dark"))
