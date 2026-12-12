@@ -7,7 +7,7 @@ import android.content.pm.PackageManager
 /**
  * Selectable launcher icons via `<activity-alias>` components.
  *
- * Invariant: exactly one alias is enabled at any time. [apply] enables the chosen alias and
+ * After a successful switch exactly one alias is enabled. [apply] enables the chosen alias and
  * disables the other three with [PackageManager.DONT_KILL_APP] so the running app is never
  * killed, and the choice is persisted in the `app_icon` setting (independent of the theme).
  * Reverting to `"default"` is always possible from the picker.
@@ -44,18 +44,27 @@ object AppIconManager {
     }
 
     /** Applies [plan] through the package manager; returns the normalised icon that was applied. */
+    @Synchronized
     fun apply(context: Context, icon: String?): String {
         val chosen = normalize(icon)
         val pm = context.packageManager
         val pkg = context.packageName
-        for ((key, enabled) in plan(chosen)) {
+        val changes = plan(chosen).entries.sortedByDescending { it.value }.mapNotNull { (key, enabled) ->
             val component = ComponentName(pkg, "$pkg.${ALIASES.getValue(key)}")
-            pm.setComponentEnabledSetting(
-                component,
-                if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                PackageManager.DONT_KILL_APP
-            )
+            val state = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            if (pm.getComponentEnabledSetting(component) == state) null else component to state
+        }
+        if (changes.isEmpty()) return chosen
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            pm.setComponentEnabledSettings(changes.map { (component, state) ->
+                PackageManager.ComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
+            })
+        } else {
+            // On older launchers enable the new entry before disabling the old one.
+            changes.forEach { (component, state) ->
+                pm.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
+            }
         }
         return chosen
     }

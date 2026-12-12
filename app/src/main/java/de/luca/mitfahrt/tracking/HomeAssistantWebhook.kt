@@ -104,6 +104,7 @@ class HomeAssistantWebhook(
 
         private fun postJson(target: String, body: ByteArray) {
             val connection = (URL(target).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
                 requestMethod = "POST"
                 connectTimeout = 5_000
                 readTimeout = 5_000
@@ -112,7 +113,7 @@ class HomeAssistantWebhook(
             }
             try {
                 OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(String(body, Charsets.UTF_8)) }
-                connection.responseCode // consume status; fire-and-forget
+                check(connection.responseCode in 200..299)
             } finally {
                 connection.disconnect()
             }

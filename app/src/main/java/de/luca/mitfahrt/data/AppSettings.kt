@@ -415,7 +415,7 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
     fun exportSettings(includePersonal: Boolean = false): String {
         val old = read()
         // Legacy credential keys are always stripped, even if an older install still carries them.
-        val credentialKeys = setOf("vrs_requestor_ref", "vrs_trias_endpoint")
+        val credentialKeys = privateIntegrationKeys + setOf("vrs_requestor_ref", "vrs_trias_endpoint")
         val excluded = credentialKeys + if (includePersonal) emptySet() else setOf(
             "report_name", "report_class", "report_note", "ha_webhook_url", "analytics_endpoint"
         )
@@ -424,8 +424,8 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
     }
     @Synchronized fun importSettings(value: String): Boolean = runCatching {
         val parsed = AppSettingsCodec.decode(value, clock())
-        val base = AppSettingsCodec.base(value)
-        persist(base, parsed.profiles, "base", emptyList(), parsed.advanced)
+        val base = (AppSettingsCodec.base(value) - privateIntegrationKeys) + rawBase().filterKeys { it in privateIntegrationKeys }
+        persist(base, parsed.profiles.map { it.copy(values = it.values - privateIntegrationKeys) }, "base", emptyList(), parsed.advanced)
         true
     }.getOrDefault(false)
     private fun raw(): String = runCatching { prefs.getString("state", null) }.getOrNull() ?: "{\"version\":1}"
@@ -455,7 +455,10 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
         }
         prefs.edit().putString("state", AppSettingsCodec.encode(values, emptyList(), "base", emptyList(), false)).apply()
     }
-    companion object { const val PREFERENCES = "app_customization" }
+    companion object {
+        const val PREFERENCES = "app_customization"
+        private val privateIntegrationKeys = setOf("ha_webhook_url", "analytics_endpoint", "ha_webhook_enabled", "analytics_opt_in")
+    }
 }
 
 /** True when VRR EFA requests and cached VRR display data are allowed. */

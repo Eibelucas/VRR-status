@@ -132,4 +132,19 @@ class AppSettingsStoreTest {
         assertEquals(listOf(plan), RoutePlansStore(app).current().routes)
         assertEquals("keep", app.getSharedPreferences("ride_history", Context.MODE_PRIVATE).getString("private", null))
     }
+
+    @Test fun backupDoesNotCarryConsentOrWebhookCredentials() {
+        val store = AppSettingsStore(app)
+        store.set("ha_webhook_url", "https://server.invalid/private")
+        store.set("ha_webhook_enabled", "true")
+        val backup = store.exportSettings(true)
+        assertFalse(backup.contains("private"))
+        assertFalse(backup.contains("ha_webhook_enabled"))
+        val crafted = AppSettingsCodec.encode(mapOf("analytics_opt_in" to "true",
+            "ha_webhook_url" to "https://other.invalid"), emptyList(), "base", emptyList(), false)
+        assertTrue(store.importSettings(crafted))
+        assertFalse(store.current().bool("analytics_opt_in"))
+        assertEquals("https://server.invalid/private", store.current().string("ha_webhook_url"))
+        store.close()
+    }
 }

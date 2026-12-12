@@ -15,6 +15,13 @@ class OptInAnalyticsTest {
         }
     }
 
+    @Test fun revokeDuringConsentCheckCannotRepopulateQueue() {
+        lateinit var analytics: OptInAnalytics
+        analytics = OptInAnalytics(enabled = { analytics.revoke(); true })
+        assertFalse(analytics.recordParityMatch(true))
+        assertEquals(0, analytics.pendingCount())
+    }
+
     @Test fun `before opt-in zero events zero writes zero network calls`() {
         val transport = CountingTransport()
         val analytics = OptInAnalytics(enabled = { false }, endpoint = { "https://example.invalid/collect" }, transport = transport.send)

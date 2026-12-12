@@ -32,14 +32,17 @@ class OptInAnalytics(
     var revoked: Boolean = false
         private set
 
-    fun isOptedIn(): Boolean = !revoked && enabled()
+    fun isOptedIn(): Boolean = !revoked && enabled() && !revoked
 
     /** Records one coarse counter increment. Returns false (and stores nothing) when rejected. */
     fun record(counter: String, value: String): Boolean {
         if (!isOptedIn()) return false
         if (!isAllowed(counter, value)) return false
         val key = "$counter=$value"
-        synchronized(lock) { queue[key] = (queue[key] ?: 0) + 1 }
+        synchronized(lock) {
+            if (revoked) return false
+            queue[key] = (queue[key] ?: 0) + 1
+        }
         return true
     }
 
@@ -59,20 +62,21 @@ class OptInAnalytics(
         if (!isOptedIn()) return 0
         val url = endpoint().trim()
         if (!isValidEndpoint(url)) return 0
-        val snapshot: Map<String, Int>
-        synchronized(lock) {
-            if (queue.isEmpty()) return 0
-            snapshot = queue.toMap()
+        return synchronized(lock) {
+            if (!isOptedIn() || queue.isEmpty()) return 0
+            val snapshot = queue.toMap()
             queue.clear()
+            transport(url, snapshot)
+            snapshot.values.sum()
         }
-        transport(url, snapshot)
-        return snapshot.values.sum()
     }
 
     /** Immediately wipes all queued counters and guarantees zero future network connections. */
     fun revoke() {
-        revoked = true
-        synchronized(lock) { queue.clear() }
+        synchronized(lock) {
+            revoked = true
+            queue.clear()
+        }
     }
 
     companion object {
