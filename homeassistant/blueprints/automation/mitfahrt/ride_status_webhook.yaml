@@ -3,9 +3,9 @@ blueprint:
   description: >
     Nimmt optional freigegebene Fahrtstatus-Ereignisse der Mitfahrt-App über
     einen lokalen Home-Assistant-Webhook entgegen: ride_started,
-    exit_approaching und ride_ended. Die App sendet dabei nur den Ereignisnamen
-    und optional Linie/Haltestelle – keine Standortverläufe, keine
-    Hintergrundortung. Der Webhook ist auf das lokale Netzwerk beschränkt und
+    exit_approaching und ride_ended. Die App sendet Ereignis, Linienbezeichnung,
+    Zeitstempel und Schemaversion. Sie überträgt weder Haltestellen noch
+    Koordinaten. Der Webhook ist auf das lokale Netzwerk beschränkt und
     muss geheim gehalten werden. Optionale Ziele: Benachrichtigung, TTS und
     Kiosk-Hinweis.
   domain: automation
@@ -60,9 +60,11 @@ trigger:
     local_only: true
 
 variables:
-  ride_event: "{{ trigger.json.event | default('') }}"
-  ride_line: "{{ trigger.json.line | default('') }}"
-  ride_stop: "{{ trigger.json.stop | default('') }}"
+  ride_event: "{{ trigger.json.event | default('') if trigger.json is mapping else '' }}"
+  ride_line: "{{ trigger.json.line | default('') if trigger.json is mapping else '' }}"
+  ride_stop: "{{ trigger.json.stop | default('') if trigger.json is mapping else '' }}"
+  notify_enabled: !input notify_enabled
+  tts_enabled: !input tts_enabled
   notify_service: !input notify_service
   tts_service: !input tts_service
   media_player: !input media_player
@@ -71,7 +73,7 @@ variables:
     {% if ride_event == 'ride_started' %}
     Fahrt gestartet{% if ride_line %}: Linie {{ ride_line }}{% endif %}.
     {% elif ride_event == 'exit_approaching' %}
-    Ausstieg nähert sich{% if ride_stop %}: {{ ride_stop }}{% endif %}.
+    Ausstieg nähert sich{% if ride_stop %} bei {{ ride_stop }}{% elif ride_line %} auf Linie {{ ride_line }}{% endif %}.
     {% elif ride_event == 'ride_ended' %}
     Fahrt beendet{% if ride_line %}: Linie {{ ride_line }}{% endif %}.
     {% else %}

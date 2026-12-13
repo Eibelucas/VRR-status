@@ -34,6 +34,7 @@ blueprint:
           domain: binary_sensor
     delay_threshold_minutes:
       name: Mindestverspätung in Minuten
+      description: Filter für neu gemeldete Verspätungen. Die Integration meldet ab fünf Minuten.
       default: 5
       selector:
         number:
@@ -83,20 +84,19 @@ max: 10
 trigger:
   - platform: state
     entity_id: !input cancelled_sensor
-    to: "on"
+    attribute: cancellations
     id: cancelled
   - platform: state
     entity_id: !input delayed_sensor
-    to: "on"
+    attribute: delays
     id: delayed
   - platform: state
     entity_id: !input platform_changed_sensor
-    to: "on"
+    attribute: platform_changes
     id: platform_changed
 
 variables:
   status_entity: !input status_sensor
-  delayed_entity: !input delayed_sensor
   delay_threshold_minutes: !input delay_threshold_minutes
   notify_enabled: !input notify_enabled
   notify_service: !input notify_service
@@ -107,30 +107,26 @@ variables:
   is_fresh: >-
     {% set age = state_attr(status_entity, 'data_age_seconds') | int(99999) %}
     {% set status = states(status_entity) %}
-    {{ age <= 120 and status in ['Live', 'Fahrplan'] }}
+    {{ 0 <= age <= 120 and status in ['Live', 'Fahrplan'] }}
   event_title: >-
     {{ {'cancelled': 'Ausfall', 'delayed': 'Verspätung',
         'platform_changed': 'Steigwechsel'}.get(trigger.id, 'Störung') }}
   event_message: >-
-    {% set attribute_names = {'cancelled': 'cancellations',
-                              'delayed': 'delays',
-                              'platform_changed': 'platform_changes'} %}
-    {% set events = state_attr(trigger.entity_id,
-                               attribute_names.get(trigger.id, '')) or [] %}
-    {{ events[0].message if events and events[0].message is defined
-       else 'Neue Störung an der Haltestelle. Bitte Abfahrtsboard prüfen.' }}
+    {% set events = trigger.to_state.attributes.get(trigger.attribute, [])
+                    if trigger.to_state is not none else [] %}
+    {% if trigger.id == 'delayed' %}
+      {% set events = events | selectattr('delay_minutes', 'number')
+                             | selectattr('delay_minutes', 'ge', delay_threshold_minutes | int(5)) %}
+    {% endif %}
+    {{ events | map(attribute='message') | select('string') | map('trim') | select | join(' ') }}
 
 condition:
   - condition: template
-    value_template: "{{ trigger.to_state.state == 'on' }}"
+    value_template: "{{ trigger.to_state is not none and trigger.to_state.state == 'on' }}"
   - condition: template
     value_template: "{{ is_fresh }}"
   - condition: template
-    value_template: >-
-      {{ trigger.id != 'delayed'
-         or (state_attr(delayed_entity, 'delays') or [])
-            | selectattr('delay_minutes', 'ge', delay_threshold_minutes | int(5))
-            | list | count > 0 }}
+    value_template: "{{ event_message | trim != '' }}"
 
 action:
   - choose:
@@ -141,7 +137,7 @@ action:
           - service: "{{ notify_service }}"
             data:
               title: "Mitfahrt: {{ event_title }}"
-              message: "{{ event_message }}"
+              message: "{{ event_message | trim }}"
   - choose:
       - conditions:
           - condition: template
@@ -152,7 +148,7 @@ action:
           - service: "{{ tts_service }}"
             data:
               entity_id: "{{ media_player }}"
-              message: "{{ event_message }}"
+              message: "{{ event_message | trim }}"
   - choose:
       - conditions:
           - condition: template
@@ -164,4 +160,6 @@ action:
             target:
               entity_id: "{{ kiosk_notice_entity }}"
             data:
-              value: "{{ event_title }}: {{ event_message }}"
+              value: >-
+                {% set limit = state_attr(kiosk_notice_entity, 'max') | int(100) %}
+                {{ (event_title ~ ': ' ~ (event_message | trim))[:limit] }}
