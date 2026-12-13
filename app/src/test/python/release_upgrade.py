@@ -288,15 +288,26 @@ class Device:
                 break
         else:
             raise RuntimeError("The Android document picker did not open")
-        if not point(self.ui, name):
+        # Android also exposes "Preview the file <name>.zip" as a larger, separate
+        # accessibility target. Only the exact document title returns a URI.
+        title = r"^" + re.escape(name) + r"(?:\.zip)?$"
+        if not point(self.ui, title):
             if not point(self.ui, "(?i)^downloads$"):
                 self.tap("(?i)show roots|open navigation drawer|show navigation drawer|show storage|speicherorte")
             self.tap("(?i)^downloads$")
-        self.tap(re.escape(name), attempts=4)
+        self.tap(title, attempts=4)
         # Some system picker versions first select the document and expose a separate Open button.
-        self.window()
-        if point(self.ui, "(?i)^(open|select|öffnen)$") and point(self.ui, name):
-            self.tap("(?i)^(open|select|öffnen)$")
+        confirm = "(?i)^(open|select|öffnen)$"
+        confirmed = False
+        for _ in range(5):
+            ui = self.window()
+            if any(n.get("package") == PKG for n in ui.iter("node")):
+                return
+            if not confirmed and point(ui, confirm) and point(ui, title):
+                self.tap(confirm)
+                confirmed = True
+            time.sleep(0.4)
+        raise RuntimeError("The Android document picker did not return to the app")
 
     def wait_for_feed(self, agency):
         for _ in range(45):
@@ -305,7 +316,8 @@ class Device:
                 if feed["agencyName"] == agency and feed["tripCount"] == 48:
                     return feed
             time.sleep(0.4)
-        raise RuntimeError("Timetable not activated: " + agency)
+        visible = [s[:100] for s, _ in labels(self.window())]
+        raise RuntimeError(f"Timetable not activated: {agency}, visible: {visible[:22]}")
 
     def icons(self):
         self.tap("^Settings$")

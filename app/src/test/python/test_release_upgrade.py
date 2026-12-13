@@ -50,6 +50,25 @@ class UpgradeTest(unittest.TestCase):
                 self.assertEqual(96, len(rows("stop_times.txt")))
                 self.assertEqual("Musterstadt", rows("agency.txt")[0]["agency_name"])
 
+    def test_selects_filename_instead_of_larger_document_preview_button(self):
+        picker = ET.fromstring(
+            '<hierarchy><node package="com.android.documentsui" text="MusterAlt.zip" '
+            'bounds="[144,390][334,433]"/><node content-desc="Preview the file MusterAlt.zip" '
+            'bounds="[756,360][900,504]"/></hierarchy>')
+        app = ET.fromstring('<hierarchy><node package="de.luca.mitfahrt"/></hierarchy>')
+        target = Device("emulator-5554")
+        def window():
+            target.ui = next(screens)
+            return target.ui
+        with mock.patch("time.sleep"), mock.patch.object(target, "shell") as shell, \
+                mock.patch.object(target, "window", side_effect=window):
+            screens = iter([picker, picker, app])
+            target.choose_document("MusterAlt")
+            shell.assert_called_once_with("input", "tap", "239", "411")
+            screens = iter([picker] * 7)
+            with self.assertRaisesRegex(RuntimeError, "did not return"):
+                target.choose_document("MusterAlt")
+
     def test_launcher_query_requires_exclusive_alias(self):
         target = Device("emulator-5554")
         output = "de.luca.mitfahrt/.MainActivityDefault\nde.luca.mitfahrt/de.luca.mitfahrt.MainActivityDark"
