@@ -488,4 +488,53 @@ class ExpressiveAccessibilityTest {
         compose.onNodeWithText("Phone GPS", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("Close").performClick()
     }
+
+    @Config(qualifiers = "de-w320dp-h760dp-xhdpi")
+    @Test fun activeTripBarAndBoardingCorrectionsStayAccessibleAtLargeType() {
+        val store = AppSettingsStore(compose.activity)
+        store.set("font_scale", "150")
+        store.set("app_language", "en")
+        store.set("reduce_motion", "true")
+        store.close()
+        val departure = Departure("route", "F10", "Nordplatz", "a", "Westplatz", "trip", now.plusSeconds(60),
+            now.plusSeconds(180), "", observedAt = now)
+        val trip = Ride(departure, listOf(RideStop("a", "Westplatz", null, null, departure.planned),
+            RideStop("b", "Nordplatz", null, now.plusSeconds(600), null)), 0, now, boarded = false)
+        val aboard = androidx.compose.runtime.mutableStateOf(false)
+        val off = androidx.compose.runtime.mutableStateOf(false)
+        var opened = false
+        var ended = false
+        compose.setContent {
+            MitfahrtTheme {
+                val ride = trip.copy(boarded = aboard.value).forVrrSetting(!off.value)
+                val state = TrackingState(ride, running = true)
+                val policy = if (off.value) SourcePolicy(disabledSources = setOf(TransitSources.VRR_EFA_ID)) else SourcePolicy()
+                Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ActiveRideBar(ride, state, now, null, policy) { opened = true }
+                    BoardingControls(ride, BoardingState(phase = BoardingPhase.ENDED), true,
+                        { aboard.value = true }, {}, { aboard.value = false }, { ended = true })
+                    TimelineStop(ride.terminal, ride, !off.value, true, false, true, false)
+                    androidx.compose.material3.Text(sourceText(ride, now, state, policy))
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Open active trip · Line F10 · Nordplatz · Departs in 3 min")
+            .assertHeightIsAtLeast(48.dp).performClick()
+        assertTrue(opened)
+        compose.onNodeWithText("On board").performClick()
+        compose.onNodeWithText("Did you get off?").assertIsDisplayed()
+        compose.onNodeWithText("Still on board").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(275.dp)
+        compose.onNodeWithText("End trip").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(275.dp)
+        compose.onNodeWithText("About 12 min").assertIsDisplayed()
+        compose.onNodeWithText("to Nordplatz", substring = true).assertDoesNotExist()
+        capture("boarding-150")
+        compose.onNodeWithText("Still on board").performClick()
+        compose.onNodeWithText("On board").performClick()
+        compose.runOnIdle { off.value = true }
+        compose.onNodeWithText(clockTime(trip.terminal.planned)).assertDoesNotExist()
+        compose.onNodeWithText("VRR off · No VRR data").assertExists()
+        compose.onNodeWithText("End trip").performClick()
+        assertTrue(ended)
+    }
 }
