@@ -1,5 +1,6 @@
 """Offline checks for the test-only published release upgrade driver."""
 import csv
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import tempfile
@@ -8,8 +9,8 @@ from unittest import mock
 import xml.etree.ElementTree as ET
 import zipfile
 
-from release_upgrade import (Device, check_scheduled_time, fetch, point, preferences, timetable,
-                             uid_bytes, verify_local_interval)
+from release_upgrade import (Device, cached_departure, check_scheduled_time, fetch, point,
+                             preferences, timetable, uid_bytes, verify_local_interval)
 
 
 class UpgradeTest(unittest.TestCase):
@@ -69,6 +70,17 @@ class UpgradeTest(unittest.TestCase):
             screens = iter([picker] * 7)
             with self.assertRaisesRegex(RuntimeError, "did not return"):
                 target.choose_document("MusterAlt")
+
+    def test_cache_control_uses_the_service_day_in_berlin_even_across_midnight(self):
+        for stamp, day in [("2026-12-10T22:32:00", "2026-12-10"), ("2026-12-10T22:55:00", "2026-12-11"),
+                           ("2026-06-10T21:55:00", "2026-06-11")]:
+            now = datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc)
+            name, board = cached_departure(now)
+            self.assertEqual(f"qa1_{day}.json", name)
+            self.assertNotIn("fromVrr", board)
+            departure = board["departures"][0]
+            self.assertEqual("F21", departure["line"])
+            self.assertEqual(18 * 60, (datetime.fromisoformat(departure["time"]) - now).total_seconds())
 
     def test_launcher_query_requires_exclusive_alias(self):
         target = Device("emulator-5554")

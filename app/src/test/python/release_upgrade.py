@@ -12,6 +12,7 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
+from zoneinfo import ZoneInfo
 
 PKG = "de.luca.mitfahrt"
 DATA = f"/data/user/0/{PKG}"
@@ -65,6 +66,24 @@ def timetable(path, agency):
             out.writestr(name, value + "\n")
 
 
+def cached_departure(now):
+    """The same saved board must work locally and be hidden when marked as VRR."""
+    departure = now + timedelta(minutes=18)
+    day = departure.astimezone(ZoneInfo("Europe/Berlin")).date()
+    return f"qa1_{day}.json", {
+        "savedAt": (now - timedelta(hours=1)).isoformat(),
+        "reachedEnd": True,
+        "departures": [{"line": "F21", "direction": "Musterpark",
+                        "time": departure.isoformat(), "platform": "7"}],
+    }
+
+
+def preference_xml(state):
+    root = ET.Element("map")
+    ET.SubElement(root, "string", name="state").text = json.dumps(state)
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
 def preferences():
     origin = {"id": "qa1", "name": "Nordplatz"}
     target = {"id": "qa2", "name": "Suedplatz"}
@@ -83,9 +102,7 @@ def preferences():
     }
     files = {"first_time_setup": b'<map><boolean name="completed" value="true"/></map>'}
     for name, state in states.items():
-        root = ET.Element("map")
-        ET.SubElement(root, "string", name="state").text = json.dumps(state)
-        files[name] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        files[name] = preference_xml(state)
     return files
 
 
@@ -213,19 +230,24 @@ class Device:
             require(self.uid == uid, "Upgrade changed the package UID")
         self.uid = uid
 
-    def seed(self, folder):
+    def write_fixtures(self, folder, subdir, files):
+        require(self.uid and subdir in ("shared_prefs", "files/offline_boards"), "Wrong fixture location")
         self.shell("am", "force-stop", PKG)
-        directory = DATA + "/shared_prefs"
+        directory = f"{DATA}/{subdir}"
         self.shell("mkdir", "-p", directory)
         self.shell("chown", self.uid + ":" + self.uid, directory)
-        for key, data in preferences().items():
-            file = folder / (key + ".xml")
+        for key, data in files.items():
+            require(re.fullmatch(r"[a-z0-9_-]+\.(?:xml|json)", key), "Invalid fixture filename")
+            file = folder / key
             file.write_bytes(data)
             name = directory + "/" + file.name
             self.adb("push", str(file), name)
             self.shell("chown", self.uid + ":" + self.uid, name)
             self.shell("chmod", "600", name)
         self.shell("restorecon", "-R", directory)
+
+    def seed(self, folder):
+        self.write_fixtures(folder, "shared_prefs", {name + ".xml": data for name, data in preferences().items()})
 
     def state(self, name):
         xml = self.shell("cat", f"{DATA}/shared_prefs/{name}.xml")
@@ -412,6 +434,39 @@ class Device:
         self.shell("dumpsys", "netstats", "--poll")
         return uid_bytes(self.shell("dumpsys", "netstats", "detail"), self.uid)
 
+    def test_vrr_cache(self, folder):
+        # The local-only profile has no VRR adapter. Exercise the same APK also in
+        # a VRR-capable region, without ever enabling the external provider.
+        original = self.state("app_customization")
+        require(original["values"]["source_vrr_enabled"] == "false", "VRR must stay off")
+        regional = dict(original, values=dict(original["values"], region_profile_id="de-mg"))
+        self.write_fixtures(folder, "shared_prefs", {"app_customization.xml": preference_xml(regional)})
+        name, board = cached_departure(datetime.now(timezone.utc).replace(microsecond=0))
+        for marker in (False, True, None):
+            data = board if marker is None else dict(board, fromVrr=marker)
+            self.write_fixtures(folder, "files/offline_boards", {name: json.dumps(data).encode()})
+            self.cold_start("MainActivityDefault")
+            self.find(r"^VRR is off\. Only enabled local timetables", attempts=3)
+            self.tap("^Nordplatz$", scroll=3)
+            if marker is False:
+                self.find("^F21$", scroll=5, attempts=3)
+                self.find("^Musterpark$", scroll=2)
+                self.mark("08-cache-local")
+            else:
+                disabled = r"^VRR is off\. No local timetable is available\."
+                self.find(disabled, scroll=4, attempts=3)
+                self.tap("^Try again$", scroll=2)
+                self.find(disabled, attempts=4)
+                require(not point(self.ui, "F21|Musterpark"), "An excluded cached departure was shown")
+                self.mark("09-cache-vrr" if marker else "legacy-cache-hidden", capture=marker is True)
+            current = self.state("app_customization")["values"]
+            require(current["source_vrr_enabled"] == "false" and current["region_profile_id"] == "de-mg",
+                    "Expected the regional profile with its VRR source disabled")
+            # Verify that the input was retained, so absence cannot be due to a purged cache.
+            require(json.loads(self.shell("cat", f"{DATA}/files/offline_boards/{name}")) == data,
+                    "Cached fixture changed")
+        self.write_fixtures(folder, "shared_prefs", {"app_customization.xml": preference_xml(original)})
+
     def network_control(self):
         # Use the original release APK. Android counts the same UID before
         # and after a deliberately separate, read-only request to GitHub.
@@ -434,7 +489,7 @@ class Device:
         self.tap("^Check for updates$")
         # A newer version might be published later. Never download or install it.
         self.find(r"^You are up to date\.$|^Version \d+\.\d+\.\d+ is available\.$", attempts=12)
-        self.mark("08-update-check")
+        self.mark("10-update-check")
         after = None
         for _ in range(6):
             after = self.accounting()
@@ -484,6 +539,8 @@ class Device:
         self.put_document(folder, "MusterNeu", "Musterstadt Neu")
         self.test_preview()
         self.test_time()
+        self.test_vrr_cache(folder)
+        require(self.metadata()["agencyName"] == "Musterstadt Neu", "Regional test replaced the GTFS feed")
         require(self.state("app_customization")["values"]["source_vrr_enabled"] == "false",
                 "VRR was re-enabled")
         require(PKG not in self.adb("logcat", "-b", "crash", "-d"), "Application crashed")
