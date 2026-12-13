@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import de.luca.mitfahrt.R
 import de.luca.mitfahrt.data.gtfs.GtfsImportPreview
 import de.luca.mitfahrt.data.gtfs.GtfsFeedMetadata
@@ -38,6 +39,7 @@ import de.luca.mitfahrt.RideViewModel
 import de.luca.mitfahrt.data.gtfs.GtfsModeStatus
 import de.luca.mitfahrt.data.regionProfile
 import de.luca.mitfahrt.shared.transit.BuiltInRegionProfiles
+import de.luca.mitfahrt.shared.transit.RegionProfile
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 
@@ -89,7 +91,7 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
 
         AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.gtfs_mode, activeProfile.displayName), fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.gtfs_mode, activeProfile.uiName()), fontWeight = FontWeight.SemiBold)
                 val statusText = when (modeStatus) {
                     GtfsModeStatus.ONLINE_WITHOUT_IMPORT -> stringResource(R.string.gtfs_no_import)
                     GtfsModeStatus.STORED_IN_OTHER_MODE -> stringResource(R.string.gtfs_inactive)
@@ -132,7 +134,7 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
             val notYetValid = feed.isNotYetValid(now)
             AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(feed.sourceDisplayName, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text(feed.uiName(), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                     Text(stringResource(R.string.gtfs_file, feed.fileName), color = Soft, fontSize = 13.sp)
                     if (feed.feedVersion.isNotBlank()) {
                         Text(stringResource(R.string.gtfs_version, feed.feedVersion), color = Soft, fontSize = 13.sp)
@@ -276,6 +278,41 @@ internal fun GtfsPreviewCard(
             }
             OutlinedButton(onClick = onCancel, enabled = !busy, shape = ControlShape, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.gtfs_cancel))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RegionProfile.uiName(): String = when (id) {
+    BuiltInRegionProfiles.LOCAL_ONLY.id -> stringResource(R.string.search_local)
+    BuiltInRegionProfiles.KOELN.id -> stringResource(R.string.search_area_offline, cityLabel)
+    else -> displayName
+}
+
+@Composable
+internal fun GtfsFeedMetadata.uiName(): String {
+    val label = publisherName.ifBlank { agencyName }.trim()
+    return if (label.isEmpty()) stringResource(R.string.search_gtfs_plain)
+        else stringResource(R.string.search_gtfs_name, label)
+}
+
+@Composable
+internal fun LocalTimetableSummary(feed: GtfsFeedMetadata?, now: Instant, onManage: () -> Unit) {
+    val expired = feed?.isExpired(now) == true
+    AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(feed?.uiName() ?: stringResource(R.string.search_local), fontWeight = FontWeight.SemiBold)
+            val date = gtfsScreenDateFormatter
+            Text(when {
+                feed == null -> stringResource(R.string.search_missing)
+                expired -> stringResource(R.string.search_expired, date.format(feed.validTo))
+                feed.isNotYetValid(now) -> stringResource(R.string.gtfs_future_date, date.format(feed.validFrom))
+                else -> pluralStringResource(R.plurals.search_feed_stops, feed.stopCount, feed.stopCount,
+                    date.format(feed.validFrom), date.format(feed.validTo))
+            }, color = if (expired) Amber else Soft, fontSize = 13.sp, lineHeight = 18.sp)
+            OutlinedButton(onClick = onManage, shape = ControlShape, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(stringResource(if (feed == null) R.string.search_import else R.string.search_manage))
             }
         }
     }

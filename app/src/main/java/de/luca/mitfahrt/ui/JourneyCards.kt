@@ -143,6 +143,6 @@ fun AlternativesCard(ride: Ride, state: AlternativesState, now: Instant, onRefre
 @Composable
 fun WalkingHint(stop: Stop, departure: Departure, now: Instant) {
     val reachability = JourneyOptions.reachability(stop, departure, now, TripSettings.walkingSpeed(LocalAppSettings.current))
-    if (reachability.walking != null && !departure.cancelled) Text(reachability.label,
+    if (reachability.walking != null && !departure.cancelled) Text(reachability.displayText(),
         color = if (reachability.isPossible) Lime else Amber, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
 }

@@ -22,6 +22,7 @@ import de.luca.mitfahrt.PlannerForm
 import de.luca.mitfahrt.R
 import de.luca.mitfahrt.data.*
 import de.luca.mitfahrt.data.gtfs.LocalGtfsStore
+import de.luca.mitfahrt.data.gtfs.GtfsFeedMetadata
 import de.luca.mitfahrt.shared.transit.*
 import de.luca.mitfahrt.widgets.WidgetPresenter
 import de.luca.mitfahrt.widgets.WidgetSnapshot
@@ -536,5 +537,80 @@ class ExpressiveAccessibilityTest {
         compose.onNodeWithText("VRR off · No VRR data").assertExists()
         compose.onNodeWithText("End trip").performClick()
         assertTrue(ended)
+    }
+
+    @Config(qualifiers = "de-w320dp-h760dp-xhdpi")
+    @Test fun nearbyControlsUseCurrentPermissionsEvenWithPreviouslyLoadedRows() {
+        val store = AppSettingsStore(compose.activity)
+        store.set("font_scale", "150")
+        store.set("app_language", "en")
+        store.set("reduce_motion", "true")
+        store.close()
+        val stop = Stop("a", "Westplatz", distance = 90)
+        val trip = Departure("route", "F10", "Nordplatz", stop.id, stop.name, "trip", now.plusSeconds(180), null, "")
+        val home = HomeState(status = NearbyStatus.READY, stops = listOf(stop), departures = listOf(trip),
+            updatedAt = now, approximate = true)
+        val prefs = androidx.compose.runtime.mutableStateOf(AppSettings())
+        var favourite = false
+        var opened = false
+        compose.setContent {
+            MitfahrtTheme {
+                Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    NearbyOverview(home, now, prefs.value, SavedStopsState(), null, false,
+                        {}, {}, { _, _ -> }, { opened = true }, { favourite = true }, {})
+                }
+            }
+        }
+        compose.onNodeWithText("Nearby stops").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        compose.onNodeWithText("Radius: 500 m").assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("on foot", substring = true).assertExists()
+        capture("nearby-150")
+        compose.onNodeWithContentDescription("Save Westplatz as a favourite").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("Westplatz").performClick()
+        assertTrue(opened && favourite)
+        compose.runOnIdle { prefs.value = AppSettings(mapOf("location_mode" to "off")) }
+        compose.onNodeWithText("Location is disabled in Mitfahrt").assertExists()
+        compose.onNodeWithText("Westplatz").assertDoesNotExist()
+        compose.runOnIdle { prefs.value = AppSettings(mapOf(TransitSources.SETTING_VRR_ENABLED to "false")) }
+        compose.onNodeWithText("Nearby stops").assertDoesNotExist()
+        compose.onNodeWithText("NEW departures from VRR", substring = true).assertDoesNotExist()
+    }
+
+    @Config(sdk = [35], qualifiers = "de-w320dp-h760dp-xhdpi")
+    @Test fun localSearchSeparatesFutureCurrentAndExpiredFeedsAcrossLanguages() {
+        val store = AppSettingsStore(compose.activity)
+        try {
+            store.set("font_scale", "150")
+            store.set("app_language", "en")
+            store.set(TransitSources.SETTING_REGION_ID, BuiltInRegionProfiles.LOCAL_ONLY.id)
+            store.set(TransitSources.SETTING_VRR_ENABLED, "false")
+            val date = java.time.LocalDate.of(2026, 12, 10)
+            val feed = GtfsFeedMetadata("id", "sample.zip", "Musterstadt", "", "", "Europe/Berlin",
+                date, date, "", now, 1, 1, 1, 1)
+            var managed = false
+            val clock = androidx.compose.runtime.mutableStateOf(now.minusSeconds(86400))
+            compose.setContent {
+                MitfahrtTheme {
+                    Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(12.dp)) {
+                        androidx.compose.material3.Text(LocalAppSettings.current.regionProfile().uiName())
+                        LocalTimetableSummary(feed, clock.value) { managed = true }
+                    }
+                }
+            }
+            compose.onNodeWithText("Local timetable only").assertExists()
+            compose.onNodeWithText("Local GTFS · Musterstadt").assertIsDisplayed()
+            compose.onNodeWithText("Departures start on 10.12.2026.").assertIsDisplayed()
+            compose.runOnIdle { clock.value = now }
+            compose.onNodeWithText("1 stop ·", substring = true).assertExists()
+            compose.onNodeWithText("Manage GTFS timetable").assertHeightIsAtLeast(48.dp).performClick()
+            assertTrue(managed)
+            compose.runOnIdle { clock.value = feed.validUntilInstant.plusSeconds(1) }
+            compose.onNodeWithText("Expired on 10.12.2026.", substring = true).assertExists()
+            compose.runOnIdle { store.set("app_language", "de") }
+            compose.onNodeWithText("Nur lokaler Fahrplan").assertExists()
+            compose.onNodeWithText("Abgelaufen", substring = true).assertExists()
+            assertFalse(store.current().vrrEnabled())
+            assertEquals(BuiltInRegionProfiles.LOCAL_ONLY.id, store.current().regionProfile().id)
+        } finally { store.close() }
     }
 }

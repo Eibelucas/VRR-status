@@ -163,10 +163,10 @@ fun MitfahrtApp(
         val previous = savedStops.favorites.indexOfFirst { stopKey(it.id) == stopKey(stop.id) }
         val pinned = vm.toggleFavorite(stop)
         scope.launch {
-            if (previous < 0 && !pinned) snackbar.showSnackbar("Du kannst bis zu 12 Haltestellen merken.")
+            if (previous < 0 && !pinned) snackbar.showSnackbar(appResources.getString(R.string.search_limit, SavedStops.MAX_FAVORITES))
             else {
-                val result = snackbar.showSnackbar(if (pinned) "Haltestelle gemerkt" else "Favorit entfernt",
-                    actionLabel = if (previous >= 0) "Rückgängig" else null, withDismissAction = previous >= 0,
+                val result = snackbar.showSnackbar(if (pinned) appResources.getString(R.string.search_saved) else appResources.getString(R.string.search_removed),
+                    actionLabel = if (previous >= 0) appResources.getString(R.string.search_undo) else null, withDismissAction = previous >= 0,
                     duration = if (previous >= 0) SnackbarDuration.Long else SnackbarDuration.Short)
                 if (result == SnackbarResult.ActionPerformed) vm.restoreFavorite(stop, previous)
             }
@@ -177,7 +177,7 @@ fun MitfahrtApp(
         if (removed.isEmpty()) return
         historyUndoJob?.cancel()
         historyUndoJob = scope.launch {
-            if (snackbar.showSnackbar("Strecke aus Verlauf entfernt", actionLabel = "Rückgängig", withDismissAction = true,
+            if (snackbar.showSnackbar(appResources.getString(R.string.search_history), actionLabel = appResources.getString(R.string.search_undo), withDismissAction = true,
                     duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) vm.restoreRoutes(removed)
         }
     }
@@ -189,18 +189,18 @@ fun MitfahrtApp(
     fun forgetLastRide(ride: Ride) {
         val removed = vm.forgetLastRide(ride) ?: return
         scope.launch {
-            if (snackbar.showSnackbar("Fahrt aus Verlauf entfernt", actionLabel = "Rückgängig", withDismissAction = true,
+            if (snackbar.showSnackbar(appResources.getString(R.string.search_trip), actionLabel = appResources.getString(R.string.search_undo), withDismissAction = true,
                     duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed &&
-                !vm.restoreLastRide(removed)) snackbar.showSnackbar("Die Fahrt konnte nicht wiederhergestellt werden.")
+                !vm.restoreLastRide(removed)) snackbar.showSnackbar(appResources.getString(R.string.search_trip_failed))
         }
     }
     fun removeRoutePlan(plan: RoutePlan) {
         val removed = vm.removeRoutePlan(plan) ?: return
         planUndoJob?.cancel()
         planUndoJob = scope.launch {
-            if (snackbar.showSnackbar("Route entfernt", actionLabel = "Rückgängig", withDismissAction = true,
+            if (snackbar.showSnackbar(appResources.getString(R.string.search_deleted), actionLabel = appResources.getString(R.string.search_undo), withDismissAction = true,
                     duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed && !vm.restoreRoutePlan(removed))
-                snackbar.showSnackbar("Die Route konnte nicht wiederhergestellt werden.")
+                snackbar.showSnackbar(appResources.getString(R.string.search_restore))
         }
     }
     val nearbyForPlans = home.stops.takeIf { home.status == NearbyStatus.READY }.orEmpty()
@@ -989,7 +989,7 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
     }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (search.selectedStop == null) {
-            item { Header(stringResource(R.string.accessibility_departures), if (isMg) "" else activeProfile.displayName, Icons.Outlined.NearMe) }
+            item { Header(stringResource(R.string.accessibility_departures), if (isMg) "" else activeProfile.uiName(), Icons.Outlined.NearMe) }
             item {
                 OutlinedTextField(value = search.query, onValueChange = { waitingNearby = false; vm.query(it) },
                     modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp),
@@ -1010,9 +1010,9 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
                     item {
                         AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(activeProfile.displayName, fontWeight = FontWeight.SemiBold)
+                                Text(activeProfile.uiName(), fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    "Aktuell ohne Live-Anbindung. Nutze einen lokal importierten GTFS-Fahrplan im Modus „Nur lokaler Fahrplan“ oder gespeicherte Offline-Fahrpläne. Ohne Fahrzeugpositionen bleibt die Livekarte aus; es erfolgt kein VRR-Rückfall.",
+                                    stringResource(R.string.search_offline),
                                     color = Soft,
                                     fontSize = 13.sp,
                                     lineHeight = 18.sp
@@ -1020,49 +1020,26 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
                                 OutlinedButton(
                                     onClick = { onOpenModule("gtfs") },
                                     shape = ControlShape,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                 ) {
-                                    Text("Lokalen GTFS-Fahrplan öffnen")
+                                    Text(stringResource(R.string.search_gtfs_open))
                                 }
                             }
                         }
                     }
                 } else if (activeProfile.id == BuiltInRegionProfiles.LOCAL_ONLY.id) {
                     item {
-                        val dateFmt = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy") }
-                        val gtfs = localGtfs
-                        val expired = gtfs?.isExpired(now) == true
-                        AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
-                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(gtfs?.sourceDisplayName ?: "Nur lokaler Fahrplan", fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    when {
-                                        gtfs == null -> "Noch kein GTFS-Fahrplan importiert. Importiere eine lokale GTFS-ZIP-Datei vom Gerät (ohne Netzanfragen)."
-                                        expired -> "Abgelaufen (gültig bis ${dateFmt.format(gtfs.validTo)}). Keine Abfahrten bis zum Import eines neuen Fahrplans."
-                                        else -> "${gtfs.stopCount} Haltestellen · gültig ${dateFmt.format(gtfs.validFrom)}–${dateFmt.format(gtfs.validTo)} · nur Planzeiten, keine Netzanfragen."
-                                    },
-                                    color = if (expired) Amber else Soft,
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp
-                                )
-                                OutlinedButton(
-                                    onClick = { onOpenModule("gtfs") },
-                                    shape = ControlShape,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
-                                ) {
-                                    Text(if (gtfs == null) "GTFS-ZIP importieren" else "GTFS-Fahrplan verwalten")
-                                }
-                            }
-                        }
+                        LocalTimetableSummary(localGtfs, now) { onOpenModule("gtfs") }
                     }
                 } else {
                     item {
                         AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(activeProfile.displayName, fontWeight = FontWeight.SemiBold)
+                                Text(activeProfile.uiName(), fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    if (!settings.vrrEnabled()) "VRR ist ausgeschaltet. Suche prüft nur erlaubte lokale Fahrpläne."
-                                    else "Umkreissuche ist für dieses Profil aus; bitte Haltestellennamen suchen. Livekarte bleibt ohne Fahrzeugpositionen verborgen.",
+                                    if (activeProfile.entryFor(TransitSources.VRR_EFA_ID) == null) stringResource(R.string.search_profile)
+                                    else if (!settings.vrrEnabled()) stringResource(R.string.search_off)
+                                    else stringResource(R.string.search_manual),
                                     color = Soft, fontSize = 13.sp, lineHeight = 18.sp
                                 )
                             }
@@ -1087,7 +1064,7 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
                         Text(shortName(stop.name), fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
                         Text(search.plannedRoute?.let { "${it.name} → ${shortName(it.destination.name)}" }
                             ?: search.routeFilter?.let { "${it.visit.line} → ${shortName(it.visit.destination)}" }
-                            ?: if (isMg) "NEW · Abfahrten" else "${activeProfile.displayName} · Abfahrten",
+                            ?: if (isMg) stringResource(R.string.search_new) else stringResource(R.string.search_departures, activeProfile.uiName()),
                             color = Soft, fontSize = 13.sp)
                     }
                     IconToggleButton(checked = savedStops.isFavorite(stop), onCheckedChange = { onFavorite(stop) }) {
@@ -1098,12 +1075,12 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
                 }
             }
             item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = { onOpenBoard("live") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                RideActions { action ->
+                    TextButton(onClick = { onOpenBoard("live") }, modifier = action.heightIn(min = 48.dp)) {
                         Text(stringResource(R.string.view_full))
                     }
                     if (savedStops.isFavorite(stop)) TextButton(onClick = { onOpenBoard("offline") },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.offline_schedule)) }
+                        modifier = action.heightIn(min = 48.dp)) { Text(stringResource(R.string.offline_schedule)) }
                 }
             }
             if (search.routeFilter != null || search.plannedRoute != null) item { TextButton(onClick = { vm.selectStop(stop, recordVisit = false) }) { Text(stringResource(R.string.all_lines)) } }
@@ -1116,11 +1093,11 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
             }
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(JourneyOptions.walking(stop, TripSettings.walkingSpeed(settings))?.label ?: "Gehzeit nicht verfügbar", color = Soft, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text(JourneyOptions.walking(stop, TripSettings.walkingSpeed(settings))?.displayText() ?: stringResource(R.string.nearby_unknown), color = Soft, fontSize = 13.sp, modifier = Modifier.weight(1f))
                     val observed = search.departures.mapNotNull { it.observedAt }.maxOrNull()
-                    observed?.let { Text("Stand ${clockTime(it)}", color = Soft, fontSize = 12.sp) }
+                    observed?.let { Text(stringResource(R.string.active_updated, clockTime(it)), color = Soft, fontSize = 12.sp) }
                 }
-                if (home.approximate) Text("Ungefährer Standort · Gehzeit ist geschätzt", color = Soft, fontSize = 12.sp)
+                if (home.approximate) Text(stringResource(R.string.search_approx), color = Soft, fontSize = 12.sp)
             }
             search.boardNotice?.let { notice ->
                 item {
@@ -1172,8 +1149,12 @@ private fun StopSearch(search: SearchState, tracking: TrackingState, arrivals: L
             }
             if (!hasDepartures && !search.loading && search.error == null) item {
                 EmptyState(
-                    if (isMg) "Gerade keine NEW-Abfahrten" else "Gerade keine Abfahrten für ${activeProfile.cityLabel}",
-                    "Aktualisieren oder eine andere Haltestelle wählen."
+                    when {
+                        isMg -> stringResource(R.string.search_no_new)
+                        activeProfile.id == BuiltInRegionProfiles.LOCAL_ONLY.id -> stringResource(R.string.search_no_local)
+                        else -> stringResource(R.string.search_none, activeProfile.cityLabel)
+                    },
+                    stringResource(R.string.search_retry)
                 )
             }
         }
@@ -1197,7 +1178,7 @@ internal fun StopRow(stop: Stop, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(shortName(stop.name), fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            stop.distance?.let { Text("$it m entfernt", fontSize = 12.sp, color = Soft) }
+            stop.distance?.let { Text(stringResource(R.string.ride_metres, it), fontSize = 12.sp, color = Soft) }
         }
         Icon(Icons.Outlined.ChevronRight, null, tint = Soft)
     }
@@ -1585,7 +1566,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                             })
                         }
                     }
-                    OutlinedButton(shape = ControlShape, onClick = { RideNotifications.openSettings(context) }, modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)) { Text(stringResource(R.string.prefs_notifications)) }
+                    OutlinedButton(shape = ControlShape, onClick = { RideNotifications.openSettings(context) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.prefs_notifications)) }
                 }
                 SettingsDivider()
                 SettingsExpander(
@@ -1615,7 +1596,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                 ) {
                     Text(stringResource(R.string.prefs_wifi_hint), color = Soft, fontSize = 14.sp, lineHeight = 20.sp)
                     OutlinedButton(shape = ControlShape, onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) } },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)) { Text(stringResource(R.string.prefs_permissions)) }
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.prefs_permissions)) }
                 }
             }
         }
@@ -1669,7 +1650,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                 SettingsLink(
                     icon = Icons.Outlined.FolderOpen,
                     title = stringResource(R.string.settings_gtfs),
-                    hint = gtfsMeta?.let { pluralStringResource(R.plurals.prefs_gtfs_stops, it.stopCount, it.sourceDisplayName, it.stopCount) } ?: stringResource(R.string.prefs_gtfs_hint),
+                    hint = gtfsMeta?.let { pluralStringResource(R.plurals.prefs_gtfs_stops, it.stopCount, it.uiName(), it.stopCount) } ?: stringResource(R.string.prefs_gtfs_hint),
                     badge = gtfsBadge,
                     onClick = { onOpenModule("gtfs") }
                 )
@@ -1677,7 +1658,7 @@ internal fun SettingsPage(modifier: Modifier, onDemo: () -> Unit, updates: Updat
                 SettingsLink(
                     icon = Icons.Outlined.Public,
                     title = stringResource(R.string.settings_sources),
-                    hint = stringResource(if (quick.vrrEnabled()) R.string.prefs_vrr_on else R.string.prefs_vrr_off, quick.regionProfile().displayName),
+                    hint = stringResource(if (quick.vrrEnabled()) R.string.prefs_vrr_on else R.string.prefs_vrr_off, quick.regionProfile().uiName()),
                     badge = quick.regionProfile().cityLabel,
                     onClick = onCustomize
                 )
