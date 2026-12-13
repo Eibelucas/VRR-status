@@ -416,4 +416,40 @@ class ExpressiveAccessibilityTest {
             assertEquals(BuiltInRegionProfiles.LOCAL_ONLY.id, store.current().regionProfile().id)
         } finally { store.close() }
     }
+
+    @Config(qualifiers = "de-w320dp-h760dp-xhdpi")
+    @Test fun appearanceKeepsSwatchesAndDefaultSpacingReachableAtLargeType() {
+        val store = AppSettingsStore(compose.activity)
+        try {
+            store.set("font_scale", "150")
+            store.set("app_language", "en")
+            store.set("density", "compact")
+            store.set("theme", "light")
+            compose.setContent {
+                MitfahrtTheme {
+                    Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(20.dp)) {
+                        AppearanceCard()
+                    }
+                }
+            }
+            compose.onNodeWithText("Appearance").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            compose.onNodeWithText("Compact").assertIsSelected()
+            compose.onNodeWithText("Roomy").performScrollTo().performClick()
+            assertEquals("comfortable", store.current().string("density"))
+            compose.onNodeWithText("Standard").performScrollTo().performClick().assertIsSelected()
+            assertEquals("normal", store.current().string("density"))
+            listOf("NEW berry", "Fir green", "Cobalt", "Plum", "Amber", "Graphite").forEach { label ->
+                compose.onNodeWithContentDescription(label).performScrollTo().assertIsDisplayed()
+                    .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            }
+            compose.onNodeWithContentDescription("Graphite").performClick().assertIsSelected()
+            assertEquals("#333333", store.current().string("accent_hex"))
+            compose.onNodeWithContentDescription("Text size").performScrollTo().assertExists()
+            capture("appearance-150")
+            compose.onNodeWithText("High contrast").performScrollTo().performClick().assertIsOn()
+            compose.onNodeWithText("Reduce motion").performScrollTo().performClick().assertIsOn()
+            assertTrue(store.current().bool("high_contrast"))
+            assertTrue(store.current().bool("reduce_motion"))
+        } finally { store.close() }
+    }
 }

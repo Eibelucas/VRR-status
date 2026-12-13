@@ -7,7 +7,9 @@ import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -371,12 +373,12 @@ fun AppearanceCard() {
     val density = settings.string("density", "normal")
     val previewPad = when (density) { "compact" -> 10.dp; "comfortable" -> 16.dp; else -> 13.dp }
     val swatches = listOf(
-        "#B40055" to "NEW Beere",
-        "#006B5F" to "Tanne",
-        "#2F5DA8" to "Kobalt",
-        "#7C428A" to "Pflaume",
-        "#B65A00" to "Bernstein",
-        "#333333" to "Graphit"
+        "#B40055" to stringResource(R.string.appearance_berry),
+        "#006B5F" to stringResource(R.string.appearance_fir),
+        "#2F5DA8" to stringResource(R.string.appearance_cobalt),
+        "#7C428A" to stringResource(R.string.appearance_plum),
+        "#B65A00" to stringResource(R.string.appearance_amber),
+        "#333333" to stringResource(R.string.appearance_graphite)
     )
 
     AppCard(Modifier.fillMaxWidth(), shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -389,26 +391,26 @@ fun AppearanceCard() {
                     Icon(Icons.Outlined.Palette, null, tint = Lime, modifier = Modifier.size(20.dp))
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Darstellung", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                    Text("Live-Vorschau für Design, Farbe und Schrift", color = Soft, fontSize = 12.sp)
+                    Text(stringResource(R.string.appearance_title), modifier = Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    Text(stringResource(R.string.appearance_preview), color = Soft, fontSize = 12.sp)
                 }
             }
 
             // Live miniature departure row reacting immediately to every visual setting.
             Surface(shape = ControlShape, color = Well, modifier = Modifier.fillMaxWidth()) {
-                Row(
+                FlowRow(
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = previewPad),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    LineSign("Linie", large = true)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Fahrtziel", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text("Steig · Verspätung", color = Amber, fontSize = 12.sp, maxLines = 1)
+                    LineSign(stringResource(R.string.preview_line_name), large = true)
+                    Column {
+                        Text(stringResource(R.string.preview_dest_name), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.appearance_delay), color = Amber, fontSize = 12.sp)
                     }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("Zeit", style = BoardTime, color = Paper)
-                        Text("LIVE", color = Lime, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Column {
+                        Text(stringResource(R.string.preview_clock), style = BoardTime, color = Paper)
+                        Text(stringResource(R.string.nav_live), color = Lime, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -419,19 +421,20 @@ fun AppearanceCard() {
 
             // Theme selector
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Modus", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.appearance_mode), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
-                        Triple("system", "System", Icons.Outlined.SettingsBrightness),
-                        Triple("light", "Hell", Icons.Outlined.LightMode),
-                        Triple("dark", "Dunkel", Icons.Outlined.DarkMode)
+                        Triple("system", stringResource(R.string.appearance_system), Icons.Outlined.SettingsBrightness),
+                        Triple("light", stringResource(R.string.appearance_light), Icons.Outlined.LightMode),
+                        Triple("dark", stringResource(R.string.appearance_dark), Icons.Outlined.DarkMode)
                     ).forEach { (key, label, icon) ->
                         FilterChip(
                             selected = settings.string("theme", "system") == key,
                             onClick = { store.set("theme", key) },
                             leadingIcon = { Icon(icon, null, Modifier.size(16.dp)) },
-                            label = { Text(label, maxLines = 1) },
-                            modifier = Modifier.weight(1f)
+                            label = { Text(label) },
+                            modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
                 }
@@ -439,21 +442,19 @@ fun AppearanceCard() {
 
             // Accent color selector + direct color swatches
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Akzentfarbe", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                Text(stringResource(R.string.appearance_accent), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(
                         selected = accentMode == "system",
                         onClick = { store.set("accent", if (accentMode == "system") "new" else "system") },
-                        label = { Text("Android-Farben", fontSize = 12.sp) }
+                        label = { Text(stringResource(R.string.appearance_android)) }, modifier = Modifier.heightIn(min = 48.dp)
                     )
-                }
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("ocean" to "Ozeanblau", "forest" to "Signalgrün", "amber" to "Bernstein", "mono" to "Monochrom").forEach { (mode, label) ->
-                        FilterChip(selected = accentMode == mode, onClick = { store.set("accent", mode) }, label = { Text(label, maxLines = 1) })
+                    listOf("ocean" to stringResource(R.string.appearance_ocean), "forest" to stringResource(R.string.appearance_forest), "amber" to stringResource(R.string.appearance_amber), "mono" to stringResource(R.string.appearance_mono)).forEach { (mode, label) ->
+                        FilterChip(selected = accentMode == mode, onClick = { store.set("accent", mode) }, label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     swatches.forEach { (hex, name) ->
                         val isNew = hex.equals("#B40055", true)
                         val selected = (isNew && accentMode == "new") || (accentMode == "custom" && accentHex.equals(hex, true))
@@ -464,7 +465,7 @@ fun AppearanceCard() {
                                 .clip(CircleShape)
                                 .background(swatchColor)
                                 .then(if (selected) Modifier.border(2.5.dp, Paper, CircleShape) else Modifier.border(1.dp, Hairline, CircleShape))
-                                .clickable(role = Role.RadioButton) {
+                                .selectable(selected, role = Role.RadioButton) {
                                     if (isNew) {
                                         store.set("accent", "new")
                                     } else {
@@ -475,7 +476,7 @@ fun AppearanceCard() {
                                 .semantics { contentDescription = name },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (selected) Icon(Icons.Outlined.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            if (selected) Icon(Icons.Outlined.Check, null, tint = onColorFor(swatchColor), modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -483,14 +484,15 @@ fun AppearanceCard() {
 
             // Density chips
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Abstände", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("compact" to "Kompakt", "standard" to "Standard", "comfortable" to "Luftig").forEach { (key, label) ->
+                Text(stringResource(R.string.appearance_spacing), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("compact" to stringResource(R.string.appearance_compact), "normal" to stringResource(R.string.appearance_standard), "comfortable" to stringResource(R.string.appearance_comfortable)).forEach { (key, label) ->
                         FilterChip(
                             selected = density == key,
                             onClick = { store.set("density", key) },
-                            label = { Text(label, maxLines = 1) },
-                            modifier = Modifier.weight(1f)
+                            label = { Text(label) },
+                            modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
                 }
@@ -499,13 +501,15 @@ fun AppearanceCard() {
             // Font size slider
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Schriftgröße", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.appearance_font), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     Surface(shape = RoundedCornerShape(8.dp), color = Well) {
                         Text("$fontScale %", color = Paper, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                     }
                 }
+                val fontLabel = stringResource(R.string.appearance_font)
                 Slider(
+                    modifier = Modifier.semantics { contentDescription = fontLabel; stateDescription = "$fontScale %" },
                     value = fontScale.toFloat(),
                     onValueChange = { raw ->
                         val stepped = ((raw / 5f).roundToInt() * 5).coerceIn(85, 150)
@@ -518,28 +522,31 @@ fun AppearanceCard() {
 
             HorizontalDivider(color = Hairline)
 
-            // Quick visual toggles
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("OLED-Schwarz", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text(if (dark) "Tiefschwarzer Hintergrund aktivierbar" else "Wirkt im Dunkelmodus", color = Soft, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = settings.bool("oled", false),
-                    onCheckedChange = { store.set("oled", it.toString()) }
-                )
+            AppearanceSwitch(stringResource(R.string.appearance_oled),
+                stringResource(if (dark) R.string.appearance_oled_dark else R.string.appearance_oled_light),
+                settings.bool("oled", false)) { store.set("oled", it.toString()) }
+            AppearanceSwitch(stringResource(R.string.appearance_outline), stringResource(R.string.appearance_outline_info),
+                settings.string("surface_style", "flat") == "outlined") {
+                store.set("surface_style", if (it) "outlined" else "flat")
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Klare Kartenkonturen", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("Zeichnet einen deutlichen Rahmen um Karten", color = Soft, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = settings.string("surface_style", "flat") == "outlined",
-                    onCheckedChange = { store.set("surface_style", if (it) "outlined" else "flat") }
-                )
-            }
+            AppearanceSwitch(stringResource(R.string.appearance_contrast), stringResource(R.string.appearance_contrast_info),
+                settings.bool("high_contrast", false)) { store.set("high_contrast", it.toString()) }
+            AppearanceSwitch(stringResource(R.string.appearance_motion), stringResource(R.string.appearance_motion_info),
+                settings.bool("reduce_motion", false)) { store.set("reduce_motion", it.toString()) }
         }
+    }
+}
+
+@Composable
+private fun AppearanceSwitch(title: String, hint: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(value = checked, role = Role.Switch, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(hint, color = Soft, fontSize = 12.sp)
+        }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
