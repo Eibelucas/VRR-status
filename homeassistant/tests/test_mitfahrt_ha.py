@@ -365,6 +365,103 @@ class TestBaseUrlValidation(unittest.TestCase):
 # Staleness and safety
 # ---------------------------------------------------------------------------
 class TestStaleness(unittest.TestCase):
+    def test_failed_or_expired_poll_uses_schedule_for_labels_rows_and_order(self) -> None:
+        cancelled = departure_payload(timeState="CANCELLED", cancelled=True, liveAt=None)
+        active = snapshot_from([cancelled])
+        expected = (NOW + timedelta(minutes=5)).astimezone().strftime("%H:%M")
+        for board in (active.as_failed("offline", now=NOW),
+                      snapshot_from([cancelled], age_seconds=121, live_capability=False)):
+            self.assertEqual(board.next_departure_label(now=NOW), expected)
+            self.assertFalse(board.has_verified_cancellation(now=NOW))
+            self.assertFalse(DisruptionTracker().update(board, now=NOW))
+            row = board.next_departure(now=NOW).to_attributes()
+            self.assertFalse(row["cancelled"])
+            self.assertEqual(row["status_label"], "Veraltet")
+
+        first = departure_payload(tripId="a", delaySeconds=600, liveAt=iso(NOW + timedelta(minutes=15)))
+        second = departure_payload(tripId="b", timeState="SCHEDULE_ONLY", liveAt=None,
+                                   plannedAt=iso(NOW + timedelta(minutes=6)))
+        live = snapshot_from([first, second])
+        self.assertEqual(live.next_departure(now=NOW).trip_id, "b")
+        failed = live.as_failed("offline", now=NOW)
+        self.assertEqual(failed.next_departure(now=NOW).trip_id, "a")
+        self.assertIsNone(failed.next_departure(now=NOW + timedelta(minutes=7)))
+        row = live.departures[0].to_attributes(snapshot_stale=True)
+        for key in ("live_at", "live_time", "delay_minutes"):
+            self.assertIsNone(row[key])
+        self.assertEqual(row["time_state"], "STALE_FALLBACK_TO_SCHEDULE")
+
+    def test_observation_expires_while_its_poll_is_still_fresh(self) -> None:
+        board = snapshot_from([departure_payload(
+            observedAt=iso(NOW - timedelta(seconds=115)), dataAgeSeconds=0, delaySeconds=420,
+        )], age_seconds=0)
+        boundary = NOW + timedelta(seconds=5)
+        expired = boundary + timedelta(seconds=1)
+        self.assertTrue(board.has_relevant_delay(now=boundary))
+        self.assertEqual(board.next_departure(now=boundary).data_age_seconds, 120)
+        self.assertFalse(board.has_relevant_delay(now=expired))
+        self.assertIsNone(board.max_delay_minutes(now=expired))
+        self.assertFalse(DisruptionTracker().update(board, now=expired))
+        self.assertEqual(board.source_status_label(now=expired), "Veraltet")
+        row = board.next_departure(now=expired).to_attributes()
+        self.assertTrue(row["is_stale"])
+        self.assertIsNone(row["live_time"])
+        self.assertEqual(row["data_age_seconds"], 121)
+
+    def test_older_reported_age_wins_and_fresh_sibling_stays_live(self) -> None:
+        old = departure_payload(tripId="old", delaySeconds=900, dataAgeSeconds=119)
+        fresh = departure_payload(tripId="fresh", delaySeconds=360, dataAgeSeconds=10)
+        board = snapshot_from([old, fresh], age_seconds=0)
+        at = NOW + timedelta(seconds=2)
+        self.assertEqual(board.source_status_label(now=at), "Live")
+        self.assertEqual(board.max_delay_minutes(now=at), 6)
+        self.assertEqual([e.trip_id for e in DisruptionTracker().update(board, now=at)], ["fresh"])
+        stale, live = board.sorted_departures(now=at)
+        self.assertEqual(stale.trip_id, "old")
+        self.assertIsNone(stale.delay_minutes)
+        self.assertEqual(live.delay_minutes, 6)
+
+    def test_incomplete_cancellation_cannot_show_a_cancellation_label(self) -> None:
+        board = snapshot_from([departure_payload(timeState="CANCELLED", cancelled=False, liveAt=None)])
+        self.assertFalse(board.has_verified_cancellation(now=NOW))
+        self.assertNotEqual(board.next_departure_label(now=NOW), "Ausfall")
+        self.assertNotEqual(board.departures[0].status_label(), "Ausfall")
+        self.assertNotEqual(board.departures[0].to_attributes()["status_label"], "Ausfall")
+
+    def test_schedule_only_rows_do_not_age_as_predictions(self) -> None:
+        scheduled = departure_payload(timeState="SCHEDULE_ONLY", liveAt=None, dataAgeSeconds=3600)
+        board = snapshot_from([scheduled], age_seconds=3600, live_capability=False)
+        self.assertEqual(board.next_departure(now=NOW).status_label(), "Fahrplan")
+        self.assertFalse(board.next_departure(now=NOW).is_stale())
+
+    def test_age_is_measured_once_even_when_the_source_fetch_precedes_the_poll(self) -> None:
+        dep = departure_payload(dataAgeSeconds=100, observedAt=None,
+                                fetchedAt=iso(NOW - timedelta(seconds=100)))
+        board = snapshot_from([dep], age_seconds=0)
+        boundary = NOW + timedelta(seconds=20)
+        row = board.next_departure(now=boundary)
+        self.assertEqual(row.data_age_seconds, 120)
+        self.assertEqual(row.as_of(boundary).data_age_seconds, 120)
+        self.assertFalse(row.is_stale())
+        self.assertTrue(row.as_of(boundary + timedelta(seconds=1)).is_stale())
+
+    def test_missing_observation_and_age_cannot_confirm_a_cancellation(self) -> None:
+        for age in (None, -1):
+            alert = departure_payload(timeState="CANCELLED", cancelled=True, liveAt=None,
+                                      dataAgeSeconds=age, observedAt=None)
+            board = snapshot_from([alert])
+            self.assertFalse(board.has_verified_cancellation(now=NOW))
+            self.assertEqual(board.source_status_label(now=NOW), "Veraltet")
+            self.assertFalse(DisruptionTracker().update(board, now=NOW))
+
+    def test_expired_row_does_not_reset_alert_history_while_the_trip_is_present(self) -> None:
+        tracker = DisruptionTracker()
+        delayed = snapshot_from([departure_payload(delaySeconds=600)])
+        self.assertEqual(len(tracker.update(delayed, now=NOW)), 1)
+        old = snapshot_from([departure_payload(dataAgeSeconds=123, delaySeconds=600)])
+        self.assertFalse(tracker.update(old, now=NOW))
+        self.assertFalse(tracker.update(delayed, now=NOW))
+
     def test_departure_stale_threshold(self) -> None:
         fresh = Departure.from_api(
             departure_payload(dataAgeSeconds=120), fetched_at=NOW

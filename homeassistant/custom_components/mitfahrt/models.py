@@ -345,6 +345,8 @@ class Departure:
     booking_required: bool
     pickup_mode: str | None
     cancelled: bool
+    # dataAgeSeconds is measured when the response arrives, not at the source's earlier fetch.
+    age_reference: datetime | None = field(default=None, repr=False, compare=False)
 
     # -- derived values -----------------------------------------------------
     @property
@@ -355,7 +357,10 @@ class Departure:
         departures. A missing live value never becomes ``0``.
         """
 
-        if self.cancelled or self.time_state != TIME_STATE_LIVE:
+        return self.delay_at_threshold(STALE_THRESHOLD_SECONDS)
+
+    def delay_at_threshold(self, threshold_seconds: int) -> int | None:
+        if self.cancelled or self.time_state != TIME_STATE_LIVE or self.is_stale(threshold_seconds):
             return None
         if self.delay_seconds is not None:
             return int(round(self.delay_seconds / 60.0))
@@ -365,7 +370,7 @@ class Departure:
 
     @property
     def effective_at(self) -> datetime | None:
-        if self.time_state == TIME_STATE_LIVE and self.live_at is not None:
+        if self.time_state == TIME_STATE_LIVE and self.live_at is not None and not self.is_stale():
             return self.live_at
         return self.planned_at
 
@@ -374,16 +379,36 @@ class Departure:
         return self.platform_label or self.platform or "–"
 
     def is_stale(self, threshold_seconds: int = STALE_THRESHOLD_SECONDS) -> bool:
-        """True when live data for this departure must not be trusted."""
+        """A timetable has no live observation that can expire."""
+        return self.time_state == TIME_STATE_STALE or (
+            self.time_state in (TIME_STATE_LIVE, TIME_STATE_CANCELLED)
+            and (self.data_age_seconds is None or self.data_age_seconds > threshold_seconds)
+        )
 
-        if self.time_state == TIME_STATE_STALE:
-            return True
-        if (
-            self.data_age_seconds is not None
-            and self.data_age_seconds > threshold_seconds
+    def as_of(
+        self, now: datetime, *, snapshot_stale: bool = False,
+        threshold_seconds: int = STALE_THRESHOLD_SECONDS,
+    ) -> "Departure":
+        """Build a view without promoting old live data when the board is polled again."""
+        age = self.data_age_seconds
+        reference = _ensure_aware(now)
+        if self.time_state in (TIME_STATE_LIVE, TIME_STATE_CANCELLED):
+            measured = self.age_reference or self.fetched_at
+            if age is not None and measured is not None:
+                age += max(0, int((reference - _ensure_aware(measured)).total_seconds()))
+            if self.observed_at is not None:
+                age = max(age or 0, int((reference - self.observed_at).total_seconds()))
+        if snapshot_stale or self.time_state == TIME_STATE_STALE or (
+            self.time_state in (TIME_STATE_LIVE, TIME_STATE_CANCELLED)
+            and (age is None or age > threshold_seconds)
         ):
-            return True
-        return False
+            return replace(
+                self, time_state=TIME_STATE_STALE, live_at=None, delay_seconds=None,
+                cancelled=False, data_age_seconds=age,
+            )
+        return self if age == self.data_age_seconds else replace(
+            self, data_age_seconds=age, age_reference=reference,
+        )
 
     def is_cancelled_verified(
         self, threshold_seconds: int = STALE_THRESHOLD_SECONDS
@@ -406,7 +431,9 @@ class Departure:
     def display_time(self, threshold_seconds: int = STALE_THRESHOLD_SECONDS) -> str:
         if self.is_cancelled_verified(threshold_seconds):
             return STATUS_CANCELLED
-        return format_clock(self.effective_at)
+        if self.time_state == TIME_STATE_LIVE and not self.is_stale(threshold_seconds):
+            return format_clock(self.live_at or self.planned_at)
+        return format_clock(self.planned_at)
 
     def to_attributes(
         self,
@@ -443,12 +470,12 @@ class Departure:
             "platform_label": self.platform_label,
             "platform_display": self.platform_display,
             "planned_at": format_timestamp(self.planned_at),
-            "live_at": format_timestamp(self.live_at),
+            "live_at": format_timestamp(self.live_at) if not stale and self.time_state == TIME_STATE_LIVE else None,
             "planned_time": format_clock(self.planned_at),
-            "live_time": format_clock(self.live_at) if self.time_state == TIME_STATE_LIVE else None,
-            "time_state": self.time_state,
+            "live_time": format_clock(self.live_at) if not stale and self.time_state == TIME_STATE_LIVE else None,
+            "time_state": TIME_STATE_STALE if stale else self.time_state,
             "status_label": status_label,
-            "delay_minutes": None if stale else self.delay_minutes,
+            "delay_minutes": None if stale else self.delay_at_threshold(threshold_seconds),
             "cancelled": cancelled,
             "booking_required": self.booking_required,
             "pickup_mode": self.pickup_mode,
@@ -471,14 +498,17 @@ class Departure:
         observed_at = parse_datetime(item.get("observedAt"))
         item_fetched_at = parse_datetime(item.get("fetchedAt")) or fetched_at
 
+        reference = _ensure_aware(fetched_at or item_fetched_at or _now())
         data_age = _as_int(item.get("dataAgeSeconds"))
-        if data_age is None:
-            reference = item_fetched_at or _now()
-            observed = observed_at or item_fetched_at
-            if observed is not None:
-                data_age = max(0, int((_ensure_aware(reference) - observed).total_seconds()))
+        if data_age is not None and data_age < 0:
+            data_age = None
+        if observed_at is not None:
+            data_age = max(data_age or 0, int((reference - observed_at).total_seconds()))
 
         time_state = normalize_time_state(item.get("timeState"))
+        cancelled = _as_bool(item.get("cancelled"))
+        if time_state == TIME_STATE_CANCELLED and not cancelled:
+            time_state = TIME_STATE_UNAVAILABLE
         line = _as_text(item.get("line")) or _as_text(item.get("lineId"))
         line_id = _as_text(item.get("lineId")) or line
         trip_id = _as_text(item.get("tripId"))
@@ -505,9 +535,10 @@ class Departure:
             observed_at=observed_at,
             fetched_at=item_fetched_at,
             data_age_seconds=data_age,
+            age_reference=reference,
             booking_required=_as_bool(item.get("bookingRequired")),
             pickup_mode=_as_text(item.get("pickupMode")) or None,
-            cancelled=_as_bool(item.get("cancelled")),
+            cancelled=cancelled,
         )
 
 
@@ -612,8 +643,8 @@ class DeparturesSnapshot:
         # A pure schedule source has no live freshness guarantee. Its
         # timetable does not become "stale" simply because the GTFS file was
         # loaded long ago; only failed polls and explicit stale states count.
-        if not self.live_capability and not any(
-            dep.time_state == TIME_STATE_LIVE for dep in self.departures
+        if not self.live_capability and all(
+            dep.time_state == TIME_STATE_SCHEDULE for dep in self.departures
         ):
             return False
         return True
@@ -629,20 +660,25 @@ class DeparturesSnapshot:
         )
 
     # -- views --------------------------------------------------------------
-    def sorted_departures(self) -> list[Departure]:
+    def current_rows(
+        self, now: datetime | None = None, threshold_seconds: int = STALE_THRESHOLD_SECONDS,
+    ) -> tuple[Departure, ...]:
+        """Resolve the same poll and observation ages for displays, ordering and alerts."""
+        reference = _ensure_aware(now or _now())
+        stale = self.is_stale(reference, threshold_seconds)
+        return tuple(dep.as_of(reference, snapshot_stale=stale, threshold_seconds=threshold_seconds)
+                     for dep in self.departures)
+
+    def sorted_departures(self, now: datetime | None = None) -> list[Departure]:
         latest = datetime.max.replace(tzinfo=timezone.utc)
         return sorted(
-            self.departures,
-            key=lambda dep: (
-                dep.effective_at is None,
-                dep.effective_at or latest,
-                dep.line,
-            ),
+            self.current_rows(now),
+            key=lambda dep: (dep.effective_at is None, dep.effective_at or latest, dep.line),
         )
 
     def next_departure(self, now: datetime | None = None) -> Departure | None:
         reference = _ensure_aware(now or _now())
-        for departure in self.sorted_departures():
+        for departure in self.sorted_departures(reference):
             moment = departure.effective_at
             if moment is not None and moment >= reference:
                 return departure
@@ -650,59 +686,39 @@ class DeparturesSnapshot:
 
     def next_departure_label(self, now: datetime | None = None) -> str:
         departure = self.next_departure(now)
-        if departure is None:
-            return "Keine Abfahrt"
-        if departure.is_cancelled_verified():
-            return STATUS_CANCELLED
-        return format_clock(departure.effective_at)
+        return departure.display_time() if departure else "Keine Abfahrt"
 
     def source_status_label(self, now: datetime | None = None) -> str:
         if not self.fetch_ok:
             return STATUS_UNAVAILABLE
-        if self.is_stale(now):
+        reference = now or _now()
+        if self.is_stale(reference):
             return STATUS_STALE
-        if any(dep.time_state == TIME_STATE_LIVE for dep in self.departures):
+        rows = self.current_rows(reference)
+        if any(dep.time_state == TIME_STATE_LIVE for dep in rows):
             return STATUS_LIVE
-        if self.departures:
+        if any(dep.time_state == TIME_STATE_STALE for dep in rows) and not any(
+            dep.is_cancelled_verified() for dep in rows
+        ):
+            return STATUS_STALE
+        if rows:
             return STATUS_SCHEDULE
         return STATUS_UNAVAILABLE
 
     def has_verified_cancellation(self, now: datetime | None = None) -> bool:
-        """Missing or stale data can never produce a cancellation."""
-
-        if self.is_stale(now):
-            return False
-        return any(dep.is_cancelled_verified() for dep in self.departures)
+        return any(dep.is_cancelled_verified() for dep in self.current_rows(now))
 
     def has_relevant_delay(
         self,
         threshold_minutes: int = DELAY_ALERT_THRESHOLD_MINUTES,
         now: datetime | None = None,
     ) -> bool:
-        if self.is_stale(now):
-            return False
-        for departure in self.departures:
-            delay = departure.delay_minutes
-            if (
-                departure.time_state == TIME_STATE_LIVE
-                and not departure.is_stale()
-                and delay is not None
-                and delay >= threshold_minutes
-            ):
-                return True
-        return False
+        maximum = self.max_delay_minutes(now)
+        return maximum is not None and maximum >= threshold_minutes
 
     def max_delay_minutes(self, now: datetime | None = None) -> int | None:
-        if self.is_stale(now):
-            return None
-        delays = [
-            departure.delay_minutes
-            for departure in self.departures
-            if departure.time_state == TIME_STATE_LIVE
-            and not departure.is_stale()
-            and departure.delay_minutes is not None
-        ]
-        return max(delays) if delays else None
+        return max((delay for row in self.current_rows(now)
+                    if (delay := row.delay_minutes) is not None), default=None)
 
 
 # ---------------------------------------------------------------------------
@@ -773,10 +789,10 @@ class DisruptionTracker:
             return events
 
         current_trips: set[str] = set()
-        for departure in snapshot.departures:
+        for departure in snapshot.current_rows(now, self.stale_threshold_seconds):
+            current_trips.add(departure.trip_id)
             if departure.is_stale(self.stale_threshold_seconds):
                 continue
-            current_trips.add(departure.trip_id)
 
             # --- platform baseline / change --------------------------------
             platform = departure.platform or departure.platform_label
@@ -798,7 +814,7 @@ class DisruptionTracker:
                     events.append(event)
 
             # --- relevant delay --------------------------------------------
-            delay = departure.delay_minutes
+            delay = departure.delay_at_threshold(self.stale_threshold_seconds)
             if (
                 departure.time_state == TIME_STATE_LIVE
                 and delay is not None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -101,13 +102,13 @@ class MitfahrtNextDepartureSensor(MitfahrtSensorBase):
         if snapshot is None:
             return attributes
         last_fetch = format_timestamp(snapshot.last_successful_fetch_at)
-        snapshot_stale = snapshot.is_stale()
+        now = datetime.now(timezone.utc)
         rows: list[dict[str, Any]] = []
-        for departure in snapshot.sorted_departures():
-            row = departure.to_attributes(snapshot_stale=snapshot_stale)
+        for departure in snapshot.sorted_departures(now):
+            row = departure.to_attributes()
             row["last_successful_fetch"] = last_fetch
             rows.append(row)
-        next_departure = snapshot.next_departure()
+        next_departure = snapshot.next_departure(now)
         attributes.update(
             {
                 "departures": rows,
