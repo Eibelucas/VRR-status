@@ -338,4 +338,82 @@ class ExpressiveAccessibilityTest {
         AppLocale.apply(context, "system")
         assertTrue(manager.applicationLocales.isEmpty)
     }
+
+    @Config(sdk = [35], qualifiers = "de-w320dp-h760dp-xhdpi")
+    @Test fun integrationControlsMaskSavedEndpointsAndRetainOnlySelectedEvents() {
+        val store = AppSettingsStore(compose.activity)
+        try {
+            val url = "https://home.invalid/private"
+            store.set("font_scale", "150")
+            store.set("app_language", "en")
+            store.set("reduce_motion", "true")
+            store.set(TransitSources.SETTING_VRR_ENABLED, "false")
+            store.set("ha_webhook_url", url)
+            store.set("ha_webhook_events", "ride_started")
+            compose.setContent {
+                MitfahrtTheme {
+                    Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        HomeAssistantCard()
+                        PrivacyAnalyticsCard()
+                    }
+                }
+            }
+            compose.onNodeWithText("Home Assistant").assertHasClickAction().assertIsOff().assertHeightIsAtLeast(48.dp)
+            val field = compose.onAllNodes(hasSetTextAction())[0]
+            val password = SemanticsMatcher.keyIsDefined(SemanticsProperties.Password)
+            field.assert(password)
+            compose.onNodeWithText("Trip started").assertIsOn()
+            compose.onNodeWithText("Approaching exit stop").assertIsOff().assertHeightIsAtLeast(48.dp)
+                .performScrollTo().performClick()
+            compose.onNodeWithText("Trip ended").assertIsOff()
+            assertEquals("ride_started,exit_approaching", store.current().string("ha_webhook_events"))
+            capture("en-integrations-api35-150")
+            compose.onNodeWithContentDescription("Show address").performScrollTo().performClick()
+            field.assertTextContains(url)
+            compose.onNodeWithContentDescription("Hide address").performClick()
+            field.assert(password).performTextReplacement("https://user@home.invalid/")
+            compose.onNodeWithText("Save webhook URL").assertIsNotEnabled()
+            assertEquals(url, store.current().string("ha_webhook_url"))
+            field.performTextClearance()
+            compose.onNodeWithText("Remove address").performScrollTo().performClick()
+            assertEquals("", store.current().string("ha_webhook_url"))
+            compose.onNodeWithText("Home Assistant").performScrollTo().performClick()
+            compose.onNodeWithText("Save a webhook URL first.").assertExists()
+            compose.onNodeWithText("Optional usage statistics").performScrollTo().assertIsOff().performClick()
+            assertTrue(store.current().bool("analytics_opt_in"))
+            compose.onNodeWithText("Clear and turn off").performScrollTo().performClick()
+            assertFalse(store.current().bool("analytics_opt_in"))
+            assertFalse(store.current().vrrEnabled())
+        } finally { store.close() }
+    }
+
+    @Test fun advancedSettingsHideBothUrlsAndInvalidProfilesNeverBecomeActive() {
+        val store = AppSettingsStore(compose.activity)
+        try {
+            store.set("app_language", "en")
+            val url = "https://home.invalid/private"
+            store.set("analytics_endpoint", url)
+            store.set("ha_webhook_url", url)
+            store.set(TransitSources.SETTING_REGION_ID, BuiltInRegionProfiles.LOCAL_ONLY.id)
+            val settings = store.current()
+            compose.setContent {
+                MitfahrtTheme {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        for (key in listOf("analytics_endpoint", "ha_webhook_url")) {
+                            androidx.compose.material3.Text(settingSummary(SettingsCatalog.byKey.getValue(key), settings))
+                        }
+                        CustomSourcesCard()
+                    }
+                }
+            }
+            compose.onAllNodesWithText("Address saved").assertCountEquals(2)
+            compose.onNodeWithText(url, substring = true).assertDoesNotExist()
+            compose.onNode(hasSetTextAction()).performTextInput("invalid profile")
+            compose.onNodeWithText("Review preview").performScrollTo().performClick()
+            compose.onNodeWithText("Invalid profile.", substring = true).assertExists()
+            compose.onNodeWithText("No custom sources installed.").assertExists()
+            assertEquals(BuiltInRegionProfiles.LOCAL_ONLY.id, store.current().regionProfile().id)
+        } finally { store.close() }
+    }
 }

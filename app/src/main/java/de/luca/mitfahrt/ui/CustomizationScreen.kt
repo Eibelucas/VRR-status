@@ -33,6 +33,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.ui.res.stringResource
+import de.luca.mitfahrt.R
 import de.luca.mitfahrt.MitfahrtApplication
 import de.luca.mitfahrt.data.*
 import kotlinx.coroutines.Dispatchers
@@ -294,8 +296,13 @@ private fun SettingControl(definition: SettingDefinition, settings: AppSettings,
     }
 }
 
-private fun settingSummary(definition: SettingDefinition, settings: AppSettings): String {
+private val SettingDefinition.isEndpoint: Boolean
+    get() = key == "ha_webhook_url" || key == "analytics_endpoint"
+
+@Composable
+internal fun settingSummary(definition: SettingDefinition, settings: AppSettings): String {
     val value = settings.string(definition.key)
+    if (definition.isEndpoint) return stringResource(if (value.isBlank()) R.string.integrations_unset else R.string.integrations_saved)
     if (definition.key == "trip_excluded_stops") return ExcludedTripStops.decode(value).size.let { if (it == 0) "Keine" else "$it ausgewählt" }
     if (definition.key == "line_route_colors") return TransitColors.decode(value).size.let { if (it == 0) "Standardfarben" else "$it eigene Farben" }
     definition.choices.firstOrNull { it.value == value }?.let { return it.label }
@@ -345,6 +352,16 @@ private fun listChoices(key: String): List<SettingChoice> = when (key) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingEditor(definition: SettingDefinition, settings: AppSettings, context: Context, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    if (definition.isEndpoint) {
+        AlertDialog(onDismissRequest = onDismiss, title = { Text(definition.title) }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                EndpointEditor(definition.key, settings.string(definition.key), onSave)
+            }
+        }, confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.gtfs_cancel)) }
+        })
+        return
+    }
     var text by remember(definition.key) { mutableStateOf(settings.string(definition.key)) }
     val listChoices = remember(definition.key) { listChoices(definition.key) }
     val app = context.applicationContext as? MitfahrtApplication

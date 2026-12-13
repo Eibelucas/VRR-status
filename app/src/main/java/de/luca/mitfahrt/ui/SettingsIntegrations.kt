@@ -1,7 +1,5 @@
 package de.luca.mitfahrt.ui
 
-import de.luca.mitfahrt.R
-import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,13 +7,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -31,11 +35,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.luca.mitfahrt.MitfahrtApplication
+import de.luca.mitfahrt.R
 import de.luca.mitfahrt.analytics.OptInAnalytics
 import de.luca.mitfahrt.data.CustomSourceProfilesStore
 import de.luca.mitfahrt.tracking.HomeAssistantWebhook
@@ -45,48 +60,86 @@ import org.json.JSONObject
  *  profiles and the app language (Roadmap 4 D). All of it is off/local by default. */
 
 @Composable
+private fun IntegrationToggle(title: String, description: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(value = checked, role = Role.Switch, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        Switch(checked = checked, onCheckedChange = null)
+    }
+    Text(description, color = Soft, fontSize = 13.sp, lineHeight = 19.sp)
+}
+
+@Composable
+internal fun EndpointEditor(key: String, saved: String, save: (String) -> Unit) {
+    val webhook = key == "ha_webhook_url"
+    val label = stringResource(if (webhook) R.string.integrations_hook_url else R.string.integrations_endpoint)
+    val button = stringResource(if (webhook) R.string.integrations_save_hook else R.string.integrations_save_endpoint)
+    var draft by remember(key, saved) { mutableStateOf(saved) }
+    var visible by remember(key, saved) { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { visible = false }
+    val target = draft.trim()
+    val warning = remember(webhook, target) {
+        val valid = if (webhook) HomeAssistantWebhook.isValidWebhookUrl(target) else OptInAnalytics.isValidEndpoint(target)
+        when {
+            target.isEmpty() -> null
+            !valid -> R.string.integrations_invalid
+            target.startsWith("http://", true) && !android.security.NetworkSecurityPolicy.getInstance()
+                .isCleartextTrafficPermitted(java.net.URI(target).host) -> R.string.integrations_http
+            else -> null
+        }
+    }
+    OutlinedTextField(
+        value = draft, onValueChange = { draft = it; if (it.isEmpty()) visible = false }, modifier = Modifier.fillMaxWidth(),
+        singleLine = true, label = { Text(label) }, isError = warning != null,
+        // A webhook path can be a private token. Never expose a stored path in the settings overview.
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            if (draft.isNotEmpty()) IconButton(onClick = { visible = !visible }) {
+                Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    stringResource(if (visible) R.string.integrations_hide else R.string.integrations_show))
+            }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        supportingText = {
+            if (warning != null) Text(stringResource(warning))
+            else if (target.isNotEmpty() && saved == target) Text(stringResource(R.string.integrations_saved))
+        }
+    )
+    OutlinedButton(shape = ControlShape, onClick = { save(target) },
+        enabled = target != saved && warning == null, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(if (target.isEmpty() && saved.isNotEmpty()) stringResource(R.string.integrations_remove) else button)
+    }
+}
+
+@Composable
 internal fun PrivacyAnalyticsCard() {
     val store = rememberAppSettingsStore()
     val settings by store.state.collectAsStateWithLifecycle()
     var generation by remember { mutableIntStateOf(0) }
-    // Fresh gadfly-free instance reads the live store; revoking wipes its queue immediately.
     val analytics = remember(store, generation) {
         OptInAnalytics(
             enabled = { store.state.value.bool("analytics_opt_in", false) },
             endpoint = { store.state.value.string("analytics_endpoint") }
         )
     }
-    var endpoint by remember(settings.string("analytics_endpoint")) { mutableStateOf(settings.string("analytics_endpoint")) }
+    fun setOptIn(on: Boolean) {
+        if (!on) analytics.revoke()
+        store.set("analytics_opt_in", on.toString())
+        if (on) generation++
+    }
     val enabled = settings.bool("analytics_opt_in", false)
     AppCard(Modifier.fillMaxWidth(), shape = Shape, colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Freiwillige Nutzungsanalyse", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                    Text("Standardmäßig aus. Es werden nur diese vier groben Zähler verwendet:", color = Soft, fontSize = 13.sp, lineHeight = 18.sp)
-                }
-                Switch(checked = enabled, onCheckedChange = { on ->
-                    if (!on) analytics.revoke()
-                    store.set("analytics_opt_in", on.toString())
-                    if (on) generation++ // fresh instance after a revoke in this process
-                })
+            IntegrationToggle(stringResource(R.string.integrations_analytics),
+                stringResource(R.string.integrations_analytics_info), enabled, ::setOptIn)
+            Text(stringResource(R.string.integrations_analytics_counts), color = Soft, fontSize = 13.sp, lineHeight = 19.sp)
+            Text(stringResource(R.string.integrations_analytics_privacy), color = Paper, fontSize = 13.sp, lineHeight = 19.sp)
+            EndpointEditor("analytics_endpoint", settings.string("analytics_endpoint")) {
+                store.set("analytics_endpoint", it)
             }
-            Text("• App-Version (nur die Versionsnummer)\n" +
-                "• Grobe Fehlerkategorie (z. B. „Zeitüberschreitung“, ohne Inhalt)\n" +
-                "• Ladezeit-Bereich (z. B. „unter 1 Sekunde“)\n" +
-                "• Handy/Uhr-Abgleich (nur: stimmt überein oder nicht)",
-                color = Soft, fontSize = 13.sp, lineHeight = 19.sp)
-            Text("Keine Koordinaten, keine Haltestellen, keine Routen, keine Geräte-IDs, keine Monetarisierung. Ohne eigenen Endpunkt bleibt alles auf diesem Gerät.",
-                color = Paper, fontSize = 13.sp, lineHeight = 19.sp)
-            OutlinedTextField(value = endpoint, onValueChange = { endpoint = it }, modifier = Modifier.fillMaxWidth(),
-                singleLine = true, label = { Text("Eigener Endpunkt (optional, nur HTTPS oder lokal)") },
-                isError = endpoint.isNotBlank() && !OptInAnalytics.isValidEndpoint(endpoint.trim()))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(shape = ControlShape, onClick = { store.set("analytics_endpoint", endpoint.trim()) },
-                    enabled = endpoint.trim() == settings.string("analytics_endpoint") || OptInAnalytics.isValidEndpoint(endpoint.trim()),
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Endpunkt speichern") }
-                if (enabled) TextButton(onClick = { analytics.revoke(); store.set("analytics_opt_in", "false"); generation++ },
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Sofort löschen & ausschalten") }
+            if (enabled) TextButton(onClick = { setOptIn(false) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.integrations_revoke))
             }
         }
     }
@@ -96,37 +149,34 @@ internal fun PrivacyAnalyticsCard() {
 internal fun HomeAssistantCard() {
     val store = rememberAppSettingsStore()
     val settings by store.state.collectAsStateWithLifecycle()
-    var url by remember(settings.string("ha_webhook_url")) { mutableStateOf(settings.string("ha_webhook_url")) }
     val enabled = settings.bool("ha_webhook_enabled", false)
-    val events = settings.csv("ha_webhook_events").toSet()
+    val events = HomeAssistantWebhook.parseEvents(settings.string("ha_webhook_events"))
+    val target = settings.string("ha_webhook_url")
     AppCard(Modifier.fillMaxWidth(), shape = Shape, colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Home Assistant (lokaler Webhook)", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                    Text("Standardmäßig aus. Gesendet werden nur Ereignisname, Linie und Zeitpunkt an dein eigenes Zuhause (lokales Netzwerk oder HTTPS). Keine Hintergrund-Ortung, keine Standorte.",
-                        color = Soft, fontSize = 13.sp, lineHeight = 18.sp)
-                }
-                Switch(checked = enabled, onCheckedChange = { store.set("ha_webhook_enabled", it.toString()) })
+            IntegrationToggle(stringResource(R.string.integrations_webhook),
+                stringResource(R.string.integrations_webhook_info), enabled) {
+                store.set("ha_webhook_enabled", it.toString())
             }
-            OutlinedTextField(value = url, onValueChange = { url = it }, modifier = Modifier.fillMaxWidth(),
-                singleLine = true, label = { Text("Webhook-Adresse (HTTPS oder lokal/LAN)") },
-                isError = url.isNotBlank() && !HomeAssistantWebhook.isValidWebhookUrl(url.trim()))
-            OutlinedButton(shape = ControlShape, onClick = { store.set("ha_webhook_url", url.trim()) },
-                enabled = url.trim() == settings.string("ha_webhook_url") || HomeAssistantWebhook.isValidWebhookUrl(url.trim()),
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Webhook-Adresse speichern") }
-            Text("Ereignisse", fontWeight = FontWeight.Medium)
+            EndpointEditor("ha_webhook_url", target) { store.set("ha_webhook_url", it) }
+            Text(stringResource(R.string.integrations_events), fontWeight = FontWeight.Medium,
+                modifier = Modifier.semantics { heading() })
+            if (enabled && (target.isBlank() || events.isEmpty())) {
+                Text(stringResource(if (target.isBlank()) R.string.integrations_missing_url else R.string.integrations_empty_events),
+                    fontSize = 13.sp, lineHeight = 19.sp, color = Soft)
+            }
             listOf(
-                HomeAssistantWebhook.EVENT_RIDE_STARTED to "Fahrt begonnen",
-                HomeAssistantWebhook.EVENT_EXIT_APPROACHING to "Ausstieg steht bevor",
-                HomeAssistantWebhook.EVENT_RIDE_ENDED to "Fahrt beendet"
+                HomeAssistantWebhook.EVENT_RIDE_STARTED to R.string.integrations_started,
+                HomeAssistantWebhook.EVENT_EXIT_APPROACHING to R.string.integrations_approach,
+                HomeAssistantWebhook.EVENT_RIDE_ENDED to R.string.integrations_ended
             ).forEach { (event, label) ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = event in events, onCheckedChange = { checked ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(value = event in events, role = Role.Checkbox) { checked ->
                         val next = if (checked) events + event else events - event
                         store.set("ha_webhook_events", next.joinToString(","))
-                    })
-                    Text(label)
+                    }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Checkbox(checked = event in events, onCheckedChange = null)
+                    Text(stringResource(label), modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -144,38 +194,49 @@ internal fun CustomSourcesCard() {
     var profiles by remember { mutableStateOf(profilesStore.all()) }
     var draft by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<de.luca.mitfahrt.shared.transit.DeclarativeSourceProfile?>(null) }
-    var pendingMeta by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
+    var pendingMeta by remember { mutableStateOf(emptyList<Pair<Int, String>>()) }
+    var error by remember { mutableStateOf<Int?>(null) }
     fun refresh() { profiles = profilesStore.all(); settingsStore.refresh() }
     AppCard(Modifier.fillMaxWidth(), shape = Shape, colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Eigene & Community-Quellen", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            Text("Deklarative Profile (ohne ausführbaren Code). Vor dem Aktivieren siehst du Ziel, Fähigkeiten und Herkunft und kannst abbrechen.",
-                color = Soft, fontSize = 13.sp, lineHeight = 18.sp)
-            if (profiles.isEmpty()) Text("Noch keine eigenen Quellen installiert.", color = Soft, fontSize = 13.sp)
+            Text(stringResource(R.string.source_custom_heading), modifier = Modifier.semantics { heading() },
+                fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+            Text(stringResource(R.string.source_custom_text), color = Soft, fontSize = 13.sp, lineHeight = 18.sp)
+            if (profiles.isEmpty()) Text(stringResource(R.string.source_custom_empty), color = Soft, fontSize = 13.sp)
             profiles.forEach { stored ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                val name = stored.profile.displayName
+                val toggle = stringResource(R.string.source_custom_switch, name)
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    .toggleable(value = stored.enabled, role = Role.Switch) { on ->
+                        profilesStore.setEnabled(stored.profile.id, on)
+                        refresh()
+                    }.semantics { contentDescription = toggle },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text(stored.profile.displayName, fontWeight = FontWeight.Medium)
+                        Text(name, fontWeight = FontWeight.Medium)
                         Text(stored.profile.sources.joinToString(", ") { it.displayName }, color = Soft, fontSize = 12.sp)
                     }
+                    Switch(checked = stored.enabled, onCheckedChange = null)
+                }
+                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (stored.enabled && stored.serverBaseUrl.isNotBlank()) {
-                        TextButton(onClick = { select(stored.profile.id) }) { Text("Nutzen") }
+                        TextButton(onClick = { select(stored.profile.id) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(stringResource(R.string.source_custom_use))
+                        }
                     }
-                    Switch(checked = stored.enabled, onCheckedChange = { on ->
-                        profilesStore.setEnabled(stored.profile.id, on); refresh()
-                    })
+                    val delete = stringResource(R.string.source_custom_delete, name)
                     TextButton(onClick = { profilesStore.delete(stored.profile.id); refresh() },
-                        modifier = Modifier.heightIn(min = 48.dp)) {
-                        androidx.compose.material3.Icon(Icons.Outlined.Delete, "Quelle löschen", tint = MaterialTheme.colorScheme.error)
-                        Text("Löschen", color = MaterialTheme.colorScheme.error)
+                        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = delete }) {
+                        Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error)
+                        Text(stringResource(R.string.source_custom_remove), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
             OutlinedTextField(value = draft, onValueChange = { draft = it.take(64_000); error = null },
                 modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5,
-                label = { Text("Profil-JSON einfügen") },
-                supportingText = { Text(error ?: "Erst Vorschau prüfen, dann aktivieren.") })
+                label = { Text(stringResource(R.string.source_custom_label)) },
+                isError = error != null,
+                supportingText = { Text(stringResource(error ?: R.string.source_custom_help)) })
             OutlinedButton(shape = ControlShape, enabled = draft.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp), onClick = {
                 runCatching {
                     val root = JSONObject(draft)
@@ -185,39 +246,46 @@ internal fun CustomSourcesCard() {
                     pendingUrl = preview.serverBaseUrl
                     pending = preview.profile
                     pendingMeta = listOfNotNull(
-                        root.optString("attribution").ifBlank { null }?.let { "Herkunft: $it" },
-                        root.optString("license").ifBlank { null }?.let { "Lizenz: $it" },
-                        profileObj.optString("attribution").ifBlank { null }?.let { "Herkunft: $it" },
-                        profileObj.optString("license").ifBlank { null }?.let { "Lizenz: $it" },
-                        pendingUrl.ifBlank { null }?.let { "Ziel: $it" }
-                    ).joinToString("\n")
-                }.onFailure { error = "Kein gültiges Profil-JSON: ${it.message}" }
-            }) { Text("Vorschau prüfen") }
+                        root.optString("attribution").ifBlank { null }?.let { R.string.source_custom_origin to it },
+                        root.optString("license").ifBlank { null }?.let { R.string.source_custom_license to it },
+                        profileObj.optString("attribution").ifBlank { null }?.let { R.string.source_custom_origin to it },
+                        profileObj.optString("license").ifBlank { null }?.let { R.string.source_custom_license to it },
+                        pendingUrl.ifBlank { null }?.let { R.string.source_custom_destination to it }
+                    ).distinct()
+                }.onFailure { error = R.string.source_custom_invalid }
+            }) { Text(stringResource(R.string.source_custom_review)) }
         }
     }
     pending?.let { profile ->
-        AlertDialog(onDismissRequest = { pending = null }, title = { Text("Quelle vor dem Aktivieren prüfen") },
+        AlertDialog(onDismissRequest = { pending = null }, title = { Text(stringResource(R.string.source_custom_dialog)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(profile.displayName, fontWeight = FontWeight.SemiBold)
-                    Text("Kennung: ${profile.id}", color = Soft, fontSize = 13.sp)
+                    Text(stringResource(R.string.source_custom_id, profile.id), color = Soft, fontSize = 13.sp)
                     profile.sources.forEach { source ->
                         Text("• ${source.displayName} (${source.id})", fontSize = 13.sp)
-                        Text("  Fähigkeiten: ${source.capabilities.joinToString(", ") { it.name }} · ${source.connectionMode.name}",
+                        Text(stringResource(R.string.source_custom_features, source.capabilities.joinToString(", ") { it.name }, source.connectionMode.name),
                             color = Soft, fontSize = 12.sp)
-                        if (source.notes.isNotBlank()) Text("  Hinweis/Lizenz: ${source.notes}", color = Soft, fontSize = 12.sp)
+                        if (source.notes.isNotBlank()) Text(stringResource(R.string.source_custom_notice, source.notes), color = Soft, fontSize = 12.sp)
                     }
-                    if (pendingMeta.isNotBlank()) Text(pendingMeta, color = Soft, fontSize = 12.sp)
-                    Text("Erst mit „Aktivieren“ wird die Quelle verwendet. Deaktivieren und Löschen geht jederzeit hier.",
+                    pendingMeta.forEach { (label, value) ->
+                        Text(stringResource(label, value), color = Soft, fontSize = 12.sp)
+                    }
+                    Text(stringResource(R.string.source_custom_consent),
                         color = Soft, fontSize = 12.sp)
                 }
             },
             confirmButton = { Button(shape = ControlShape, onClick = {
-                profilesStore.upsert(profile, serverBaseUrl = pendingUrl)
-                if (pendingUrl.isNotBlank()) select(profile.id)
-                refresh(); pending = null; draft = ""
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Aktivieren") } },
-            dismissButton = { TextButton(onClick = { pending = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Abbrechen") } })
+                runCatching {
+                    profilesStore.upsert(profile, serverBaseUrl = pendingUrl)
+                    if (pendingUrl.isNotBlank()) select(profile.id)
+                    refresh()
+                    draft = ""
+                    error = null
+                }.onFailure { error = R.string.source_custom_save_failed }
+                pending = null
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.source_custom_enable)) } },
+            dismissButton = { TextButton(onClick = { pending = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.gtfs_cancel)) } })
     }
 }
 
