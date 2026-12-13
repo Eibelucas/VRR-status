@@ -1,9 +1,9 @@
 # Testanleitung: Mitfahrt 26.12.1 (`test/android-next-261210`)
 
-Der dokumentierte Android-35-Upgrade-Test gilt nur für `74fce72`. Beim aktuellen
-Stand schlug der WHPX-Zugriff mit `0x80070005` fehl. Die Softwareemulation blieb
-in ADB offline. Ein erneuter Start- und Upgrade-Nachweis steht aus. Die Ergebnisse
-der automatisierten Prüfungen stehen in `docs/ROADMAP_CHECKLIST.md`.
+Der [Android-15-Test](https://github.com/Eibelucas/VRR-status/actions/runs/49141555631/job/151168494655) hat die veröffentlichten Handy-APKs
+von 26.12.0 auf 26.12.1 aktualisiert. Der Lauf fand auf GitHub Actions statt.
+Lokal scheiterte WHPX mit `0x80070005`. Weitere Ergebnisse stehen in der
+[Roadmap](ROADMAP_CHECKLIST.md).
 
 ## Automatische Prüfungen im Projektstamm
 
@@ -14,6 +14,7 @@ der Gradle-Wrapper als `.\gradlew.bat`.
 ```powershell
 python -m pip install aiohttp PyYAML Jinja2 tzdata
 python -m unittest discover -s scripts -p "test_*.py"
+python -m unittest discover -s app/src/test/python -p test_release_upgrade.py
 python -m unittest discover -s server/tests
 python -m unittest discover -s homeassistant/tests
 python app/src/test/python/server_integration.py
@@ -108,7 +109,58 @@ Assistant Core Benachrichtigung, Sprachausgabe und Kiosk separat einschalten
 und zwei aufeinanderfolgende Störungen bei dauerhaft aktivem Sensor auslösen.
 Die ankommenden Ereignisse und die tatsächliche Ausgabe getrennt prüfen.
 
-## Ausstehender Android-35-Lauf
+## Automatischer Upgrade-Test auf Android 15
+
+Der PR-Job `published-upgrade-api35` prüft die Dateien des öffentlichen
+Releases mit `python scripts/check_published_release.py Eibelucas/VRR-status v26.12.1`.
+Dafür benötigt er GitHub-Lesezugriff, die GitHub CLI und Build Tools 36.0.0.
+Bei einem vorhandenen Tag müssen Download, Signatur, Metadaten und Prüfsummen
+stimmen. Übertragungsfehler brechen die Prüfung ab. Der PR veröffentlicht nichts.
+
+Der Gerätetest läuft ausschließlich auf einem frisch erstellten AOSP-Test-AVD
+(API 35, x86_64, userdebug, keine vorhandene Mitfahrt-Installation). Er verwendet
+`adb root` für die fiktiven Testeinstellungen und den Vergleich der lokalen Daten.
+Die beiden APKs werden zuerst gegen ihre festen SHA-256-Werte geprüft.
+Die Seriennummer im Befehl muss zum gesonderten Test-AVD gehören.
+
+```powershell
+python app/src/test/python/release_upgrade.py --serial emulator-5554
+```
+
+Der Test setzt die Bildschirmgröße auf 900 × 2100 Pixel bei 320 dpi. Er importiert
+in 26.12.0 ein fiktives Archiv über den Systemdialog und installiert 26.12.1 mit
+`adb install -r`. Die Benutzerkennung, die Inhalte der drei JSON-Speicher in
+SharedPreferences und die fünf aktiven Fahrplandateien müssen erhalten bleiben.
+Der Test startet die App mit jedem Alias neu und kontrolliert die exklusive Auswahl.
+Bei Abbruch bleibt der erste Fahrplan aktiv. Nach Bestätigung und Prozessneustart
+müssen die Daten des zweiten Fahrplans erscheinen. Der Dialog muss identische Plan- und Anzeigezeit, den neuen Fahrplan und eine fehlende Livebeobachtung ausweisen.
+
+VRR bleibt ausgeschaltet. Die App startet mit dem lokalen Gebiet und manueller
+Updatesuche. Nach der Prüfung des lokalen Fahrplans setzt der Test bei gestoppter
+App das mit VRR ausgestattete Profil ein. Der VRR-Schalter bleibt aus. Bei drei
+Kaltstarts wird dieselbe fiktive Abfahrt mit wechselnder Herkunft bereitgestellt.
+Nur bei einer ausdrücklich lokalen Quelle muss die Fahrt erscheinen. Bei
+VRR-Herkunft und bei fehlender Herkunft muss auch nach erneuter Abfrage der
+Hinweis auf den abgeschalteten Dienst erscheinen. Der Inhalt der vorbereiteten
+Datei wird nach jedem Versuch erneut gelesen. Zum Schluss stellt der Test das
+lokale Profil wieder her.
+
+Der Test liest vor der Updateprüfung die Netzwerkstatistik der
+App mit `dumpsys netstats`. Erst danach löst er in den Einstellungen die
+GitHub-Updateprüfung aus. Android muss nun für dieselbe Benutzerkennung
+empfangene und gesendete Bytes melden. Ein fehlender Zähler in beiden Phasen
+gilt als Fehler. Der Test installiert kein weiteres Update. Die Statistik
+zählt den von Android erfassten Verkehr der gesamten App. Sie enthält keine
+einzelnen Zieladressen oder Daten anderer Apps.
+
+Für einen aktiven Wechsel der Quelle und die gekoppelte Uhr bleibt die
+zusätzliche Geräteprüfung erforderlich.
+
+Die Dateien unter `app/build/reports/release-upgrade/` enthalten die
+Prüfschritte, die Netzwerkstatistik und Aufnahmen mit fiktiven Daten.
+GitHub bewahrt das Artefakt `published-upgrade-api35` 14 Tage auf.
+
+## Ergänzende Geräteprüfung
 
 1. Nur einen gesonderten Test-AVD mit `-no-window -no-audio -gpu swiftshader_indirect -no-snapshot`
    starten. ADB-Befehle mit der expliziten Seriennummer des Test-AVD ausführen.

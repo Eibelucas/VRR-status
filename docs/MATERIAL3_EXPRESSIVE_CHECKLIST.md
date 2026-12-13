@@ -39,8 +39,8 @@ und die [Compose-Semantik](https://developer.android.com/develop/ui/compose/acce
 | Einstieg und Korrektur | Breite Aktionen stehen bei großer Schrift untereinander. Die Zeitquelle unterscheidet GPS, Fahrzeugposition, Betreiberprognose und Fahrplan. | Die englischen Korrekturen und die Rückkehr zur Planzeit werden in `ExpressiveAccessibilityTest` geprüft. |
 | Darstellung | Die sechs Farbfelder umbrechen und sind mindestens 48 × 48 dp groß. | Der Test wechselt zwischen kompakt, großzügig und Standard. `normal` ist wieder der gespeicherte Standardwert. Er bedient die Schalter für hohen Kontrast und reduzierte Bewegung. |
 | Integrationen | Analyse- und Webhook-Adressen sind im einfachen und im erweiterten Editor verdeckt. Die Eingabe lässt sich einblenden und löschen. | Tests prüfen Maskierung, Ereigniswahl und fehlerhafte Profilvorschauen. Nach `ON_PAUSE` ist die Anzeige wieder verdeckt. |
-| Einstellungen | Sieben Akzentoptionen, Statusvorschau, adaptive Symbolvorschau und Auswahlgruppe, Sprachwahl unabhängig vom Gebiet. | `AppIconManagerTest` prüft alle vier Aliaswechsel bei API 35 und 36. Der Komponententest wählt das dunkle Symbol aus und prüft Auswahlzustand und Sprache bei 150 % Schrift. Die tatsächliche Launcher-Darstellung ist offen. |
-| Lokaler Fahrplan | Getrennte Schaltflächen für Abbruch und Übernahme. Die Rückmeldung nach einem Import ist für Bedienungshilfen als `LiveRegionMode.Polite` markiert und folgt der Sprachwahl. | `MainActivityOfflineTest` startet die echte Activity auf Robolectric API 35. Ein simulierter Anbieter beantwortet `ACTION_OPEN_DOCUMENT`. Abbruch, Übernahme, Fehler beim nächsten Archiv und Sprachwechsel sind abgedeckt. Der Systemdialog auf einem Gerät bleibt offen. |
+| Einstellungen | Sieben Akzentoptionen, Statusvorschau, adaptive Symbolvorschau und Auswahlgruppe, Sprachwahl unabhängig vom Gebiet. | `AppIconManagerTest` prüft alle vier Aliaswechsel bei API 35 und 36. Der Komponententest wählt das dunkle Symbol aus und prüft Auswahlzustand und Sprache bei 150 % Schrift. Der API-35-Emulator prüft alle vier Paketmanager-Einträge einzeln durch einen Kaltstart. Die sichtbaren Symbole in One UI und einem zweiten Launcher bleiben offen. |
+| Lokaler Fahrplan | Getrennte Schaltflächen für Abbruch und Übernahme. Die Rückmeldung nach einem Import ist für Bedienungshilfen als `LiveRegionMode.Polite` markiert und folgt der Sprachwahl. | `MainActivityOfflineTest` startet die echte Activity auf Robolectric API 35. Ein simulierter Anbieter beantwortet `ACTION_OPEN_DOCUMENT`. Abbruch, Übernahme, Fehler beim nächsten Archiv und Sprachwechsel sind abgedeckt. Der Android-15-Emulator führt zusätzlich einen Import über den Systemdialog mit beiden veröffentlichten Handy-APKs durch. |
 | Kontrast | Vordergrundwahl für Akzente und hoher Kontrast. | `AppAppearanceThemesTest` prüft ausgewählte Hell-/Dunkel- und Statuspaare sowie 256 Graustufen auf mindestens 4,5 zu 1. Keine vollständige WCAG-AA-Abnahme. |
 | Wear | `AppScaffold`, `ScreenScaffold`, `TransformingLazyColumn` und `EdgeButton`. Das Wear-Theme verwendet `MotionScheme.expressive()`. Die Handy-Einstellung, `LocalReduceMotion` und deaktivierte Systemanimationen können die Bewegung unterbinden. | `WatchScreenAccessibilityTest` prüft die Einstellung und die Wear-Vorgabe getrennt. Bei 225 dp und 150 % Schrift sind Zeitansage und Quelle auf Deutsch und Englisch erreichbar. Der Auslöser ist mindestens 48 dp hoch. Bei 192 dp und normaler Schrift verschwinden Livezeit und Steig nach Abschalten von VRR. Acht ausgewählte Farbpaare erreichen 4,5 zu 1. |
 
@@ -50,7 +50,7 @@ wurden dafür nicht eingeführt. Die App verwendet weiterhin auch bestehende Kom
 
 ## Ausstehende Abnahme
 
-- [ ] Headless-Android-35 mit installierter Release-APK, Update, Prozessneustart und Systemanimationen.
+- [ ] Bedienung mit eingeschalteten Systemanimationen und unterschiedlichen Geschwindigkeiten auf einem Gerät.
 - [ ] TalkBack-Fokus, Ansagen und Bedienbarkeit über vollständige Abläufe, auch in kleinen Fenstern.
 - [ ] Dynamische Systempaletten, Fehlerzustände und Kontraste aller übrigen Screens.
 - [ ] Samsung One UI und zweiter Launcher, physische Galaxy Watch 5 Pro mit Kachel und Komplikationen.
@@ -61,4 +61,14 @@ aus `ExpressiveAccessibilityTest` und eine Aufnahme der `MainActivity` liegen un
 aus `WatchScreenAccessibilityTest` liegen unter `wear/build/reports/expressive/`.
 Drei davon verwenden 150 % Schrift und zwei normale Schriftgröße. Die Uhr läuft
 unter Robolectric mit runder Konfiguration. Die gespeicherten Bildflächen sind
-quadratisch. Der Android-35-Emulator erreichte keinen nutzbaren ADB-Zustand.
+quadratisch.
+
+### Installierte Release-APKs
+
+Der [Test ohne sichtbares Emulatorfenster auf Android 15](https://github.com/Eibelucas/VRR-status/actions/runs/49141555631/job/151168494655) startet die veröffentlichten
+Handy-Versionen 26.12.0 und 26.12.1 mit dem Android-Paketmanager. Bei 150 % Schrift
+und hohem Kontrast prüft er die GTFS-Vorschau, die Übernahme und die Erklärung
+der Planzeit im Dialog für reduzierte Bewegung. Die Android-Systemanimationen
+waren im Test ausgeschaltet. Die Aufnahmen zeigen weiterhin deutsche
+Detailtexte in der englischen Version 26.12.1, darunter „GTFS lokal“ in der
+Zeitquelle und die Karte für persönliche Ankünfte. Der Hardwaretest bleibt offen.
