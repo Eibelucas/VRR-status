@@ -33,11 +33,29 @@ Die Umstiegskarte auf dem Handy, die laufende Fahrtmeldung, ihre Kartenschaltfl�
 Steigwechsel sowie die Hinweise zu Verspätungen und Anschlüssen berücksichtigen
 die Sprachwahl. Auf der Uhr gilt dies auch für die Umstiegsaktion, Steig und Gleis,
 leere Listen und den Schnellstart. Texte aus eigenen Vorlagen bleiben unverändert.
-Der Abgleich beider Hauptdateien pro Modul ergab identische Schlüssel und
-übereinstimmende nummerierte Formatargumente. Der Abgleich mit `aapt2 dump resources`
-bestätigte alle seit `5a89aa4` hinzugefügten 92 Textpaare auf dem Handy und sieben
-auf der Uhr in beiden Buildvarianten. Bei der Geräteabnahme bleiben
-Benachrichtigungskanäle nach einem Sprachwechsel und die tatsächliche Sprachausgabe offen.
+Auch Favoriten, Haltestellen in der Nähe, die Kartenansicht im Widget,
+die Quellenanzeige auf der Uhr und die Meldungen zu Größenlimits beim
+Fahrplanimport folgen der App-Sprache. Ein Sprachwechsel kann selbst eine
+bereits sichtbare Fehlermeldung zum importierten Archiv neu beschriften.
+
+### Geprüfte Sprachressourcen
+
+| Modul | XML-Paare Deutsch und Englisch | Debug-APK | Release-APK |
+|---|---:|---:|---:|
+| Handy | 748 Texte und 8 Pluralgruppen | 756 | 754 |
+| Widgets | 23 Texte | 23 | 23 |
+| Wear | 164 Texte und 7 Pluralgruppen | 171 | 167 |
+| **Summe** | **950** | **950** | **944** |
+
+Die Tests vergleichen Schlüssel, Pluralformen und nummerierte Formatargumente.
+Für die APKs wurden die Texte und Pluralformen aus `aapt2 dump resources` mit
+den deutschen und englischen XML-Werten abgeglichen. Der Release-Build entfernt
+sechs unreferenzierte Schlüssel. Auf dem Handy betrifft das `nav_nearby` und
+`nav_reports`, auf der Uhr `action_board`, `action_exit`, `nav_home` und
+`status_on_demand`. Alle seit `96de4c0` hinzugekommenen 399 Hauptschlüssel auf
+dem Handy und 97 auf der Uhr liegen in beiden APK-Varianten vor. Die Zahlen
+beschreiben die Ressourcen. Sie messen keinen Übersetzungsgrad der gesamten App.
+Die Sprachausgabe und die Kanäle nach einem Sprachwechsel bleiben am Gerät zu prüfen.
 
 Die Uhr übernimmt `app_language` über die Begleitdaten. Bei „System“ verwendet sie
 die Sprache der Uhr. Navigation, Kernaktionen und Zeitauskunft sind übersetzt.
@@ -45,7 +63,7 @@ Die Vorschauen der Komplikationen folgen der Gerätesprache. In App und Wear ist
 Aufteilung nach Sprache für Bundles deaktiviert, damit beide Übersetzungen lokal
 verfügbar bleiben. Geprüft wurden die APKs. Die Bundle-Installation bleibt offen.
 Einzelne Detailtexte, Fehler, Quellenbezeichnungen, Karten, Widget-Zeilen und
-Komplikationen bleiben teilweise deutsch. Die Hauptdateien `strings.xml` enthalten auf dem Handy 357 und auf der Uhr 75 Schlüssel, jeweils deckungsgleich für Deutsch und Englisch. Das belegt nur die vorhandenen Ressourcen.
+Komplikationen bleiben teilweise deutsch.
 
 `ExpressiveAccessibilityTest` wechselt bei konstantem lokalem Betriebsgebiet
 und ausgeschaltetem VRR von Deutsch auf Englisch. Der Test prüft auch den

@@ -109,7 +109,7 @@ Cloud-Dienste installiert.
 Der Dialog führt in vier Schritten durch die lokale Einrichtung:
 
 1. **Server:** Adresse des lokalen Mitfahrt-Servers, zum Beispiel
-   `http://192.168.1.20:8080`. Die Integration ruft `/api/v1/health` und
+   `http://fahrplan.example.invalid:8080`. Die Integration ruft `/api/v1/health` und
    `/api/v1/profiles` auf. Fehlerhafte Adressen, eingebettete Zugangsdaten
    und fremde Vertragsversionen werden abgelehnt.
 2. **Region:** Auswahl des Quellenprofils. Angezeigt werden Anzeigename und
@@ -146,22 +146,27 @@ Die Abfahrtstabelle im Attribut `departures` enthält je Fahrt unter anderem
 `status_label`, `delay_minutes`, `cancelled`, `booking_required`,
 `source_name`, `data_age_seconds` und `last_successful_fetch`.
 
-### 4.1 Status- und Stale-Regeln
+### 4.1 Status und Aktualität
 
-- **Live:** Echtzeitdaten der Quelle, Datenalter höchstens 120 Sekunden.
-- **Fahrplan:** reine Sollzeiten, keine Live-Prognose. Reine
-  Fahrplan-Quellen ohne `PREDICTIONS` bleiben auch dann „Fahrplan“, wenn der
-  statische Fahrplan schon länger geladen ist; nur fehlgeschlagene Abrufe
-  oder ausdrücklich veraltete Zustände ändern das.
-- **Veraltet:** bei Live-Quellen ist der letzte erfolgreiche Abruf älter als
-  120 Sekunden, oder die Quelle meldet `STALE_FALLBACK_TO_SCHEDULE`.
-  Ausfall-, Verspätungs- und Steigwechsel-Sensoren bleiben dann strikt
-  `false`.
-- **Nicht verfügbar:** der lokale Server ist nicht erreichbar. Es werden
-  keine Störungen gemeldet.
+- **Live** gilt für aktuelle Prognosen. Die Grenze schließt 120 Sekunden ein.
+  Bei 121 Sekunden verfällt die Prognose. Der ältere Wert aus dem berechneten
+  Alter der Beobachtung und dem gemeldeten Alter bestimmt die Gültigkeit.
+  Die seit dem Abruf verstrichene Zeit wird beim Auswerten berücksichtigt.
+- **Fahrplan** steht für Sollzeiten. Rein statische Quellen ohne Live-Fähigkeit
+  behalten diesen Zustand unabhängig vom Alter der Fahrplandatei.
+- **Veraltet** kennzeichnet alte Live-Daten. Fehlen sowohl `observedAt` als
+  auch ein gültiges `dataAgeSeconds`, ist eine Live-Meldung unbestätigt.
+  Bei veralteten Einträgen verwenden die Tafel und die nächste Abfahrt die
+  Planzeit. Veraltete Livezeiten, Verspätungen und Ausfälle werden unterdrückt.
+  Eine frische Fahrt bleibt auswertbar, wenn nur die Altersgrenze einer anderen
+  Zeile überschritten ist. Ein insgesamt veralteter Abruf sperrt alle Live-Angaben.
+- **Nicht verfügbar** erscheint bei fehlgeschlagenem Abruf. Auch dann kann die
+  letzte Tafel noch Planzeiten zeigen. Ein Ausfall erfordert sowohl `cancelled`
+  als auch `timeState` mit dem Wert `CANCELLED` und aktuelle Daten.
 
-Die Grenze von 120 Sekunden ist bewusst konservativ. Ein kurzer
-Netzwerkaussetzer führt daher nie zu einer falschen Ausfallmeldung.
+Die Zustände werden beim Abruf und bei der Auswertung berechnet. Die Anzeige im
+Dashboard aktualisiert sich mit dem nächsten von Home Assistant veröffentlichten
+Sensorzustand. Die 120-Sekunden-Grenze ist kein eigener Aktualisierungstimer.
 
 ### 4.2 Fahrzeugpositionen
 
@@ -222,14 +227,19 @@ das Datenalter – ohne horizontales Scrollen.
 
 `homeassistant/blueprints/automation/mitfahrt/disruption_alert.yaml`
 
-Der Blueprint reagiert auf die drei Binärsensoren und ist doppelt gegen
-Fehlalarme abgesichert:
+Die Integration liefert neue Ereignisse pro beobachteter Fahrt und Störungsart.
+Der Blueprint beobachtet Änderungen an `cancellations`, `delays` und
+`platform_changes`. Damit erreicht ihn auch eine zweite Störung, während der
+Binärsensor durchgehend eingeschaltet bleibt. Er verwendet die Ereignisse aus
+dem auslösenden Zustand und fasst passende Meldungen zusammen.
+Siehe [Zustandsauslöser in Home Assistant](https://www.home-assistant.io/triggers/state/).
 
-1. Die Integration erzeugt Ereignisse nur bei frischen, bestätigten Daten
-   und dedupliziert sie pro Fahrt und Störungsart.
-2. Der Blueprint prüft zusätzlich den Quellenstatus und das Datenalter
-   (höchstens 120 Sekunden). Bei `Veraltet` oder `Nicht verfügbar` wird
-   nichts gesendet.
+Der Sensor muss aktiv sein, der Quellenstatus muss `Live` oder `Fahrplan`
+lauten und das Datenalter muss zwischen 0 und 120 Sekunden liegen. Leere Listen
+lösen keine Meldung aus. Die Integration meldet Verspätungen ab fünf Minuten.
+Die zusätzliche Grenze im Blueprint filtert die neu gelieferten Ereignisse.
+Ist die erste Meldung unter dieser Grenze, löst eine später größere Verspätung
+derselben durchgehend beobachteten Fahrt keine zweite Meldung aus.
 
 Optionale Aktionen:
 
@@ -249,8 +259,8 @@ als Entity-/Dienstname ausgewählt, nicht als Token.
 
 `homeassistant/blueprints/automation/mitfahrt/ride_status_webhook.yaml`
 
-Die Mitfahrt-App kann optional drei Ereignisse über einen lokalen Webhook
-senden:
+Die Mitfahrt-App kann drei einzeln auswählbare Ereignisse senden. Die Funktion
+ist standardmäßig ausgeschaltet.
 
 | Ereignis | Bedeutung |
 | :--- | :--- |
@@ -258,17 +268,28 @@ senden:
 | `exit_approaching` | Ausstieg nähert sich |
 | `ride_ended` | Fahrt beendet |
 
-Der Webhook ist auf `POST`, `local_only: true` und eine selbst gewählte,
-geheime Webhook-ID beschränkt. Es werden keine Standortverläufe übertragen
-und keine Hintergrund-Ortung aktiviert. Die App sendet nur den Ereignisnamen
-und optional Linie und Haltestelle.
+Der Blueprint nimmt lokal `POST` mit einer selbst gewählten geheimen Webhook-ID
+entgegen. Die App sendet `event`, `line`, `timestamp` und `schemaVersion`.
+Sie sendet weder Haltestellen noch Koordinaten und startet keine zusätzliche
+Standortabfrage. Ältere Absender dürfen weiterhin eine Haltestelle mitgeben.
+Die Schalter für Benachrichtigung und Sprachausgabe sind als
+[Blueprint-Variablen](https://www.home-assistant.io/docs/blueprint/schema/#blueprint-inputs-in-templates)
+getrennt gebunden.
 
-Beispielaufruf aus dem lokalen Netz (fiktiv):
+Für die Android-App ein im lokalen Netz erreichbares HTTPS-Ziel mit
+vertrauenswürdigem Zertifikat einrichten. Das App-Manifest setzt
+`android:usesCleartextTraffic="false"`. Der Editor meldet eine gesperrte
+HTTP-Verbindung anhand der [Android-Netzwerkrichtlinie](https://developer.android.com/reference/android/security/NetworkSecurityPolicy).
+Der [Manifest-Eintrag](https://developer.android.com/guide/topics/manifest/application-element#usesCleartextTraffic)
+bleibt auch im lokalen Netz relevant. Die JVM-Prüfung mit einem eigenen Server
+auf der Loopback-Adresse belegt keine Android-HTTPS-Verbindung.
+
+Ein fiktiver Testaufruf mit der gleichen Nutzlast wie auf dem Handy sieht so aus.
 
 ```bash
-curl -X POST "http://homeassistant.local:8123/api/webhook/<geheime-id>" \
+curl -X POST "https://automation.example.invalid/api/webhook/<geheime-id>" \
   -H "Content-Type: application/json" \
-  -d '{"event":"exit_approaching","line":"F10","stop":"Südplatz"}'
+  -d '{"event":"exit_approaching","line":"F10","timestamp":"2026-01-01T10:00:00Z","schemaVersion":1}'
 ```
 
 Die Webhook-ID gehört nicht in öffentliche Repositories oder Screenshots.
@@ -287,15 +308,16 @@ lassen sich Benachrichtigung, TTS und Kiosk-Hinweis aktivieren.
   Region, Haltestellen-ID/-Name, optionale Filter, Intervall und die
   Fahrzeug-Opt-in-Einstellung. Keine Namen, Adressen, Telefonnummern oder
   Wohnkoordinaten.
-- **Keine Bewegungsverläufe:** Home Assistant speichert nur den jeweils
-  letzten Abfahrtszustand und die letzte erfolgreiche Abrufzeit. Es gibt
-  keine Fahrtenhistorie und keine Standortchronik.
+- Die Integration verarbeitet den letzten Abfahrtszustand, die letzte erfolgreiche
+  Abrufzeit und die bereits gemeldeten Störungen. Die Speicherung von Sensorverläufen
+  durch Home Assistant hängt von der lokalen Konfiguration ab.
 - **Zugangsdaten bleiben serverseitig:** Quellen-Schlüssel und
   Lizenzdaten liegen im Mitfahrt-Server, nicht in der
   Home-Assistant-Konfiguration. Die Server-Adresse darf keine eingebetteten
   Benutzernamen/Passwörter enthalten.
-- **Keine Hintergrundortung:** Der optionale Webhook überträgt nur
-  Ereignisnamen und höchstens Linie/Haltestelle, keine Koordinaten.
+- Der optionale Webhook überträgt nur Ereignis, Linienbezeichnung, Zeitpunkt
+  und Schemaversion. Die Adresse bleibt in der Oberfläche verdeckt, bis du sie
+  einblendest. Beim Verlassen des Vordergrunds wird sie wieder verdeckt.
 - **Minimale Datenanfragen:** Die Haltestellensuche fragt nur den
   ausgewählten Suchbegriff ab; das Telefon sendet keinen Standort.
 - **Lokale Netzgrenze:** Webhook und Server sollten nur im lokalen Netz
@@ -321,18 +343,27 @@ Betriebs- oder Personendaten.
 
 ## 10. Tests
 
-Die Integrationslogik ist ohne Home-Assistant-Installation testbar. Im
-Repository-Wurzelverzeichnis:
+Die Integrationslogik ist ohne Home-Assistant-Installation testbar. Für die
+YAML- und Vorlagentests PyYAML und Jinja2 in der Testumgebung installieren.
+Im Repository-Stamm beide Befehle ausführen.
 
 ```bash
+python -m pip install PyYAML Jinja2
 python -m unittest discover -s homeassistant/tests -p "test_*.py" -v
 ```
 
 Die Tests prüfen unter anderem:
 
 - Vertragsparsing und API-Parameter,
-- Stale-Erkennung ab 120 Sekunden,
+- Ablauf nach mehr als 120 Sekunden,
 - dass veraltete oder fehlende Daten niemals Ausfall/Störung auslösen,
 - Deduplizierung pro Fahrt und Störungsart,
 - die Fahrzeug-Fähigkeitsschranke (`HIDDEN_UNSUPPORTED` → null Tracker),
-- Manifest, Übersetzungen, Dashboards und Blueprints.
+- Manifest, Übersetzungen und Dashboards,
+- beide Blueprints mit gerenderten Jinja-Vorlagen, einschließlich Schaltern für
+  Benachrichtigung und Sprachausgabe, aufeinanderfolgender Störungen und leerer Listen.
+
+Der [lokale HTTP-Vergleich](TESTANLEITUNG_NEXT.md#automatische-prüfungen-im-projektstamm)
+testet Server, Android-Adapter und Home-Assistant-Client. Die Vorlagen verwenden
+simulierte Auslöser und Sensorwerte. Der Betrieb in Home Assistant Core, echte
+Zustellaktionen und der HTTPS-Webhook auf Android bleiben gesondert zu prüfen.

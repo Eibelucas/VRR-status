@@ -12,7 +12,7 @@ Die Python-Pakete in einer getrennten Umgebung installieren. Unter Windows läuf
 der Gradle-Wrapper als `.\gradlew.bat`.
 
 ```powershell
-python -m pip install aiohttp PyYAML tzdata
+python -m pip install aiohttp PyYAML Jinja2 tzdata
 python -m unittest discover -s scripts -p "test_*.py"
 python -m unittest discover -s server/tests
 python -m unittest discover -s homeassistant/tests
@@ -41,8 +41,72 @@ während die Zeitquelle weiterhin die Erklärung öffnet. Bei fehlenden Bildern 
 ausführen. Die Alias- und Komponentenprüfung liest Manifest und DEX der erzeugten
 Release-APKs sowie die WFF-Ressource. Zusätzlich jede APK mit `apksigner verify` prüfen.
 Die drei lokal geprüften Release-APKs tragen die Android-Debugsignatur (v2).
-Der Test belegt die Signaturintegrität. Für ein veröffentlichtes Update ist der passende
-private Signaturschlüssel erforderlich.
+Die Fingerabdrücke entsprechen `release-signing.sha256` und den drei GitHub-Paketen
+der Version 26.12.0. Dieser Abgleich allein belegt noch kein installiertes Upgrade.
+
+### Release-Paket kontrollieren
+
+Die folgenden Schritte benötigen zwei neue leere Verzeichnisse außerhalb des
+Repositorys. Die Variablen `$staging` und `$output` zeigen auf diese Verzeichnisse.
+
+```powershell
+python scripts/create_update_manifest.py --apk app/build/outputs/apk/release/app-release.apk --tag v26.12.1 --output $staging
+python scripts/create_update_manifest.py --wear --apk wear/build/outputs/apk/release/wear-release.apk --tag v26.12.1 --output $staging
+Copy-Item -LiteralPath watchface/build/outputs/apk/release/watchface-release.apk -Destination (Join-Path $staging 'Mitfahrt-WatchFace-26.12.1.apk')
+python scripts/verify_prebuilt.py $staging $output
+```
+
+Jeder Befehl muss erfolgreich enden. Der vollständige Satz enthält die drei
+APKs, drei SHA-256-Dateien sowie `update.json` und `watch-update.json`.
+Die Prüfung verlangt genau einen passenden Signierer pro Paket. Sie
+vergleicht Paket, Version und Gerätetyp und prüft beim Zifferblatt die
+Watch-Face-Format-Eigenschaft. Vor Veröffentlichung die acht Dateinamen,
+Größen und SHA-256-Werte im Entwurf mit der lokalen Ausgabe abgleichen.
+
+### Oberfläche und Datenübernahme unter Robolectric
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest --tests "*MainActivityOfflineTest" --tests "*ExpressiveAccessibilityTest" --tests "*GtfsLocalImportTest" --rerun
+.\gradlew.bat :wear:testDebugUnitTest --tests "*WatchScreenAccessibilityTest" --tests "*WatchStorePolicyTest" --rerun
+```
+
+Den gefilterten Lauf vor der Gesamtprüfung oder mit bereits gesicherten
+XML-Ergebnissen ausführen. Gradle ersetzt den Ergebnisordner des jeweiligen Tasks.
+
+- `MainActivityOfflineTest` startet `MitfahrtApplication` und `MainActivity` auf
+  API 35 mit deutschem System, englischer App, 150 % Schrift und lokalem Betrieb.
+  Der Test schließt die Einführung, wählt das Retro-Symbol und öffnet die Abfahrten.
+  Nach `ActivityScenario.recreate()` bleiben Zielseite, ein Favorit, exklusiver Alias,
+  lokales Gebiet und abgeschaltetes VRR erhalten. Das ist ein Neuaufbau der Activity
+  innerhalb desselben Prozesses.
+- Der Test prüft `ACTION_OPEN_DOCUMENT` und den ZIP-Typ. Der simulierte Anbieter
+  liefert zuerst einen Abbruch, dann ein fiktives Archiv. Erst nach Bestätigung
+  muss der erneut geöffnete Speicher zwei Haltestellen und eine Fahrt enthalten.
+  Bei einer anschließenden ungültigen Datei bleibt der Bestand gleich. Die Meldung
+  wechselt ohne erneuten Import von Englisch nach Deutsch und zurück.
+- Die Dateigrenzen für einen einzelnen ZIP-Eintrag und die entpackte Gesamtdatenmenge
+  haben getrennte Fehlermeldungen. `GtfsLocalImportTest` prüft beide Sprachen
+  und die lokale Planzeitauskunft mit einem VRR-Anfragezähler von null.
+- `WatchScreenAccessibilityTest` zeichnet die runde Konfiguration bei 225 dp
+  auf API 35 und bei 192 dp auf API 36 auf. Die PNGs entstehen unter
+  `wear/build/reports/expressive/`. `WatchStorePolicyTest` prüft die gespeicherte
+  Sperre, verspätete Nachrichten, Karten und direktes Wiedereinschalten.
+- `scripts/test_scripts.py` vergleicht deutsche und englische Ressourcen,
+  nummerierte Formatargumente und Pluralformen. Für den Paketvergleich
+  `aapt2 dump resources <APK>` auf Debug und Release ausführen und die deutschen
+  Standardwerte und die Einträge unter `(en)` mit den XML-Quellen vergleichen.
+
+### Home Assistant
+
+Die vier Vorlagentests laden beide YAML-Dateien, ersetzen `!input` und rendern die
+Bedingungen und Aktionen mit Jinja2 und simulierten Sensorwerten. Bei fehlendem
+PyYAML oder Jinja2 können Tests übersprungen werden. Für die Zählung muss das
+Ergebnis ohne Überspringen enden. Der Modelltest prüft u. a. die Zeilengültigkeit
+bei 120 und 121 Sekunden, einen fehlgeschlagenen Abruf, fehlende Beobachtungszeiten
+und gleichzeitig aktuelle und veraltete Fahrten. Beim späteren Test in Home
+Assistant Core Benachrichtigung, Sprachausgabe und Kiosk separat einschalten
+und zwei aufeinanderfolgende Störungen bei dauerhaft aktivem Sensor auslösen.
+Die ankommenden Ereignisse und die tatsächliche Ausgabe getrennt prüfen.
 
 ## Ausstehender Android-35-Lauf
 
@@ -110,7 +174,7 @@ Speicher, aktiviert die Vorschau und öffnet den Index erneut. Er prüft pro Abf
 Fahrtkennung, Halt, Reihenfolge, Zeit, Steig, Steiganzahl und Ziel, zusätzlich
 je Abfragepunkt einen Fahrtverlauf inklusive Endhalt und die Planzeit im Adapter.
 
-**Messprotokoll vom 12.12.2026** auf Basis des [NRW-Oktoberarchivs](OPEN_SOURCES_GUIDE.md#datenquelle-des-offline-tests)
+**Messprotokoll vom 13.12.2026** auf Basis des [NRW-Oktoberarchivs](OPEN_SOURCES_GUIDE.md#datenquelle-des-offline-tests)
 mit SHA-256 `514fe204181045b476ba7af3a39c8ab4094fdf39fe0569c72ece7eea86014a12`.
 Der NEW-Auszug enthält 46 Linienkennungen, 6.993 Fahrten, 1.797 Haltestelleneinträge
 und 221.827 Haltezeitzeilen. Für die Linie 015 stimmen 170 Fahrten und 7.795
@@ -179,3 +243,12 @@ ab Versand. Die tatsächliche Kopplung mit alten Versionen steht aus.
 2. **Freiwillige Analyse & Home Assistant:**
    - Prüfen, dass **Freiwillige Nutzungsanalyse** und **Home-Assistant-Webhook** standardmäßig **aus** sind.
    - Für den Praxistest unter `server/` eine lokale Kopie der Beispielkonfiguration mit gültigem GTFS-Pfad einrichten und `python -m mitfahrt_server --config config.json` starten. Ein erreichbares HTTPS-Ziel nach `docs/ADAPTER_CONTRACT.md` als eigenes Quellenprofil importieren (Vorschau zeigt Ziel-URL, Fähigkeiten und Lizenz vor Aktivierung) und in Home Assistant (`homeassistant/custom_components/mitfahrt/`) als lokale Integration einrichten.
+   - Testadressen für Analyse und Webhook in beiden Einstellungsansichten prüfen.
+     Einblenden, die App in den Hintergrund schicken und zurückkehren. Die Adressen
+     müssen wieder verdeckt sein. Eine gespeicherte Adresse vollständig löschen,
+     die App erneut öffnen und das leere Feld bestätigen.
+   - Für die Webhook-Prüfung ein lokales HTTPS-Ziel verwenden. Jedes Ereignis
+     einzeln ein- und ausschalten. Beim Widerruf dürfen neu eingereihte Ereignisse
+     keine Anfrage auslösen. In der Sicherung dürfen weder Ziele noch übertragbare
+     Einwilligungen stehen. Die [Hinweise zu Home Assistant](SELF_HOSTED_AND_HOME_ASSISTANT.md)
+     beschreiben die vier Felder der Nutzlast und die offene Geräteprüfung.
