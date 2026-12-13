@@ -11,6 +11,8 @@ import android.content.BroadcastReceiver
 import android.content.Intent
 import android.net.Uri
 import android.content.res.Configuration
+import android.content.res.Resources
+import de.luca.mitfahrt.shared.transit.BuiltInRegionProfiles
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -811,20 +813,26 @@ object RouteSketch {
     }
 
     /** Title and status line for the widget; ages are written out, never animated. */
-    fun texts(state: TrackingState, model: RouteSketchModel?, now: Instant, travelEnabled: Boolean = true, gpsEnabled: Boolean = true): Pair<String, String> {
-        val ride = state.ride?.takeUnless { it.demo } ?: return "Buskarte" to "Keine aktive Fahrt · Tippen für Buskarte"
+    fun texts(
+        state: TrackingState, model: RouteSketchModel?, now: Instant, strings: Resources,
+        travelEnabled: Boolean = true, gpsEnabled: Boolean = true
+    ): Pair<String, String> {
+        val ride = state.ride?.takeUnless { it.demo }
+            ?: return strings.getString(R.string.ride_map) to strings.getString(R.string.mitfahrt_map_widget_empty)
         val title = "${ride.departure.line} · ${shortName(ride.displayTarget().name)}"
         val estimate = TravelEstimator.estimate(state, now, gpsEnabled).takeIf { travelEnabled }
-        val observed = model?.measuredAt
         val status = listOfNotNull(
             when {
-                !state.running -> "Fahrt pausiert"
-                model?.position == null -> "Keine aktuelle Position"
-                model.positionIsGps -> "Deine Position per GPS"
-                else -> "Bus laut NEW, Stand ${clockTime(observed)}"
+                !state.running -> strings.getString(R.string.map_widget_paused)
+                model?.position == null -> strings.getString(R.string.map_widget_unknown)
+                model.positionIsGps -> strings.getString(R.string.map_widget_gps)
+                else -> strings.getString(R.string.map_widget_observed, clockTime(model.measuredAt))
             },
-            estimate?.let { if (ride.boarded) "Fahrzeit ab Position etwa ${it.minutes} Min" else "Ab Position etwa ${it.minutes} Min bis zum Einstieg" },
-            "Skizze ohne Straßenkarte".takeIf { model != null && model.line.isEmpty() }
+            estimate?.let {
+                strings.getString(if (ride.boarded) R.string.map_widget_travel else R.string.map_widget_board,
+                    strings.getString(R.string.departure_minutes, it.minutes))
+            },
+            strings.getString(R.string.map_widget_sketch).takeIf { model != null && model.line.isEmpty() }
         ).joinToString(" · ")
         return title to status
     }
@@ -984,7 +992,7 @@ object BusMapWidget {
 
     private fun buildWithMissing(
         app: Context,
-        state: TrackingState,
+        incoming: TrackingState,
         now: Instant,
         options: Bundle,
         widgetId: Int
@@ -994,6 +1002,11 @@ object BusMapWidget {
             val local = AppSettingsStore(app)
             try { local.current() } finally { local.close() }
         }
+        val strings = AppLocale.resources(app, settings.string(AppLocale.SETTING_KEY))
+        // A widget refresh can race a policy change. Sanitize its own copy before building
+        // geometry, timers or custom text. NEW positions have a separate regional policy.
+        val filtered = incoming.forVrrSetting(settings.vrrEnabled())
+        val state = if (settings.liveMapAllowed()) filtered else filtered.copy(liveBus = LiveBusState())
         val gps = settings.bool("gps_next_stop", true) && settings.string("location_mode") != "off"
         val theme = settings.string("widget_theme").takeUnless { it == "system" } ?: settings.string("theme")
         val dark = when (theme) {
@@ -1006,33 +1019,36 @@ object BusMapWidget {
         val rideModel = RouteSketch.model(state, now, gps)
         val selectedRoute = if (rideModel == null) loadEnabledRoutes(app).firstOrNull() else null
         val previewModel = if (rideModel == null && selectedRoute != null) RouteSketch.routePreviewModel(selectedRoute, today) else null
-        val mapModel = rideModel ?: previewModel ?: RouteSketch.idleMapModel()
+        val mapModel = rideModel ?: previewModel ?: if (settings.vrrEnabled() &&
+            settings.regionProfile().id == BuiltInRegionProfiles.MOENCHENGLADBACH.id
+        ) RouteSketch.idleMapModel() else null
         val activeMode = if (rideModel != null) mode(app, widgetId) else MapWidgetMode.OVERVIEW
 
         var lineBadge: String? = null
         var (title, status) = if (rideModel != null && ride != null) {
             lineBadge = ride.departure.line
-            val (_, s) = RouteSketch.texts(state, rideModel, now, settings.bool("gps_travel_time", true), gps)
+            val (_, s) = RouteSketch.texts(state, rideModel, now, strings, settings.bool("gps_travel_time", true), gps)
             shortName(ride.displayTarget().name) to s
         } else if (selectedRoute != null) {
             val activeTemp = selectedRoute.activeTemporaryDestination(today)
             val dest = selectedRoute.effectiveDestination(today)
-            val tempNote = if (activeTemp != null) " · Zeitweises Ziel" else ""
+            val tempNote = if (activeTemp != null) " · " + strings.getString(R.string.map_widget_temp) else ""
             selectedRoute.name to "${shortName(selectedRoute.origin.name)} → ${shortName(dest.name)}$tempNote"
         } else {
-            RouteSketch.texts(state, null, now, settings.bool("gps_travel_time", true), gps)
+            RouteSketch.texts(state, null, now, strings, settings.bool("gps_travel_time", true), gps)
         }
 
         if (ride != null) {
             val values = TextTemplates.values(
                 state,
-                (app.applicationContext as? MitfahrtApplication)?.companion?.state?.value,
+                (app.applicationContext as? MitfahrtApplication)?.companion?.state?.value
+                    ?.takeIf { settings.vrrEnabled() },
                 now,
                 gps,
                 settings.bool("gps_travel_time", true)
             ) + mapOf(
                 "quelle" to when {
-                    rideModel?.position == null -> "Keine Position"
+                    rideModel?.position == null -> strings.getString(R.string.map_widget_unknown)
                     rideModel.positionIsGps -> "GPS"
                     else -> "NEW"
                 },
@@ -1092,10 +1108,10 @@ object BusMapWidget {
             val modeFg = if (focused) Color.WHITE else textColor
             views.setInt(R.id.mitfahrt_map_widget_mode_icon, "setColorFilter", modeFg)
             views.setTextColor(R.id.mitfahrt_map_widget_mode_label, modeFg)
-            views.setTextViewText(R.id.mitfahrt_map_widget_mode_label, if (focused) "Strecke" else "Bus")
+            views.setTextViewText(R.id.mitfahrt_map_widget_mode_label, strings.getString(if (focused) R.string.ride_route else R.string.preview_bus))
             views.setContentDescription(
                 R.id.mitfahrt_map_widget_mode_chip,
-                if (focused) "Ganze Strecke zeigen" else "Auf Bus fokussieren"
+                strings.getString(if (focused) R.string.map_widget_show_route else R.string.ride_focus_bus)
             )
             val toggleIntent = Intent(app, BusMapWidgetProvider::class.java)
                 .setAction(ACTION_TOGGLE_MODE)
@@ -1113,7 +1129,7 @@ object BusMapWidget {
         }
 
         var missingTiles: List<TileCoord> = emptyList()
-        if (!compact) {
+        if (!compact && mapModel != null) {
             val scale = minOf(density, 2f).coerceAtLeast(1.5f)
             val result = OsmCachedTileReader.forContext(app).use { reader ->
                 RouteSketch.renderDetailed(
@@ -1129,7 +1145,8 @@ object BusMapWidget {
             missingTiles = result.missingTiles
             views.setImageViewBitmap(R.id.mitfahrt_map_widget_image, result.bitmap)
             views.setViewVisibility(R.id.mitfahrt_map_widget_image, View.VISIBLE)
-            views.setContentDescription(R.id.mitfahrt_map_widget_image, "Buskarte. $status")
+            views.setContentDescription(R.id.mitfahrt_map_widget_image,
+                strings.getString(R.string.map_widget_image, title, status))
         } else {
             views.setViewVisibility(R.id.mitfahrt_map_widget_image, View.GONE)
         }
@@ -1140,7 +1157,7 @@ object BusMapWidget {
         views.setChronometer(
             R.id.mitfahrt_map_widget_age,
             SystemClock.elapsedRealtime() - (measured?.let { java.time.Duration.between(it, now).toMillis() } ?: 0L).coerceAtLeast(0),
-            "Stand vor %s",
+            strings.getString(R.string.map_widget_age, "%s"),
             measured != null
         )
 

@@ -385,6 +385,21 @@ class GtfsLocalImportTest {
     }
 
     @Test
+    fun countLimitsUseLocalizedSingularAndPluralForms() {
+        for ((language, singular, plural) in listOf(
+            Triple("de", "1 Haltestelle.", "2 Haltestellen."),
+            Triple("en", "1 stop.", "2 stops.")
+        )) {
+            val strings = de.luca.mitfahrt.data.AppLocale.resources(app, language)
+            val limit = GtfsIssue.STOP_LIMIT.limitText
+            assertTrue(strings.getQuantityString(limit, 1, 1).endsWith(singular))
+            assertTrue(strings.getQuantityString(limit, 2, 2).endsWith(plural))
+            assertTrue(strings.getQuantityString(de.luca.mitfahrt.R.plurals.search_limit, 1, 1)
+                .contains(singular.dropLast(1)))
+        }
+    }
+
+    @Test
     fun entryAndArchiveSizeErrorsDescribeTheCorrectLimitInBothLanguages() {
         val bytes = buildGtfsZip("stops.txt" to "a".repeat(1024 * 1024 + 1))
         val oneMb = 1024L * 1024

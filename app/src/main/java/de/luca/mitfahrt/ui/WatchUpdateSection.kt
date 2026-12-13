@@ -66,7 +66,7 @@ internal fun WatchUpdateSettings(modifier: Modifier = Modifier) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WatchUpdateSection(state: WatchUpdateState, onCheck: () -> Unit, onDownloadAndSend: () -> Unit,
-    onSendAgain: () -> Unit, onShareApk: (File) -> Unit, onDownloadOnly: () -> Unit = {}, modifier: Modifier = Modifier) {
+    onSendAgain: () -> Unit, onShareApk: (File) -> Unit, modifier: Modifier = Modifier, onDownloadOnly: () -> Unit = {}) {
     var showAdb by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.phase) { if (state.phase == WatchUpdatePhase.PERMISSION_REQUIRED) showAdb = true }
     val percent = (state.progress * 100).toInt()

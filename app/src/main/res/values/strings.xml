@@ -192,7 +192,7 @@
     <string name="gtfs_valid">Gültig · %1$s</string>
     <string name="gtfs_future_date">Zeigt erst ab %1$s Abfahrten.</string>
     <string name="gtfs_count">Linien %1$d · Haltestellen %2$d · Fahrten %3$d</string>
-    <string name="gtfs_pickup">%1$d Abfahrten mit Anmeldung / Rufbus · %2$d ohne Einstieg</string>
+    <string name="gtfs_pickup">Anmeldung / Rufbus %1$d · Ohne Einstieg %2$d</string>
     <string name="gtfs_lines">Linienbeispiele · %1$s</string>
     <string name="gtfs_stops">Haltestellenbeispiele · %1$s</string>
     <string name="gtfs_license">Lizenz / Hinweis · %1$s</string>
@@ -698,7 +698,10 @@
     <string name="search_gtfs_name">GTFS lokal · %1$s</string>
     <string name="search_gtfs_plain">GTFS lokal</string>
     <string name="search_offline">Hier gibt es keine Live-Daten. Nutze einen GTFS-Import im Modus „Nur lokaler Fahrplan“ oder gespeicherte Offline-Fahrpläne. Die Livekarte ist aus. Es werden keine VRR-Daten abgerufen.</string>
-    <string name="search_limit">Du kannst bis zu %1$d Haltestellen merken.</string>
+    <plurals name="search_limit">
+        <item quantity="one">Du kannst bis zu %1$d Haltestelle merken.</item>
+        <item quantity="other">Du kannst bis zu %1$d Haltestellen merken.</item>
+    </plurals>
     <string name="search_saved">Haltestelle gemerkt</string>
     <string name="search_removed">Favorit entfernt</string>
     <string name="search_undo">Rückgängig</string>
@@ -725,7 +728,10 @@
     <string name="gtfs_error_outdated">Diese Vorschau ist nicht mehr verfügbar. Wähle die Datei neu aus.</string>
     <string name="gtfs_error_zip_size">Die GTFS-ZIP-Datei überschreitet das Größenlimit von %1$d MB.</string>
     <string name="gtfs_error_invalid_zip">Die ausgewählte Datei ist kein gültiges ZIP-Archiv.</string>
-    <string name="gtfs_error_entries">Das GTFS-Archiv enthält mehr als %1$d Einträge.</string>
+    <plurals name="gtfs_error_entries">
+        <item quantity="one">Das GTFS-Archiv enthält mehr als %1$d Eintrag.</item>
+        <item quantity="other">Das GTFS-Archiv enthält mehr als %1$d Einträge.</item>
+    </plurals>
     <string name="gtfs_error_duplicate">Das Archiv enthält %1$s mehrfach.</string>
     <string name="gtfs_error_unpacked">Die entpackten GTFS-Daten überschreiten das Limit von %1$d MB.</string>
     <string name="gtfs_error_corrupt">Das GTFS-ZIP-Archiv ist beschädigt und kann nicht gelesen werden.</string>
@@ -738,8 +744,14 @@
     <string name="gtfs_error_zone">Die Zeitzone „%1$s“ in agency.txt ist ungültig.</string>
     <string name="gtfs_error_zones">Die Zeitzonen in agency.txt stimmen nicht überein.</string>
     <string name="gtfs_error_range">Der Gültigkeitszeitraum des GTFS-Fahrplans ist ungültig.</string>
-    <string name="gtfs_error_trip_limit">Der GTFS-Fahrplan enthält mehr als %1$d Fahrten.</string>
-    <string name="gtfs_error_stop_limit">Der GTFS-Fahrplan enthält mehr als %1$d Haltestellen.</string>
+    <plurals name="gtfs_error_trip_limit">
+        <item quantity="one">Der GTFS-Fahrplan enthält mehr als %1$d Fahrt.</item>
+        <item quantity="other">Der GTFS-Fahrplan enthält mehr als %1$d Fahrten.</item>
+    </plurals>
+    <plurals name="gtfs_error_stop_limit">
+        <item quantity="one">Der GTFS-Fahrplan enthält mehr als %1$d Haltestelle.</item>
+        <item quantity="other">Der GTFS-Fahrplan enthält mehr als %1$d Haltestellen.</item>
+    </plurals>
     <string name="gtfs_error_backup">Die Sicherung des alten Fahrplans ist noch nicht verfügbar.</string>
     <string name="gtfs_error_replace_failed">Der bisherige Fahrplan konnte nicht ersetzt werden.</string>
     <string name="gtfs_error_activate_failed">Der neue Fahrplan konnte nicht aktiviert werden.</string>
@@ -759,4 +771,15 @@
     <string name="gtfs_board_missing">Kein lokaler Fahrplan für diese Haltestelle gespeichert.</string>
     <string name="gtfs_board_unreachable">VRR ist gerade nicht erreichbar. Die Anzeige nutzt den lokalen Fahrplan.</string>
     <string name="gtfs_board_test">Testdaten ohne Liveinformationen.</string>
+    <string name="map_widget_paused">Fahrt pausiert</string>
+    <string name="map_widget_unknown">Keine aktuelle Position</string>
+    <string name="map_widget_gps">Deine Position per GPS</string>
+    <string name="map_widget_observed">Bus laut NEW, Stand %1$s</string>
+    <string name="map_widget_travel">Fahrzeit ab Position etwa %1$s</string>
+    <string name="map_widget_board">Ab Position etwa %1$s bis zum Einstieg</string>
+    <string name="map_widget_sketch">Skizze ohne Straßenkarte</string>
+    <string name="map_widget_temp">Zeitweises Ziel</string>
+    <string name="map_widget_show_route">Ganze Strecke zeigen</string>
+    <string name="map_widget_image">Buskarte. %1$s. %2$s</string>
+    <string name="map_widget_age">Stand vor %1$s</string>
 </resources>

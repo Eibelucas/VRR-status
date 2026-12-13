@@ -166,7 +166,8 @@ fun MitfahrtApp(
         val previous = savedStops.favorites.indexOfFirst { stopKey(it.id) == stopKey(stop.id) }
         val pinned = vm.toggleFavorite(stop)
         scope.launch {
-            if (previous < 0 && !pinned) snackbar.showSnackbar(appResources.getString(R.string.search_limit, SavedStops.MAX_FAVORITES))
+            if (previous < 0 && !pinned) snackbar.showSnackbar(appResources.getQuantityString(
+                R.plurals.search_limit, SavedStops.MAX_FAVORITES, SavedStops.MAX_FAVORITES))
             else {
                 val result = snackbar.showSnackbar(if (pinned) appResources.getString(R.string.search_saved) else appResources.getString(R.string.search_removed),
                     actionLabel = if (previous >= 0) appResources.getString(R.string.search_undo) else null, withDismissAction = previous >= 0,

@@ -21,7 +21,7 @@ import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], application = Application::class)
+@Config(sdk = [36], application = Application::class, qualifiers = "de")
 class BusMapWidgetViewportTest {
     private val origin = Stop("de:05116:1001:1:1", "Halt Nord", GeoPoint(51.190, 6.440))
     private val normalDest = Stop("de:05116:1005:1:1", "Halt Sued", GeoPoint(51.198, 6.462))
@@ -176,5 +176,45 @@ class BusMapWidgetViewportTest {
             .apply(context, FrameLayout(context))
         assertEquals(View.GONE, idleRoot.findViewById<View>(R.id.mitfahrt_map_widget_mode_chip).visibility)
         BusMapWidget.clearMode(context, widgetId)
+    }
+
+    @Test
+    fun mapWidgetAppliesTheCurrentLanguageAndSourcePolicyEvenToAnOldSnapshot() {
+        val context = RuntimeEnvironment.getApplication()
+        val settings = AppSettingsStore(context)
+        val now = T0.plusSeconds(120)
+        val ride = RouteFixtures.ride(boarded = true)
+        val bus = RouteFixtures.bus("v7", 900.0, 0.0, now.minusSeconds(8))
+        val old = TrackingState(ride = ride, running = true, routeShape = RouteFixtures.shape(ride),
+            liveBus = LiveBusState(journeyKey = ride.departure.key, vehicle = bus, confirmed = true))
+        fun render(data: TrackingState) = BusMapWidget.build(context, data, now, Bundle(), 45)
+            .apply(context, FrameLayout(context))
+        fun View.status() = findViewById<TextView>(R.id.mitfahrt_map_widget_status).text.toString()
+        try {
+            settings.set("app_language", "en")
+            BusMapWidget.setMode(context, 45, MapWidgetMode.BUS_FOCUS)
+            val live = render(old)
+            assertTrue(live.status(), live.status().contains("Bus reported by NEW"))
+            assertEquals("Route", live.findViewById<TextView>(R.id.mitfahrt_map_widget_mode_label).text.toString())
+            assertEquals("Show full route", live.findViewById<View>(R.id.mitfahrt_map_widget_mode_chip).contentDescription)
+            assertTrue(live.findViewById<View>(R.id.mitfahrt_map_widget_image).contentDescription.startsWith("Bus map."))
+            settings.set(de.luca.mitfahrt.shared.transit.TransitSources.SETTING_VRR_ENABLED, "false")
+            val independent = render(old)
+            assertTrue(independent.status(), independent.status().contains("Bus reported by NEW"))
+            assertTrue(independent.status(), independent.status().contains("Sketch without a street map"))
+            settings.set(de.luca.mitfahrt.shared.transit.TransitSources.SETTING_REGION_ID,
+                de.luca.mitfahrt.shared.transit.BuiltInRegionProfiles.LOCAL_ONLY.id)
+            val local = render(old)
+            assertFalse(local.status().contains("NEW"))
+            assertTrue(local.status(), local.status().contains("No current position"))
+            assertEquals(View.GONE, local.findViewById<View>(R.id.mitfahrt_map_widget_age).visibility)
+            val idle = render(TrackingState())
+            assertEquals(View.GONE, idle.findViewById<View>(R.id.mitfahrt_map_widget_image).visibility)
+            assertEquals("Bus map", idle.findViewById<TextView>(R.id.mitfahrt_map_widget_title).text.toString())
+            assertTrue(idle.status().startsWith("No active ride"))
+        } finally {
+            BusMapWidget.clearMode(context, 45)
+            settings.close()
+        }
     }
 }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AltRoute
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -261,7 +262,7 @@ private fun groupIcon(group: String) = when (group) {
     // Keys must match SettingsCatalog.groups exactly.
     "appearance" -> Icons.Outlined.Palette
     "home" -> Icons.Outlined.Home
-    "routes" -> Icons.Outlined.AltRoute
+    "routes" -> Icons.AutoMirrored.Outlined.AltRoute
     "nearby" -> Icons.Outlined.DepartureBoard
     "trip" -> Icons.Outlined.DirectionsTransit
     "live" -> Icons.Outlined.SatelliteAlt

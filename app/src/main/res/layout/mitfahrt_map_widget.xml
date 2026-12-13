@@ -27,6 +27,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="top"
         android:gravity="center_vertical"
+        android:baselineAligned="false"
         android:orientation="horizontal"
         android:paddingStart="10dp"
         android:paddingTop="10dp"
@@ -92,8 +93,9 @@
             android:background="@drawable/mitfahrt_map_chip_light"
             android:clickable="true"
             android:focusable="true"
-            android:gravity="center_vertical"
-            android:minHeight="32dp"
+            android:gravity="center"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
             android:orientation="horizontal"
             android:paddingStart="9dp"
             android:paddingTop="5dp"
@@ -152,7 +154,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textColor="@color/mitfahrt_widget_muted"
-            android:textSize="10sp"
+            android:textSize="11sp"
             android:visibility="gone" />
     </LinearLayout>
 </FrameLayout>

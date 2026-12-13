@@ -1,5 +1,6 @@
 package de.luca.mitfahrt.data.gtfs
 
+import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import de.luca.mitfahrt.R
 import java.time.DayOfWeek
@@ -11,14 +12,14 @@ import java.util.Locale
 import de.luca.mitfahrt.shared.transit.PickupMode
 
 /** Keep diagnostics stable and free of feed content. Translate only for the current UI. */
-enum class GtfsIssue(@StringRes val text: Int) {
+enum class GtfsIssue(@StringRes val text: Int = 0, @PluralsRes val limitText: Int = 0) {
     CLEAR_FAILED(R.string.gtfs_error_clear_failed),
     FOLDER(R.string.gtfs_error_folder),
     STAGING(R.string.gtfs_error_staging),
     OUTDATED(R.string.gtfs_error_outdated),
     ZIP_SIZE(R.string.gtfs_error_zip_size),
     INVALID_ZIP(R.string.gtfs_error_invalid_zip),
-    ENTRIES(R.string.gtfs_error_entries),
+    ENTRIES(limitText = R.plurals.gtfs_error_entries),
     DUPLICATE(R.string.gtfs_error_duplicate),
     UNPACKED(R.string.gtfs_error_unpacked),
     CORRUPT(R.string.gtfs_error_corrupt),
@@ -31,8 +32,8 @@ enum class GtfsIssue(@StringRes val text: Int) {
     ZONE(R.string.gtfs_error_zone),
     ZONES(R.string.gtfs_error_zones),
     RANGE(R.string.gtfs_error_range),
-    TRIP_LIMIT(R.string.gtfs_error_trip_limit),
-    STOP_LIMIT(R.string.gtfs_error_stop_limit),
+    TRIP_LIMIT(limitText = R.plurals.gtfs_error_trip_limit),
+    STOP_LIMIT(limitText = R.plurals.gtfs_error_stop_limit),
     BACKUP(R.string.gtfs_error_backup),
     REPLACE_FAILED(R.string.gtfs_error_replace_failed),
     ACTIVATE_FAILED(R.string.gtfs_error_activate_failed),

@@ -320,7 +320,10 @@ private fun GtfsImportMessage.uiText(now: Instant): String = when (this) {
         val args = details.map { arg ->
             if (arg is String) arg.take(160).filterNot { it.isISOControl() } else arg
         }.toTypedArray()
-        val reason = stringResource(issue.text, *args)
+        val reason = if (issue.limitText != 0) {
+            val limit = args.single() as Int
+            pluralStringResource(issue.limitText, limit, limit)
+        } else stringResource(issue.text, *args)
         if (issue == GtfsIssue.CLEAR_FAILED) reason else stringResource(R.string.gtfs_unchanged, reason)
     }
 }

@@ -97,6 +97,7 @@
             android:layout_height="wrap_content"
                 android:gravity="center_vertical"
             android:minHeight="38dp"
+            android:baselineAligned="false"
             android:orientation="horizontal"
             android:paddingTop="3dp"
             android:paddingBottom="3dp">
@@ -186,6 +187,7 @@
             android:layout_height="wrap_content"
                 android:gravity="center_vertical"
             android:minHeight="38dp"
+            android:baselineAligned="false"
             android:orientation="horizontal"
             android:paddingTop="3dp"
             android:paddingBottom="3dp">
