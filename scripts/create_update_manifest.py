@@ -18,7 +18,7 @@ def copy_apk(apk: Path, target: Path) -> None:
 
 
 def create(apk: Path, tag: str, output: Path, aapt2: Path, wear: bool = False) -> dict:
-    badging = subprocess.check_output([str(aapt2), "dump", "badging", str(apk)], text=True)
+    badging = subprocess.check_output([str(aapt2), "dump", "badging", str(apk)], text=True, encoding="utf-8")
     # Anchor at the start of a line (re.M) so that e.g. "targetSdkVersion:'35'"
     # can never be mistaken for "sdkVersion:'35'".
     package = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)

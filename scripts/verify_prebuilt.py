@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Publish a locally signed APK without ever uploading its private signing key."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -41,8 +42,21 @@ def copy_if_distinct(source, target) -> None:
 
 
 def _apksigner_output(tools: Path, apk: Path) -> str:
+    signer = tools / ("apksigner.bat" if os.name == "nt" else "apksigner")
     return subprocess.check_output(
-        [str(tools / "apksigner"), "verify", "--print-certs", str(apk)], text=True)
+        [str(signer), "verify", "--print-certs", str(apk)], text=True, encoding="utf-8")
+
+
+def verify_watchface(badging: str, manifest: dict) -> None:
+    """A signed phone or watch app must not be accepted as the watch face."""
+    expected = ("de.luca.mitfahrt.watchface", str(manifest["versionCode"]), manifest["versionName"])
+    identity = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)
+    if not identity or identity.groups() != expected:
+        raise ValueError("Watch-face package or version differs from the release")
+    if not re.search(r"^\s*uses-feature: name='android.hardware.type.watch'", badging, re.M):
+        raise ValueError("Watch-face does not require a watch")
+    if not re.search(r"^property: name='com\.google\.wear\.watchface\.format\.version' value='[1-9]\d*'", badging, re.M):
+        raise ValueError("Missing Watch Face Format version")
 
 
 def main(argv=None) -> int:
@@ -80,13 +94,20 @@ def main(argv=None) -> int:
             raise ValueError("Watch APK identity, size or digest does not match its manifest")
         print("Verified watch device type, shared signing certificate and SHA-256")
 
-    # Optional watch-face APK: verify its signing certificate whenever the
-    # prebuilt bundle happens to contain one; absence is not an error.
+    # A bundle may omit the watch face. If present it must match this exact release.
     for face_apk in sorted(source.glob("Mitfahrt-WatchFace-*.apk")):
-        if not re.fullmatch(r"Mitfahrt-WatchFace-\d+\.\d+\.\d+\.apk", face_apk.name):
+        if face_apk.name != f"Mitfahrt-WatchFace-{manifest['versionName']}.apk":
             raise ValueError("Invalid watch-face APK asset name")
         verify_signer(_apksigner_output(tools, face_apk), trusted, "Watch-face")
-        print(f"Verified signing certificate of {face_apk.name}")
+        badging = subprocess.check_output(
+            [str(tools / "aapt2"), "dump", "badging", str(face_apk)], text=True, encoding="utf-8")
+        verify_watchface(badging, manifest)
+        target = output / face_apk.name
+        copy_if_distinct(face_apk, target)
+        checksum = hashlib.sha256(target.read_bytes()).hexdigest()
+        (output / "SHA256SUMS-WatchFace.txt").write_text(
+            f"{checksum}  {face_apk.name}\n", encoding="utf-8")
+        print(f"Verified signing certificate, package, device type and version of {face_apk.name}")
     return 0
 
 

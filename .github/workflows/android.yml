@@ -80,7 +80,7 @@ jobs:
           target: default
           arch: x86_64
           profile: pixel_2
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none
           disable-animations: true
           script: |
             mkdir -p app/build/reports/device
@@ -131,30 +131,12 @@ jobs:
           MITFAHRT_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'androiddebugkey' }}
           MITFAHRT_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'android' }}
         run: ./gradlew --no-daemon :app:assembleRelease :wear:assembleRelease :watchface:assembleRelease
-      - name: Verify release APKs against signing certificate
-        env:
-          SIGNING_SHA256: ${{ secrets.ANDROID_SIGNING_SHA256 }}
+      - name: Verify all three signed APKs and create release assets
         run: |
-          # When signing secrets are configured, every built APK must carry exactly the
-          # certificate pinned in release-signing.sha256.
-          if [ -n "$SIGNING_SHA256" ] && [ -f release-signing.sha256 ]; then
-            TRUSTED=$(tr -d ' \r\n' < release-signing.sha256)
-            test -n "$TRUSTED" || { echo 'release-signing.sha256 ist leer'; exit 1; }
-            for APK in app/build/outputs/apk/release/app-release.apk wear/build/outputs/apk/release/wear-release.apk watchface/build/outputs/apk/release/watchface-release.apk; do
-              test -s "$APK" || { echo "APK fehlt: $APK"; exit 1; }
-              APKSIGNER="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"; [ -x "$APKSIGNER" ] || APKSIGNER=apksigner
-              CERTS=$("$APKSIGNER" verify --print-certs "$APK" | grep -E '^Signer #[0-9]+ certificate SHA-256 digest:' | awk '{print $NF}' | tr 'A-F' 'a-f')
-              test "$CERTS" = "$TRUSTED" || { echo "Signing-Zertifikat passt nicht zu release-signing.sha256: $APK"; exit 1; }
-            done
-            echo 'Alle Release-APKs gegen release-signing.sha256 verifiziert.'
-          else
-            echo 'Keine konfigurierten Signing-Secrets: überspringe Zertifikatsprüfung gegen release-signing.sha256.'
-          fi
-      - name: Create update manifest
-        run: |
-          python3 scripts/create_update_manifest.py --apk app/build/outputs/apk/release/app-release.apk --tag "$GITHUB_REF_NAME" --output dist
-          python3 scripts/create_update_manifest.py --wear --apk wear/build/outputs/apk/release/wear-release.apk --tag "$GITHUB_REF_NAME" --output dist
-          cp watchface/build/outputs/apk/release/watchface-release.apk "dist/Mitfahrt-WatchFace-${GITHUB_REF_NAME#v}.apk"
+          python3 scripts/create_update_manifest.py --apk app/build/outputs/apk/release/app-release.apk --tag "$GITHUB_REF_NAME" --output staged
+          python3 scripts/create_update_manifest.py --wear --apk wear/build/outputs/apk/release/wear-release.apk --tag "$GITHUB_REF_NAME" --output staged
+          cp watchface/build/outputs/apk/release/watchface-release.apk "staged/Mitfahrt-WatchFace-${GITHUB_REF_NAME#v}.apk"
+          python3 scripts/verify_prebuilt.py staged dist
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -174,8 +156,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate asset_ref
+        env:
+          ASSET_REF: ${{ inputs.asset_ref }}
         run: |
-          test -n "${{ inputs.asset_ref }}" || { echo 'inputs.asset_ref darf nicht leer sein'; exit 1; }
+          test -n "$ASSET_REF" || { echo 'inputs.asset_ref darf nicht leer sein'; exit 1; }
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.asset_ref }}
@@ -193,14 +177,6 @@ jobs:
         run: sdkmanager 'build-tools;36.0.0'
       - name: Verify signed APK and recreate update manifest
         run: python3 scripts/verify_prebuilt.py staged-release/release-assets dist
-      - name: Include optional watch-face APK
-        run: |
-          # scripts/verify_prebuilt.py already verified any Mitfahrt-WatchFace-*.apk in the
-          # bundle (signing certificate); copy verified assets into the upload set.
-          for FACE in staged-release/release-assets/Mitfahrt-WatchFace-*.apk; do
-            [ -e "$FACE" ] || continue
-            cp "$FACE" dist/
-          done
       - name: Publish verified APK
         env:
           GH_TOKEN: ${{ github.token }}

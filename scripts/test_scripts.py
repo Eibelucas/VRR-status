@@ -195,13 +195,23 @@ class VerifyPrebuiltTest(unittest.TestCase):
             verify_prebuilt.copy_if_distinct(apk, dest)
             self.assertEqual(b"x", dest.read_bytes())
 
-    def test_watchface_glob_pattern_matches_optional_apk(self):
-        # The optional watch-face support keys off this filename pattern.
-        import re
-        self.assertTrue(re.fullmatch(r"Mitfahrt-WatchFace-\d+\.\d+\.\d+\.apk",
-                                     "Mitfahrt-WatchFace-1.2.3.apk"))
-        self.assertFalse(re.fullmatch(r"Mitfahrt-WatchFace-\d+\.\d+\.\d+\.apk",
-                                      "Mitfahrt-1.2.3.apk"))
+    face_badging = (
+        "package: name='de.luca.mitfahrt.watchface' versionCode='42' versionName='1.2.3'\n"
+        "property: name='com.google.wear.watchface.format.version' value='1'\n"
+        "  uses-feature: name='android.hardware.type.watch'\n"
+    )
+    face_reference = {"versionName": "1.2.3", "versionCode": 42}
+
+    def test_watchface_requires_matching_identity_and_version(self):
+        verify_prebuilt.verify_watchface(self.face_badging, self.face_reference)
+        for old, new in (("mitfahrt.watchface", "mitfahrt"), ("42", "41"), ("1.2.3", "1.2.2")):
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                verify_prebuilt.verify_watchface(self.face_badging.replace(old, new), self.face_reference)
+
+    def test_watchface_requires_the_device_feature_and_format_property(self):
+        for line in ("property:", "uses-feature:", "value='1'"):
+            with self.subTest(field=line), self.assertRaises(ValueError):
+                verify_prebuilt.verify_watchface(self.face_badging.replace(line, ""), self.face_reference)
 
 
 class GtfsSubsetFixesTest(unittest.TestCase):
