@@ -8,7 +8,8 @@ from unittest import mock
 import xml.etree.ElementTree as ET
 import zipfile
 
-from release_upgrade import Device, fetch, point, preferences, timetable, uid_bytes
+from release_upgrade import (Device, check_scheduled_time, fetch, point, preferences, timetable,
+                             uid_bytes, verify_local_interval)
 
 
 class UpgradeTest(unittest.TestCase):
@@ -83,6 +84,38 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual("observed-bytes-rx-12-tx-34", uid_bytes(data, "10001"))
         self.assertEqual("no-uid-entry", uid_bytes(data, "10003"))
         self.assertEqual("uid-section-unavailable", uid_bytes("not available", "10003"))
+
+    def test_only_confirm_offline_when_the_same_uid_registers_the_manual_check(self):
+        sample = "UID stats:\n  uid=10011 set=DEFAULT\n  st=132 rb=13 rp=1 tb=35 tp=2\n"
+        sample += "  uid=10011 set=FOREGROUND\n  st=133 rb=47 rp=1 tb=65 tp=2\n"
+        sample += "  UID tag stats:\n  uid=10011\n  st=133 rb=47 rp=1 tb=65 tp=2\n"
+        control = uid_bytes(sample, "10011")
+        self.assertEqual("observed-bytes-rx-60-tx-100", control)
+        verify_local_interval("no-uid-entry", control)
+        verify_local_interval("observed-bytes-rx-0-tx-0", control)
+        missing = uid_bytes("UID stats:\n  uid=10011\n  unsupported format", "10011")
+        self.assertEqual("uid-counters-unavailable", missing)
+        for before, after in (("uid-section-unavailable", control), (missing, control),
+                              ("no-uid-entry", "no-uid-entry"), (control, control),
+                              ("no-uid-entry", "observed-bytes-rx-0-tx-30")):
+            with self.subTest(before=before, after=after), self.assertRaises(RuntimeError):
+                verify_local_interval(before, after)
+
+    def test_offline_time_dialog_matches_the_schedule_and_current_feed(self):
+        labels = ["Scheduled time", "08:11", "Displayed time", "08:11", "Based on", "Schedule",
+                  "Data source", "Musterstadt Neu", "Data age", "No live observation",
+                  "Validity", "Only the scheduled time is available."]
+        def dialog(values):
+            root = ET.Element("hierarchy")
+            for label in values:
+                ET.SubElement(root, "node", text=label)
+            return root
+        self.assertEqual("08:11", check_scheduled_time(dialog(labels)))
+        for index, value in [(3, "08:12"), (5, "Live"), (7, "Old feed"), (9, "just now")]:
+            changed = labels.copy()
+            changed[index] = value
+            with self.assertRaises(RuntimeError):
+                check_scheduled_time(dialog(changed))
 
     def test_accessibility_labels_and_visible_bounds(self):
         root = ET.fromstring('<hierarchy><node text="Settings" enabled="false" bounds="[0,0][8,8]"/>'

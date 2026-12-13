@@ -120,6 +120,7 @@ def uid_bytes(data, uid):
     active = False
     matched = False
     found = False
+    buckets = 0
     rx = tx = 0
     for line in data.splitlines():
         if line.strip() == "UID stats:":
@@ -127,7 +128,7 @@ def uid_bytes(data, uid):
             continue
         if not active:
             continue
-        if line and not line.startswith(" ") and "stats:" in line:
+        if line.strip().endswith("stats:"):
             break
         if "uid=" in line:
             matched = bool(re.search(rf"\buid={int(uid)}\b", line))
@@ -135,13 +136,38 @@ def uid_bytes(data, uid):
         elif matched:
             bucket = re.search(r"\brb=(\d+)\b.*?\btb=(\d+)\b", line)
             if bucket:
+                buckets += 1
                 rx += int(bucket[1])
                 tx += int(bucket[2])
     if not active:
         return "uid-section-unavailable"
     if not found:
         return "no-uid-entry"
+    if not buckets:
+        return "uid-counters-unavailable"
     return f"observed-bytes-rx-{rx}-tx-{tx}"
+
+
+def positive_traffic(summary):
+    counts = re.fullmatch(r"observed-bytes-rx-([0-9]+)-tx-([0-9]+)", summary)
+    return bool(counts and int(counts[1]) > 0 and int(counts[2]) > 0)
+
+
+def verify_local_interval(before, after):
+    # A missing entry alone is inconclusive. Require a positive control on the same UID.
+    require(before in ("no-uid-entry", "observed-bytes-rx-0-tx-0"),
+            f"Offline interval not clean or unverifiable: {before}")
+    require(positive_traffic(after), f"No usable traffic control: {after}")
+
+
+def check_scheduled_time(root):
+    visible = " ".join(text for text, _ in labels(root))
+    shown = re.search(r"Scheduled time (\d\d?:\d\d) Displayed time (\d\d?:\d\d)", visible)
+    require(shown and shown[1] == shown[2], f"Displayed time differs from timetable: {visible[:400]}")
+    require("Based on Schedule" in visible and "Musterstadt Neu" in visible and
+            "No live observation" in visible and "Only the scheduled time is available" in visible,
+            f"Expected a local schedule with no live observation: {visible[:400]}")
+    return shown[1]
 
 
 class Device:
@@ -376,8 +402,53 @@ class Device:
         self.find("^F10$", scroll=6, attempts=3)
         self.tap("^Time source Schedule|^Schedule$", scroll=2)
         self.find(r"^Where does this time come from\?$", attempts=4)
-        self.find("Only the scheduled time is available|^Schedule$", scroll=2)
+        self.find("Only the scheduled time is available", attempts=3)
+        check_scheduled_time(self.ui)
         self.mark("07-time-source")
+        self.tap("^Close$")
+        self.find("^F10$", attempts=3)
+
+    def accounting(self):
+        self.shell("dumpsys", "netstats", "--poll")
+        return uid_bytes(self.shell("dumpsys", "netstats", "detail"), self.uid)
+
+    def network_control(self):
+        # Use the original release APK. Android counts the same UID before
+        # and after a deliberately separate, read-only request to GitHub.
+        self.cold_start("MainActivityDefault")
+        self.tap("^Settings$")
+        for _ in range(10):
+            visible = self.window()
+            if point(visible, "^App update") or point(visible, "Unofficial app"):
+                break
+            self.shell("input", "swipe", "455", "1700", "455", "340", "130")
+            time.sleep(0.8)
+        # A fling may reach the footer. The expander is just above that footer.
+        if not point(self.window(), "^App update"):
+            self.shell("input", "swipe", "455", "600", "455", "1220", "470")
+        self.tap("^App update", scroll=3)
+        self.find("^Check for updates$", scroll=3)
+        before = self.accounting()
+        print("UID accounting before manual update check:", before, flush=True)
+        (REPORT / "network.txt").write_text(before + "\n", encoding="utf-8")
+        self.tap("^Check for updates$")
+        # A newer version might be published later. Never download or install it.
+        self.find(r"^You are up to date\.$|^Version \d+\.\d+\.\d+ is available\.$", attempts=12)
+        self.mark("08-update-check")
+        after = None
+        for _ in range(6):
+            after = self.accounting()
+            if positive_traffic(after):
+                break
+            time.sleep(1)
+        print("UID accounting after manual update check:", after, flush=True)
+        (REPORT / "evidence.json").write_text(json.dumps({
+            "apk_sha256": APK_HASH,
+            "offline": before,
+            "after_manual_github_check": after,
+        }, indent=2), encoding="utf-8")
+        verify_local_interval(before, after)
+        self.mark("offline-uid-confirmed-by-update-check", capture=False)
 
     def run(self, folder):
         old = fetch("26.12.0", folder)
@@ -417,10 +488,8 @@ class Device:
                 "VRR was re-enabled")
         require(PKG not in self.adb("logcat", "-b", "crash", "-d"), "Application crashed")
         self.mark("no-crash-and-vrr-setting-preserved", capture=False)
-        self.shell("dumpsys", "netstats", "--poll")
-        summary = uid_bytes(self.shell("dumpsys", "netstats", "detail"), self.uid)
-        print("UID accounting:", summary, flush=True)
-        (REPORT / "network.txt").write_text(summary + "\n", encoding="utf-8")
+        self.network_control()
+        require(PKG not in self.adb("logcat", "-b", "crash", "-d"), "App crashed during control")
 
     def failure(self):
         if self.uid is None:
