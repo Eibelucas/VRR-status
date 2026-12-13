@@ -25,6 +25,38 @@ BADGING = (
 
 
 class PreviewResources(unittest.TestCase):
+    def test_android_german_and_english_have_matching_arguments_and_plural_forms(self):
+        import re
+        import xml.etree.ElementTree as ET
+        root = Path(__file__).resolve().parents[1]
+        argument = re.compile(r"%(?:%|\d+\$[.\d]*[a-zA-Z])")
+
+        def signatures(file):
+            result = {}
+            for node in ET.parse(file).getroot():
+                if node.tag not in ("string", "plurals") or node.get("translatable") == "false":
+                    continue
+                items = list(node) if node.tag == "plurals" else [node]
+                if node.tag == "plurals":
+                    self.assertTrue({"one", "other"} <= {item.get("quantity") for item in items}, node.get("name"))
+                for item in items:
+                    key = (node.tag, node.attrib["name"], item.get("quantity"))
+                    self.assertNotIn(key, result, str(file))
+                    text = "".join(item.itertext())
+                    self.assertTrue(text.strip(), key)
+                    result[key] = sorted(argument.findall(text))
+            return result
+
+        for module, name in (("app", "strings.xml"), ("app", "mitfahrt_widget_strings.xml"), ("wear", "strings.xml")):
+            with self.subTest(module=module, file=name):
+                res = root / module / "src/main/res"
+                de, en = (signatures(res / language / name) for language in ("values", "values-en"))
+                self.assertTrue(de)
+                self.assertEqual(de.keys(), en.keys())
+                for key in de:
+                    self.assertEqual(de[key], en[key], key)
+
+
     def test_no_fixed_journey_or_server_address_in_production(self):
         import re
         root = Path(__file__).resolve().parents[1]
