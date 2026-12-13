@@ -712,4 +712,10 @@
         <item quantity="one">%1$d stop · valid %2$s–%3$s · scheduled times only, no network requests.</item>
         <item quantity="other">%1$d stops · valid %2$s–%3$s · scheduled times only, no network requests.</item>
     </plurals>
+    <string name="module_create_route">Create a route first.</string>
+    <string name="module_demo">Start demo?</string>
+    <string name="module_demo_body">The demo will replace your current trip.</string>
+    <string name="module_switch">Switch trips?</string>
+    <string name="module_switch_body">Track line %1$s towards %2$s instead of your current trip?</string>
+    <string name="module_changed">The route has changed. Open the trip again.</string>
 </resources>

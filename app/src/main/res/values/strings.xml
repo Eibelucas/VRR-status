@@ -713,4 +713,10 @@
         <item quantity="one">%1$d Haltestelle · gültig %2$s–%3$s · nur Planzeiten, keine Netzanfragen.</item>
         <item quantity="other">%1$d Haltestellen · gültig %2$s–%3$s · nur Planzeiten, keine Netzanfragen.</item>
     </plurals>
+    <string name="module_create_route">Lege zuerst eine eigene Route an.</string>
+    <string name="module_demo">Demo starten?</string>
+    <string name="module_demo_body">Die aktuelle Fahrt wird durch die Demofahrt ersetzt.</string>
+    <string name="module_switch">Fahrt wechseln?</string>
+    <string name="module_switch_body">Statt der aktuellen Fahrt Linie %1$s Richtung %2$s verfolgen?</string>
+    <string name="module_changed">Der Fahrtverlauf hat sich geändert. Bitte die Fahrt erneut öffnen.</string>
 </resources>

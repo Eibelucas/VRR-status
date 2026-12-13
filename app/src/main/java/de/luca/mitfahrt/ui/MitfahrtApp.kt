@@ -97,8 +97,11 @@ fun MitfahrtApp(
     onResume: () -> Unit, onStop: () -> Unit, onNearbyLocation: () -> Unit, onIntro: () -> Unit
 ) {
     val context = LocalContext.current
-    val appResources = LocalResources.current
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val appResources = remember(context, configuration, settings.string("app_language")) {
+        AppLocale.resources(context, settings.string("app_language"))
+    }
     // Settings and ride updates arrive separately. A queued frame must already respect opt-out.
     val tracking = incomingTracking.forVrrSetting(settings.vrrEnabled())
     val dayOverrides by vm.dayOverrides.collectAsStateWithLifecycle()
