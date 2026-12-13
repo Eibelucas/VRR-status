@@ -87,6 +87,44 @@ class JourneyCompanionTest {
         assertTrue(cancelled.outgoingCancelled); assertEquals(TransferRisk.MISSED, cancelled.risk)
     }
 
+    @Test fun onlyMatchingFreshDeparturesCanChangeTheTransfer() {
+        val comp = JourneyCompanions.tracking(JourneyCompanions.start(journey, T0)!!, bus.asDeparture(T0)!!.key)
+        val incoming = rideOf(bus, exitArrivalEstimate = 16).withExitTarget(2)
+        val ride = rideOf(train, departureEstimate = 22)
+        val outgoing = ride.copy(departure = ride.departure.copy(platform = "Gleis 9"))
+        val live = JourneyCompanions.nextStatus(comp, outgoing, T0.plusSeconds(120), true)!!
+        assertEquals("Gleis 9", live.platform)
+        assertEquals(T0.plusSeconds(1320), live.forecast)
+        assertNotNull(JourneyCompanions.transfer(comp, incoming, outgoing, T0.plusSeconds(120)))
+        assertNull(JourneyCompanions.nextStatus(comp, outgoing, T0, false))
+        for (invalid in listOf(
+            outgoing.copy(fetchedAt = T0.minusSeconds(121)),
+            outgoing.copy(fetchedAt = T0.plusSeconds(31)),
+            outgoing.copy(departure = outgoing.departure.copy(lineId = "other", cancelled = true)),
+            outgoing.copy(departure = outgoing.departure.copy(stopId = "other", cancelled = true)),
+            outgoing.copy(boardingIndex = 0), outgoing.copy(boardingIndex = 99)
+        )) {
+            val fallback = JourneyCompanions.nextStatus(comp, invalid, T0, true)!!
+            assertNull(fallback.forecast)
+            assertFalse(fallback.cancelled)
+            assertEquals(train.origin.plannedDeparture, fallback.planned)
+            assertEquals(train.origin.platform, fallback.platform)
+            assertNull(JourneyCompanions.transfer(comp, incoming, invalid, T0))
+        }
+        assertNull(JourneyCompanions.transfer(comp, incoming.copy(fetchedAt = T0.minusSeconds(121)), outgoing, T0))
+    }
+
+    @Test fun boardingCancellationNeedsNoPredictionAndTimetablesAreNeverLive() {
+        val comp = JourneyCompanions.start(journey, T0)!!
+        val plain = rideOf(train)
+        assertNull(JourneyCompanions.nextStatus(comp, plain, T0, true)!!.forecast)
+        val cancelled = plain.copy(stops = plain.stops.mapIndexed { i, stop -> stop.copy(cancelled = i == plain.boardingIndex) })
+        assertTrue(JourneyCompanions.transfer(comp, null, cancelled, T0)!!.outgoingCancelled)
+        assertTrue(JourneyCompanions.nextStatus(comp, cancelled, T0, true)!!.cancelled)
+        assertFalse(JourneyCompanions.nextStatus(comp, cancelled, T0.plusSeconds(121), true)!!.cancelled)
+        assertNull(JourneyCompanions.transfer(comp, null, cancelled, T0.plusSeconds(121)))
+    }
+
     @Test fun `alternatives are searched from the transfer stop to the final destination`() {
         val companion = JourneyCompanions.start(journey, T0)!!
         val query = JourneyCompanions.alternatives(companion, T0, TripOptions())

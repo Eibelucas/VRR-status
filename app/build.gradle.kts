@@ -7,6 +7,8 @@ plugins {
 android {
     namespace = "de.luca.mitfahrt"
     compileSdk = 36
+    // Keep both translations available for offline language changes in bundled installs.
+    bundle { language { enableSplit = false } }
     buildToolsVersion = "36.0.0"
     defaultConfig {
         applicationId = "de.luca.mitfahrt"
@@ -29,6 +31,12 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            // A live fixture on an ephemeral port must never reuse a previous test result.
+            it.inputs.property("serverIntegrationUrl", providers.environmentVariable("MITFAHRT_TEST_URL").orElse(""))
+            it.inputs.property("externalGtfsCase", providers.environmentVariable("MITFAHRT_GTFS_CASE").isPresent)
+            it.outputs.upToDateWhen {
+                System.getenv("MITFAHRT_TEST_URL") == null && System.getenv("MITFAHRT_GTFS_CASE") == null
+            }
             it.maxHeapSize = "1g"
             it.jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED", "--add-opens=java.base/java.io=ALL-UNNAMED")
             val roboHome = layout.buildDirectory.dir("robolectric-home").get().asFile
@@ -59,9 +67,9 @@ dependencies {
     implementation("org.osmdroid:osmdroid-android:6.1.20")
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
-    implementation(platform("androidx.compose:compose-bom:2025.04.01"))
+    implementation(platform("androidx.compose:compose-bom:2025.10.01"))
     implementation("androidx.activity:activity-compose:1.10.1")
-    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material3:material3:1.5.0-alpha06")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
@@ -72,7 +80,7 @@ dependencies {
     testImplementation("org.json:json:20240303")
     testImplementation("org.robolectric:robolectric:4.17")
     // Renders the new screens in Robolectric for screenshots and crash checks (test only).
-    testImplementation(platform("androidx.compose:compose-bom:2025.04.01"))
+    testImplementation(platform("androidx.compose:compose-bom:2025.10.01"))
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

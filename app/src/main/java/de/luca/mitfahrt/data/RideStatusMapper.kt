@@ -40,9 +40,10 @@ fun TrackingState.resolveRideStatus(
     val stopId = if (!currentRide.boarded) boardingStop?.id ?: currentRide.departure.stopId else targetStop.id
     val stopName = if (!currentRide.boarded) boardingStop?.name ?: currentRide.departure.stopName else targetStop.name
 
-    val isLocalOffline = currentRide.departure.lineId.startsWith("offline:")
+    val isLocalOffline = currentRide.departure.localSchedule
     val primarySource: SourceDescriptor = when {
         currentRide.demo -> TransitSources.demo()
+        currentRide.departure.lineId.startsWith("gtfs:") -> TransitSources.localGtfsImport()
         isLocalOffline -> TransitSources.localOfflineTimetable()
         else -> TransitSources.vrrEfa()
     }
@@ -144,7 +145,9 @@ fun TrackingState.resolveRideStatus(
                                 kind = PredictionKind.EXTRAPOLATED_DELAY,
                                 provenance = DataProvenance(
                                     source = predictionSource,
-                                    observedAt = currentRide.departure.observedAt ?: currentRide.fetchedAt,
+                                    // An undated delay is an extrapolation from the timetable, never a
+                                    // fresh live observation; EPOCH keeps it out of the LIVE path.
+                                    observedAt = currentRide.departure.observedAt ?: Instant.EPOCH,
                                     fetchedAt = currentRide.fetchedAt
                                 )
                             )

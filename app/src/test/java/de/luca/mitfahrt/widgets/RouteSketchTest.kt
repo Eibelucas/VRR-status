@@ -14,8 +14,9 @@ import java.io.File
 /** Synthetic ride on a made-up street. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], application = Application::class)
+@Config(sdk = [36], application = Application::class, qualifiers = "de")
 class RouteSketchTest {
+    private val strings get() = AppLocale.resources(org.robolectric.RuntimeEnvironment.getApplication(), "de")
     private val ride = RouteFixtures.ride(boarded = false).board("auto", T0.plusSeconds(120))
     private val now = T0.plusSeconds(300)
     private fun state(shape: Boolean = true, live: LiveBusState = LiveBusState()) = TrackingState(ride = ride, running = true,
@@ -32,7 +33,7 @@ class RouteSketchTest {
         assertTrue(model.line.size >= 2)
         assertEquals(5, model.stops.size)
         assertEquals(bus.point, model.position); assertFalse(model.positionIsGps)
-        val (title, status) = RouteSketch.texts(tracking, model, now)
+        val (title, status) = RouteSketch.texts(tracking, model, now, strings)
         assertEquals("006 · Halt 5", title)
         assertTrue(status, status.contains("Bus laut NEW") && status.contains("etwa 4 Min"))
         save("12-widget-buskarte", RouteSketch.render(model, 640, 300, dark = false))
@@ -43,7 +44,7 @@ class RouteSketchTest {
         val model = RouteSketch.model(state(shape = false), now)!!
         assertTrue(model.line.isEmpty())
         assertNull(model.position)
-        assertTrue(RouteSketch.texts(state(shape = false), model, now).second.contains("Skizze ohne Straßenkarte"))
+        assertTrue(RouteSketch.texts(state(shape = false), model, now, strings).second.contains("Skizze ohne Straßenkarte"))
         save("12-widget-buskarte-ohne-strecke", RouteSketch.render(model, 640, 300, dark = false))
     }
 
@@ -53,7 +54,7 @@ class RouteSketchTest {
         val old = RouteFixtures.bus("v7", 1500.0, 0.0, now.minusSeconds(300))
         assertNull(RouteSketch.model(state(live = LiveBusState(vehicle = old, selectedVehicleId = "v7")), now)!!.position)
         assertNull(RouteSketch.model(TrackingState(), now))
-        assertEquals("Buskarte", RouteSketch.texts(TrackingState(), null, now).first)
+        assertEquals("Buskarte", RouteSketch.texts(TrackingState(), null, now, strings).first)
     }
     @Test fun `route clipping keeps a real loop instead of joining shortcuts`() {
         val points = RouteFixtures.street.take(7) + listOf(RouteFixtures.at(400.0, 0.0), RouteFixtures.at(200.0, 0.0),

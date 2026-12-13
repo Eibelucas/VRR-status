@@ -7,11 +7,12 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalResources
+import de.luca.mitfahrt.R
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.luca.mitfahrt.data.*
@@ -24,74 +25,78 @@ import java.time.Instant
 @Composable
 fun CompanionCard(companion: JourneyCompanion, phase: CompanionPhase, tracked: Ride?, next: Ride?, now: Instant, busy: Boolean,
     onContinue: () -> Unit, onResume: () -> Unit, onAlternatives: () -> Unit, onEnd: () -> Unit) {
+    val res = LocalResources.current
+    val enabled = LocalAppSettings.current.vrrEnabled()
+    if (!enabled) return
     val nextLeg = companion.nextLeg
+    val status = JourneyCompanions.nextStatus(companion, next, now, enabled)
     val transfer = JourneyCompanions.transfer(companion, tracked, next, now)
-    val nextBoarding = next?.takeIf { nextLeg != null && it.departure.tripCode == nextLeg.tripCode }?.let { it.stops.getOrNull(it.boardingIndex) }
-    val nextCancelled = transfer?.outgoingCancelled == true || next?.departure?.cancelled == true || nextLeg?.cancelled == true
+    val nextCancelled = status?.cancelled == true
     AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Route, null, tint = Lime, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(when (phase) {
-                    CompanionPhase.TRACKING -> "Abschnitt ${companion.position} von ${companion.count}"
-                    CompanionPhase.TRANSFER -> "Umstieg"
-                    CompanionPhase.FINISHED -> "Reise beendet"
-                    CompanionPhase.DETACHED -> "Begleitung pausiert"
+                    CompanionPhase.TRACKING -> res.getString(R.string.leg_step, companion.position, companion.count)
+                    CompanionPhase.TRANSFER -> res.getString(R.string.leg_transfer)
+                    CompanionPhase.FINISHED -> res.getString(R.string.leg_done)
+                    CompanionPhase.DETACHED -> res.getString(R.string.leg_pause)
                 }, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.weight(1f).semantics { heading() })
-                Text("Ziel: ${shortName(companion.destinationName)}", color = Soft, fontSize = 12.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
             }
+            Text(res.getString(R.string.leg_destination, shortName(companion.destinationName)), color = Soft, fontSize = 13.sp)
             when (phase) {
                 CompanionPhase.TRACKING -> {
-                    Text("Ausstieg: ${shortName(companion.leg.destination.name)}" +
-                        companion.leg.destination.platform.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(), fontSize = 15.sp)
+                    Text(listOfNotNull(res.getString(R.string.leg_exit, shortName(companion.leg.destination.name)),
+                        PlatformHubHelper.formatPlatform(companion.leg.destination.platform)?.let(res::platformText)
+                    ).joinToString(" · "), fontSize = 15.sp)
                     if (nextLeg == null && companion.finalWalkSeconds >= 60)
-                        Text("Danach ${durationLabel(companion.finalWalkSeconds)} zu Fuß", color = Soft, fontSize = 13.sp)
+                        Text(res.getString(R.string.leg_walk, res.walkDuration(companion.finalWalkSeconds)), color = Soft, fontSize = 13.sp)
                 }
                 CompanionPhase.DETACHED -> Text(if (companion.trackedKey == null || tracked == null)
-                    "${companion.leg.line} ab ${shortName(companion.leg.origin.name)} wird gerade nicht verfolgt."
-                    else "Gerade wird eine andere Fahrt verfolgt.", color = Soft, fontSize = 14.sp)
-                CompanionPhase.FINISHED -> Text("Der letzte Abschnitt ist beendet.", color = Soft, fontSize = 14.sp)
+                    res.getString(R.string.leg_detached, companion.leg.line, shortName(companion.leg.origin.name))
+                    else res.getString(R.string.leg_other), color = Soft, fontSize = 14.sp)
+                CompanionPhase.FINISHED -> Text(res.getString(R.string.leg_finished), color = Soft, fontSize = 14.sp)
                 CompanionPhase.TRANSFER -> Unit
             }
-            if (nextLeg != null && phase != CompanionPhase.FINISHED) {
-                val planned = nextLeg.origin.plannedDeparture
-                val live = nextBoarding?.estimatedDeparture?.takeIf { next?.let { now.epochSecond - it.fetchedAt.epochSecond in -30..120 } == true }
-                Text(buildString {
-                    append(if (phase == CompanionPhase.TRANSFER) "Weiter mit " else "Danach ")
-                    append(nextLeg.line.ifBlank { nextLeg.lineName })
-                    if (nextLeg.direction.isNotBlank()) append(" Richtung ${shortName(nextLeg.direction)}")
-                    append(" ab ${shortName(nextLeg.origin.name)}")
-                }, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            if (nextLeg != null && status != null && phase != CompanionPhase.FINISHED) {
                 Text(listOfNotNull(
-                    if (live != null) "${clockTime(live)} live" else planned?.let { "${clockTime(it)} laut Fahrplan" },
-                    nextLeg.origin.platform.takeIf { it.isNotBlank() },
-                    companion.transferWalkSeconds.takeIf { it >= 60 }?.let { "${durationLabel(it)} Fußweg" }).joinToString(" · "),
-                    color = if (live != null) Lime else Soft, fontSize = 13.sp)
+                    res.getString(if (phase == CompanionPhase.TRANSFER) R.string.leg_continue else R.string.leg_after, status.line),
+                    nextLeg.direction.takeIf { it.isNotBlank() }?.let { res.getString(R.string.leg_dir, shortName(it)) },
+                    res.getString(R.string.leg_from, shortName(nextLeg.origin.name))
+                ).joinToString(" "), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(listOfNotNull(
+                    status.forecast?.let { res.getString(R.string.leg_live, clockTime(it)) }
+                        ?: status.planned?.let { res.getString(R.string.leg_plan, clockTime(it)) },
+                    PlatformHubHelper.formatPlatform(status.platform)?.let(res::platformText),
+                    companion.transferWalkSeconds.takeIf { it >= 60 }?.let { res.getString(R.string.leg_walk_transfer, res.walkDuration(it)) }
+                ).joinToString(" · "), color = if (status.forecast != null) Lime else Soft, fontSize = 13.sp)
+                val buffer = transfer?.takeUnless { it.outgoingCancelled }?.let {
+                    res.getString(R.string.departure_minutes, it.slackSeconds / 60)
+                }
                 when {
-                    nextCancelled -> Warning("Anschluss fällt laut VRR aus.")
-                    transfer?.risk == TransferRisk.MISSED -> Warning("Anschluss laut Live-Daten nicht erreichbar.")
-                    transfer?.risk == TransferRisk.TIGHT -> Warning("Anschluss knapp: ${(transfer?.slackSeconds ?: 0) / 60} Min Puffer laut Live-Daten.")
-                    transfer?.risk == TransferRisk.OK -> Text("${(transfer?.slackSeconds ?: 0) / 60} Min Puffer laut Live-Daten", color = Soft, fontSize = 12.sp)
+                    nextCancelled -> Warning(res.getString(R.string.leg_cancel))
+                    transfer?.risk == TransferRisk.MISSED -> Warning(res.getString(R.string.leg_missed))
+                    transfer?.risk == TransferRisk.TIGHT -> Warning(res.getString(R.string.leg_tight, buffer))
+                    transfer?.risk == TransferRisk.OK -> Text(res.getString(R.string.leg_buffer, buffer), color = Soft, fontSize = 12.sp)
                 }
             }
             when (phase) {
                 CompanionPhase.TRACKING, CompanionPhase.TRANSFER -> if (nextLeg != null) {
                     if (phase == CompanionPhase.TRANSFER) Button(shape = ControlShape, onClick = onContinue, enabled = !busy && !nextCancelled,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Nächsten Abschnitt begleiten") }
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(res.getString(R.string.leg_follow)) }
                     else OutlinedButton(shape = ControlShape, onClick = onContinue, enabled = !busy && !nextCancelled,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Ausgestiegen · weiter mit ${nextLeg.line.ifBlank { "nächster Fahrt" }}") }
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(res.getString(R.string.leg_board, nextLeg.line.ifBlank { res.getString(R.string.leg_next) })) }
                     if (nextCancelled || transfer?.risk == TransferRisk.MISSED || transfer?.risk == TransferRisk.TIGHT)
-                        OutlinedButton(shape = ControlShape, onClick = onAlternatives, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Alternativen suchen") }
+                        OutlinedButton(shape = ControlShape, onClick = onAlternatives, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(res.getString(R.string.leg_alternatives)) }
                 }
                 CompanionPhase.DETACHED -> Button(shape = ControlShape, onClick = onResume, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    Text("Abschnitt ${companion.position} begleiten")
+                    Text(res.getString(R.string.leg_resume, companion.position))
                 }
                 CompanionPhase.FINISHED -> Unit
             }
             TextButton(onClick = onEnd, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (phase == CompanionPhase.FINISHED) "Schließen" else "Begleitung beenden")
+                Text(res.getString(if (phase == CompanionPhase.FINISHED) R.string.mitfahrt_close_sheet else R.string.leg_end))
             }
         }
     }

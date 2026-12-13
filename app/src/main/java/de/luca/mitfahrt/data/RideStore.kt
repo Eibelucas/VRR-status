@@ -3,6 +3,7 @@ package de.luca.mitfahrt.data
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -37,6 +38,30 @@ data class TrackingState(
     val transferHandoff: TransferHandoff? = null
 )
 
+/** A delayed button press cannot replace an active ride or advance a different transfer. */
+internal fun TrackingState.acceptsHandoff(id: String?, now: Instant, vrrEnabled: Boolean): Boolean =
+    vrrEnabled && running && ride == null && !id.isNullOrBlank() &&
+        transferHandoff?.currentAt(now)?.actionId == id
+
+// Preserve the user's selected journey and local GPS progress. Legacy EFA records
+// have no source tag, so only explicitly independent schedules may keep their data.
+internal fun Ride.forVrrSetting(enabled: Boolean): Ride {
+    if (enabled || demo || departure.localSchedule) return this
+    if (departure.estimated == null && departure.observedAt == null && !departure.cancelled &&
+        departure.notices.isEmpty() && departure.platform.isEmpty() && departure.platformCount == 0 &&
+        stops.none { it.estimated != null || it.cancelled }) return this
+    return copy(
+        departure = departure.copy(estimated = null, observedAt = null, platform = "", platformCount = 0,
+            cancelled = false, notices = emptyList()),
+        stops = stops.map { it.copy(estimatedArrival = null, estimatedDeparture = null, cancelled = false) }
+    )
+}
+
+internal fun TrackingState.forVrrSetting(enabled: Boolean): TrackingState =
+    if (enabled) this else copy(ride = ride?.forVrrSetting(false), candidates = emptyList(),
+        routeShape = null, alternateBus = null, forecastDivergence = null, transferHandoff = null,
+        message = message.takeIf { transferHandoff == null })
+
 class RideStore(context: Context, private val onRideUpdated: (Ride) -> Unit = {}) {
     private val settings = AppSettingsStore(context)
     private val prefs = context.getSharedPreferences("ride", Context.MODE_PRIVATE)
@@ -49,19 +74,29 @@ class RideStore(context: Context, private val onRideUpdated: (Ride) -> Unit = {}
         }
     }.getOrDefault(emptyList())
     private val last = MutableStateFlow(runCatching {
-        prefs.getString("last_ride", null)?.let(RideCodec::decode)?.takeUnless {
+        prefs.getString("last_ride", null)?.let(RideCodec::decode)?.forVrrSetting(settings.state.value.vrrEnabled())?.takeUnless {
             it.demo || it.departure.key in forgottenJourneys || !settings.current().bool("history_enabled", true) ||
                 expired(it, settings.current().int("history_days", 0))
         }
     }.getOrNull())
     val lastRide = last.asStateFlow()
     private val mutable = MutableStateFlow(TrackingState(ride = runCatching {
-        prefs.getString("active", null)?.let { RideCodec.decode(it) }?.takeUnless {
+        prefs.getString("active", null)?.let(RideCodec::decode)?.forVrrSetting(settings.state.value.vrrEnabled())?.takeUnless {
             it.demo || it.complete(Instant.now()) || Instant.now().epochSecond - it.fetchedAt.epochSecond > 10_800
         }
     }.getOrNull()))
     val state = mutable.asStateFlow()
-    fun update(transform: (TrackingState) -> TrackingState) { mutable.value = transform(mutable.value) }
+    fun update(transform: (TrackingState) -> TrackingState) {
+        mutable.update { transform(it).forVrrSetting(settings.state.value.vrrEnabled()) }
+    }
+
+    @Synchronized
+    fun hideVrrUpdates() {
+        settings.refresh()
+        mutable.update { it.forVrrSetting(false) }
+        last.update { it?.forVrrSetting(false) }
+    }
+
     @Synchronized
     fun setRide(ride: Ride?, preserveStatus: Boolean = false) {
         update { it.copy(ride = ride, lastRefreshFailed = if (preserveStatus) it.lastRefreshFailed else false,
@@ -78,7 +113,7 @@ class RideStore(context: Context, private val onRideUpdated: (Ride) -> Unit = {}
             forecastDivergence = it.forecastDivergence?.takeIf { div -> div.journeyKey == ride?.departure?.key },
             missedBusPrompt = if (it.ride?.departure?.key == ride?.departure?.key && ride?.boarded != true) it.missedBusPrompt else false,
             transferHandoff = if (ride != null) null else it.transferHandoff) }
-        val savedRide = ride?.takeUnless { it.demo }
+        val savedRide = ride?.takeUnless { it.demo }?.forVrrSetting(settings.current().vrrEnabled())
         val encoded = savedRide?.let(RideCodec::encode)
         val rememberedRide = savedRide?.takeUnless { it.departure.key in forgottenJourneys || !settings.current().bool("history_enabled", true) }
         prefs.edit().apply {
@@ -109,15 +144,17 @@ class RideStore(context: Context, private val onRideUpdated: (Ride) -> Unit = {}
         forgottenJourneys = forgottenJourneys.filterNot { it == ride.departure.key }
         prefs.edit().putString("last_ride", RideCodec.encode(restored))
             .putString("forgotten_journeys", JSONArray(forgottenJourneys).toString()).apply()
-        last.value = restored
+        last.value = restored.forVrrSetting(settings.current().vrrEnabled())
         return true
     }
 
+    @Synchronized
     fun clear() {
         prefs.edit().remove("active").apply()
-        mutable.value = TrackingState()
+        mutable.update { TrackingState() }
     }
 
+    @Synchronized
     fun applyPrivacy() {
         val current = last.value
         if (!settings.current().bool("history_enabled", true) || current?.let { expired(it, settings.current().int("history_days", 0)) } == true) {
@@ -141,6 +178,9 @@ object RideCodec {
             put("planned", d.planned.toString()); put("estimated", d.estimated?.toString())
             put("observedAt", d.observedAt?.toString())
             if (d.operator.isNotBlank()) put("operator", d.operator)
+            if (d.bookingRequired) put("bookingRequired", true)
+            if (d.pickupMode != de.luca.mitfahrt.shared.transit.PickupMode.REGULAR) put("pickupMode", d.pickupMode.name)
+            if (d.platformCount != 0) put("platformCount", d.platformCount)
             put("platform", d.platform); put("cancelled", d.cancelled); put("notices", JSONArray(d.notices))
             put("boardingIndex", ride.boardingIndex); put("fetchedAt", ride.fetchedAt.toString())
             put("demo", ride.demo); put("gpsPassedIndex", ride.gpsPassedIndex)
@@ -159,10 +199,14 @@ object RideCodec {
 
     fun decode(value: String): Ride {
         val obj = JSONObject(value)
+        val pickupMode = runCatching {
+            de.luca.mitfahrt.shared.transit.PickupMode.valueOf(obj.str("pickupMode"))
+        }.getOrDefault(de.luca.mitfahrt.shared.transit.PickupMode.REGULAR)
         val d = Departure(obj.str("lineId"), obj.str("line"), obj.str("destination"), obj.str("stopId"),
             obj.str("stopName"), obj.str("tripCode"), Instant.parse(obj.str("planned")), obj.instant("estimated"),
             obj.str("platform"), obj.optBoolean("cancelled"), obj.optJSONArray("notices")?.let { a ->
-                (0 until a.length()).map { a.getString(it) } }.orEmpty(), obj.instant("observedAt"), obj.str("operator"))
+                (0 until a.length()).map { a.getString(it) } }.orEmpty(), obj.instant("observedAt"), obj.str("operator"),
+            obj.optBoolean("bookingRequired", false), pickupMode, obj.optInt("platformCount", 0))
         val stops = obj.getJSONArray("stops").objects().map { stop ->
             RideStop(stop.str("id"), stop.str("name"), if (stop.has("lat") && stop.has("lon"))
                 GeoPoint(stop.getDouble("lat"), stop.getDouble("lon")) else null,

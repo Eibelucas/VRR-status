@@ -1,6 +1,7 @@
 package de.luca.mitfahrt.data.gtfs
 
 import android.content.Context
+import de.luca.mitfahrt.shared.transit.PickupMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,7 +27,7 @@ import kotlin.math.abs
  * Operator-independent local GTFS importer and offline query index.
  *
  * All validation, ZIP bomb protection, path-safety checks, and stop-time bucketing happen inside an
- * isolated staging directory; active schedule data is replaced atomically only after full success.
+ * isolated staging directory. A previous index can be restored if activation is interrupted.
  */
 class LocalGtfsStore(
     private val rootDir: File,
@@ -36,15 +37,29 @@ class LocalGtfsStore(
     constructor(context: Context) : this(File(context.applicationContext.filesDir, "local_gtfs"))
 
     private val activeDir = File(rootDir, "active")
-    private val mutableMetadata = MutableStateFlow(readMetadataFromDisk())
+    private val previousDir = File(rootDir, "previous")
+    private val activeIndexLock = Any()
+    private data class StagedImport(val directory: File, val preview: GtfsImportPreview)
+    private var staged: StagedImport? = null
+    private var cachedFeedId: String? = null
+    private var cachedStops: List<GtfsStop> = emptyList()
+    private val mutableMetadata = MutableStateFlow(restoreActiveIndex())
     val metadata: StateFlow<GtfsFeedMetadata?> = mutableMetadata.asStateFlow()
 
     fun currentMetadata(): GtfsFeedMetadata? = mutableMetadata.value
 
     @Synchronized
     fun clear() {
-        activeDir.deleteRecursively()
-        mutableMetadata.value = null
+        discardPreview()
+        // Remove the recovery copy before clearing so a later launch cannot restore deleted data.
+        synchronized(activeIndexLock) {
+            if (!previousDir.deleteRecursively() || !activeDir.deleteRecursively()) {
+                throw GtfsImportException(GtfsIssue.CLEAR_FAILED)
+            }
+            cachedFeedId = null
+            cachedStops = emptyList()
+            mutableMetadata.value = null
+        }
     }
 
     @Synchronized
@@ -52,14 +67,24 @@ class LocalGtfsStore(
         input: InputStream,
         fileName: String = "gtfs.zip",
         importedAt: Instant = clock()
-    ): GtfsFeedMetadata {
+    ): GtfsFeedMetadata = activatePreview(prepareZip(input, fileName, importedAt))
+
+    @Synchronized
+    fun prepareZip(
+        input: InputStream,
+        fileName: String = "gtfs.zip",
+        importedAt: Instant = clock()
+    ): GtfsImportPreview {
+        discardPreview()
         if (!rootDir.isDirectory && !rootDir.mkdirs()) {
-            throw GtfsImportException("Lokales GTFS-Verzeichnis konnte nicht erstellt werden.")
+            throw GtfsImportException(GtfsIssue.FOLDER)
         }
+        // A killed process may leave one unconfirmed import. It can never become active on restart.
+        rootDir.listFiles()?.filter { it.name.startsWith("staging-") }?.forEach { it.deleteRecursively() }
         val stagingDir = File(rootDir, "staging-${UUID.randomUUID()}")
         try {
             if (!stagingDir.mkdirs()) {
-                throw GtfsImportException("Temporäres GTFS-Verzeichnis konnte nicht erstellt werden.")
+                throw GtfsImportException(GtfsIssue.STAGING)
             }
             val zipFile = File(stagingDir, "input.zip")
             copyBoundedZip(input, zipFile)
@@ -69,18 +94,41 @@ class LocalGtfsStore(
             zipFile.delete()
 
             val indexDir = File(stagingDir, "index").apply { mkdirs() }
-            val builtMetadata = buildIndex(rawDir, indexDir, fileName, importedAt)
+            val (builtMetadata, routeExamples) = buildIndex(rawDir, indexDir, fileName, importedAt)
             rawDir.deleteRecursively()
 
-            swapActiveIndex(indexDir)
-            mutableMetadata.value = builtMetadata
-            return builtMetadata
+            val stopExamples = File(indexDir, "stops.tsv").useLines { lines ->
+                lines.mapNotNull(::decodeStopLine).map { it.name }.distinct().take(6).toList()
+            }
+            return GtfsImportPreview(builtMetadata, stopExamples, routeExamples).also {
+                staged = StagedImport(stagingDir, it)
+            }
         } finally {
-            stagingDir.deleteRecursively()
+            if (staged?.directory != stagingDir) stagingDir.deleteRecursively()
         }
     }
 
-    fun searchStops(query: String, limit: Int = 30): List<GtfsStop> {
+    @Synchronized
+    fun activatePreview(preview: GtfsImportPreview): GtfsFeedMetadata {
+        val candidate = staged?.takeIf { it.preview === preview }
+            ?: throw GtfsImportException(GtfsIssue.OUTDATED)
+        synchronized(activeIndexLock) {
+            swapActiveIndex(File(candidate.directory, "index"))
+            cachedFeedId = null
+            cachedStops = emptyList()
+            mutableMetadata.value = candidate.preview.metadata
+        }
+        discardPreview()
+        return candidate.preview.metadata
+    }
+
+    @Synchronized
+    fun discardPreview() {
+        staged?.directory?.deleteRecursively()
+        staged = null
+    }
+
+    fun searchStops(query: String, limit: Int = 30): List<GtfsStop> = synchronized(activeIndexLock) {
         val stopsFile = File(activeDir, "stops.tsv")
         if (!stopsFile.isFile) return emptyList()
         val terms = normalizeSearch(query).split(' ').filter(String::isNotBlank)
@@ -105,22 +153,23 @@ class LocalGtfsStore(
         now: Instant = clock(),
         horizon: Duration = Duration.ofHours(6),
         limit: Int = 25
-    ): List<GtfsScheduledDeparture> {
+    ): List<GtfsScheduledDeparture> = synchronized(activeIndexLock) {
         val meta = readMetadataFromDisk() ?: return emptyList()
         if (meta.isExpired(now) || meta.isNotYetValid(now)) return emptyList()
 
         val allStops = loadAllStops()
-        val matchedStopIds = linkedSetOf(stopId)
+        val matchedStopIds = linkedSetOf(sanitizeField(stopId))
         val stopNamesById = linkedMapOf<String, String>()
         val stopPlatformsById = linkedMapOf<String, String>()
         allStops.forEach { stop ->
             stopNamesById[stop.stopId] = stop.name
-            stopPlatformsById[stop.stopId] = stop.platformCode
+            stopPlatformsById[stop.stopId] = GtfsPlatformCode.resolve(stop.platformCode, stop.name)
             if (stop.parentStation == stopId) {
                 matchedStopIds += stop.stopId
             }
         }
         if (matchedStopIds.isEmpty()) return emptyList()
+        val platformCounts = platformCounts(allStops)
 
         val (rules, exceptions) = loadServices() ?: return emptyList()
         val zone = meta.zoneId
@@ -133,20 +182,20 @@ class LocalGtfsStore(
         val candidateDates = buildList {
             var cursor = windowStartDate.minusDays(1)
             while (!cursor.isAfter(windowEndDate)) {
-                add(cursor)
+                if (cursor in meta.validFrom..meta.validTo) add(cursor)
                 cursor = cursor.plusDays(1)
             }
         }
 
+        val allServiceIds = (rules.keys + exceptions.keys.map { it.first }).toSet()
         val activeServicesByDate = candidateDates.associateWith { date ->
-            val allServiceIds = (rules.keys + exceptions.keys.map { it.first }).toSet()
             allServiceIds.filterTo(hashSetOf()) { serviceId ->
                 GtfsCalendarEvaluator.isServiceActive(serviceId, date, rules, exceptions)
             }
         }
         if (activeServicesByDate.values.all { it.isEmpty() }) return emptyList()
 
-        val bucketIndices = matchedStopIds.mapTo(linkedSetOf()) { bucketIndex(it) }
+        val bucketIndices = matchedStopIds.mapTo(linkedSetOf()) { bucketIndex(sanitizeField(it)) }
         val results = mutableListOf<GtfsScheduledDeparture>()
         for (bucket in bucketIndices) {
             val file = File(activeDir, "buckets/b%02d.tsv".format(bucket))
@@ -156,14 +205,17 @@ class LocalGtfsStore(
                     if (line.isBlank()) return@forEach
                     val cols = line.split('\t')
                     if (cols.size < 7) return@forEach
-                    val rowStopId = cols[0]
+                    val rowStopId = sanitizeField(cols[0])
                     if (rowStopId !in matchedStopIds) return@forEach
                     val serviceId = cols[1]
                     val depSeconds = cols[2].toIntOrNull() ?: return@forEach
                     val lineName = cols[3]
                     val destination = cols[4]
-                    val platform = cols[5].ifBlank { stopPlatformsById[rowStopId].orEmpty() }
+                    // Legacy indexes stored stop_headsign in column 5; it is not a platform.
+                    val platform = stopPlatformsById[rowStopId].orEmpty()
                     val tripId = cols[6]
+                    val pickupMode = pickupModeOf(cols.getOrNull(7)?.toIntOrNull())
+                    val stopSequence = cols.getOrNull(8)?.toIntOrNull() ?: -1
 
                     candidateDates.forEach { serviceDate ->
                         if (serviceId !in activeServicesByDate[serviceDate].orEmpty()) return@forEach
@@ -177,7 +229,10 @@ class LocalGtfsStore(
                                 stopName = stopNamesById[rowStopId] ?: rowStopId,
                                 platform = platform,
                                 departureInstant = instant,
-                                serviceDate = serviceDate
+                                serviceDate = serviceDate,
+                                pickupMode = pickupMode,
+                                platformCount = platformCounts[rowStopId] ?: 0,
+                                stopSequence = stopSequence
                             )
                         }
                     }
@@ -187,6 +242,65 @@ class LocalGtfsStore(
         return results
             .sortedBy { it.departureInstant }
             .take(limit)
+    }
+
+    /**
+     * All retained stops of a trip, including the terminal that is deliberately not shown as a
+     * departure. Used for transfer checks and journey companions without re-reading the ZIP.
+     */
+    fun tripStops(tripId: String, serviceDate: LocalDate): List<GtfsTripStop> = synchronized(activeIndexLock) {
+        val meta = readMetadataFromDisk() ?: return emptyList()
+        val key = sanitizeField(tripId)
+        val file = File(activeDir, "trip_stops/t%02d.tsv".format(bucketIndex(key)))
+        if (!file.isFile) return emptyList()
+        val stops = loadAllStops().associateBy { it.stopId }
+        val zone = meta.zoneId
+        val out = mutableListOf<GtfsTripStop>()
+        file.bufferedReader(Charsets.UTF_8).use { reader ->
+            reader.lineSequence().forEach { line ->
+                if (line.isBlank()) return@forEach
+                val cols = line.split('\t')
+                if (cols.size < 6 || cols[0] != key) return@forEach
+                val sequence = cols[1].toIntOrNull() ?: return@forEach
+                val stopId = cols[2]
+                if (stopId.isBlank()) return@forEach
+                val arrival = cols[3].toIntOrNull()?.let { GtfsTime.toInstant(serviceDate, it, zone) }
+                val departure = cols[4].toIntOrNull()?.let { GtfsTime.toInstant(serviceDate, it, zone) }
+                if (arrival == null && departure == null) return@forEach
+                val stop = stops[stopId]
+                out += GtfsTripStop(
+                    tripId = key,
+                    sequence = sequence,
+                    stopId = stopId,
+                    stopName = stop?.name ?: stopId,
+                    arrivalInstant = arrival,
+                    departureInstant = departure,
+                    platform = stop?.let { GtfsPlatformCode.resolve(it.platformCode, it.name) }.orEmpty(),
+                    pickupMode = pickupModeOf(cols[5].toIntOrNull())
+                )
+            }
+        }
+        out.sortedBy { it.sequence }
+    }
+
+    private fun platformCounts(stops: List<GtfsStop>): Map<String, Int> {
+        val groups = linkedMapOf<String, MutableSet<String>>()
+        stops.forEach { stop ->
+            val group = stop.parentStation.ifBlank { stop.stopId }
+            val code = GtfsPlatformCode.resolve(stop.platformCode, stop.name)
+            if (code.isNotBlank()) groups.getOrPut(group) { linkedSetOf() }.add(code)
+        }
+        if (groups.isEmpty()) return emptyMap()
+        return stops.associate { stop ->
+            stop.stopId to (groups[stop.parentStation.ifBlank { stop.stopId }]?.size ?: 0)
+        }
+    }
+
+    private fun pickupModeOf(raw: Int?): PickupMode = when (raw) {
+        1 -> PickupMode.NO_PICKUP
+        2 -> PickupMode.PHONE_BOOKING
+        3 -> PickupMode.DRIVER_COORDINATION
+        else -> PickupMode.REGULAR
     }
 
     private fun copyBoundedZip(input: InputStream, target: File) {
@@ -201,9 +315,7 @@ class LocalGtfsStore(
                 if (read < 0) break
                 totalBytes += read
                 if (totalBytes > limits.maxZipBytes) {
-                    throw GtfsImportException(
-                        "Die GTFS-ZIP-Datei überschreitet das Größenlimit von ${limits.maxZipBytes / (1024 * 1024)} MB."
-                    )
+                    throw GtfsImportException(GtfsIssue.ZIP_SIZE, limits.maxZipBytes / (1024 * 1024))
                 }
                 var offset = 0
                 while (headerCount < 4 && offset < read) {
@@ -216,7 +328,7 @@ class LocalGtfsStore(
             header[0] != 0x50.toByte() ||
             header[1] != 0x4B.toByte()
         ) {
-            throw GtfsImportException("Die ausgewählte Datei ist kein gültiges ZIP-Archiv.")
+            throw GtfsImportException(GtfsIssue.INVALID_ZIP)
         }
     }
 
@@ -232,11 +344,11 @@ class LocalGtfsStore(
                     val entry = zip.nextEntry ?: break
                     entryCount++
                     if (entryCount > limits.maxEntries) {
-                        throw GtfsImportException("Das GTFS-Archiv enthält zu viele Einträge (max. ${limits.maxEntries}).")
+                        throw GtfsImportException(GtfsIssue.ENTRIES, limits.maxEntries)
                     }
                     val normalized = GtfsPathSafety.validateAndNormalizeEntry(entry.name)
                     if (normalized != null && !seenSupported.add(normalized)) {
-                        throw GtfsImportException("Doppelte GTFS-Datei im Archiv: $normalized")
+                        throw GtfsImportException(GtfsIssue.DUPLICATE, normalized)
                     }
 
                     var entryBytes = 0L
@@ -247,10 +359,11 @@ class LocalGtfsStore(
                             if (read < 0) break
                             entryBytes += read
                             totalUnpackedBytes += read
-                            if (entryBytes > limits.maxEntryBytes || totalUnpackedBytes > limits.maxUnpackedBytes) {
-                                throw GtfsImportException(
-                                    "Die entpackten GTFS-Daten überschreiten das Limit von ${limits.maxUnpackedBytes / (1024 * 1024)} MB."
-                                )
+                            if (entryBytes > limits.maxEntryBytes) {
+                                throw GtfsImportException(GtfsIssue.ENTRY_LIMIT, limits.maxEntryBytes / (1024 * 1024))
+                            }
+                            if (totalUnpackedBytes > limits.maxUnpackedBytes) {
+                                throw GtfsImportException(GtfsIssue.UNPACKED, limits.maxUnpackedBytes / (1024 * 1024))
                             }
                             out?.write(buffer, 0, read)
                         }
@@ -263,16 +376,18 @@ class LocalGtfsStore(
         } catch (e: GtfsImportException) {
             throw e
         } catch (e: Exception) {
-            throw GtfsImportException("Das GTFS-ZIP-Archiv ist beschädigt und kann nicht gelesen werden.")
+            throw GtfsImportException(GtfsIssue.CORRUPT)
         }
     }
+
+    private data class BuiltIndex(val metadata: GtfsFeedMetadata, val routeExamples: List<String>)
 
     private fun buildIndex(
         rawDir: File,
         indexDir: File,
         fileName: String,
         importedAt: Instant
-    ): GtfsFeedMetadata {
+    ): BuiltIndex {
         val stopsFile = File(rawDir, "stops.txt")
         val routesFile = File(rawDir, "routes.txt")
         val tripsFile = File(rawDir, "trips.txt")
@@ -281,14 +396,10 @@ class LocalGtfsStore(
         val calendarDatesFile = File(rawDir, "calendar_dates.txt")
 
         if (!stopsFile.isFile || !routesFile.isFile || !tripsFile.isFile || !stopTimesFile.isFile) {
-            throw GtfsImportException(
-                "Unvollständiger GTFS-Feed: stops.txt, routes.txt, trips.txt und stop_times.txt sind erforderlich."
-            )
+            throw GtfsImportException(GtfsIssue.REQUIRED)
         }
         if (!calendarFile.isFile && !calendarDatesFile.isFile) {
-            throw GtfsImportException(
-                "Unvollständiger GTFS-Feed: calendar.txt oder calendar_dates.txt ist erforderlich."
-            )
+            throw GtfsImportException(GtfsIssue.CALENDAR)
         }
 
         val (agencyName, timezone) = parseAgency(File(rawDir, "agency.txt"))
@@ -298,28 +409,36 @@ class LocalGtfsStore(
         val rules = if (calendarFile.isFile) parseCalendarRules(calendarFile) else emptyMap()
         val exceptions = if (calendarDatesFile.isFile) parseCalendarExceptions(calendarDatesFile) else emptyMap()
         if (rules.isEmpty() && exceptions.isEmpty()) {
-            throw GtfsImportException("Der GTFS-Feed enthält keine gültigen Verkehrstage.")
+            throw GtfsImportException(GtfsIssue.SERVICE)
         }
 
         val (validFrom, validTo) = resolveValidityRange(feedInfo, rules, exceptions)
-        val routes = parseRoutes(routesFile)
-        val trips = parseTrips(tripsFile, routes)
+        val translations = parseTranslations(File(rawDir, "translations.txt"))
+        val routes = parseRoutes(routesFile, translations)
+        val trips = parseTrips(tripsFile, routes, translations)
         if (trips.isEmpty()) {
-            throw GtfsImportException("Der GTFS-Feed enthält keine gültigen Fahrten (trips.txt).")
+            throw GtfsImportException(GtfsIssue.TRIPS)
         }
 
-        val stopCount = writeStopsIndex(stopsFile, File(indexDir, "stops.tsv"))
+        val stopNames = writeStopsIndex(stopsFile, File(indexDir, "stops.tsv"), translations)
+        val stopCount = stopNames.size
         if (stopCount <= 0) {
-            throw GtfsImportException("Der GTFS-Feed enthält keine gültigen Haltestellen (stops.txt).")
+            throw GtfsImportException(GtfsIssue.STOPS)
         }
 
-        val stopTimeCount = writeStopTimesBuckets(
+        val finalServices = trips.values.mapTo(hashSetOf()) { it.serviceId }.filterTo(hashSetOf()) {
+            GtfsCalendarEvaluator.isServiceActive(it, validTo, rules, exceptions)
+        }
+        val (stopTimeCount, onDemandCount, noPickupCount, finalServiceSeconds) = writeStopTimesBuckets(
+            finalServices = finalServices,
             stopTimesFile = stopTimesFile,
             trips = trips,
-            bucketsDir = File(indexDir, "buckets").apply { mkdirs() }
+            stopNames = stopNames,
+            bucketsDir = File(indexDir, "buckets").apply { mkdirs() },
+            tripStopsDir = File(indexDir, "trip_stops").apply { mkdirs() }
         )
         if (stopTimeCount <= 0) {
-            throw GtfsImportException("Der GTFS-Feed enthält keine gültigen Abfahrtszeiten (stop_times.txt).")
+            throw GtfsImportException(GtfsIssue.DEPARTURES)
         }
 
         writeServicesJson(File(indexDir, "services.json"), rules, exceptions)
@@ -338,27 +457,40 @@ class LocalGtfsStore(
             stopCount = stopCount,
             routeCount = routes.size,
             tripCount = trips.size,
-            stopTimeCount = stopTimeCount
+            stopTimeCount = stopTimeCount,
+            onDemandCount = onDemandCount,
+            noPickupCount = noPickupCount,
+            finalServiceSeconds = finalServiceSeconds
         )
         writeMetadataJson(File(indexDir, "metadata.json"), meta)
-        return meta
+        val routeExamples = routes.values.map { it.label }.asSequence()
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(compareBy<String>({ it.toIntOrNull() ?: Int.MAX_VALUE }, { it.lowercase(Locale.ROOT) }, { it }))
+            .take(6)
+            .map { it.take(50) }
+            .toList()
+        return BuiltIndex(meta, routeExamples)
     }
 
     private fun parseAgency(file: File): Pair<String, String> {
         if (!file.isFile) return "" to DEFAULT_TIMEZONE
         var name = ""
-        var timezone = DEFAULT_TIMEZONE
+        var timezone: String? = null
         readCsv(file) { row ->
             if (name.isEmpty()) name = row("agency_name")
             val tz = row("agency_timezone")
             if (tz.isNotBlank()) {
                 runCatching { ZoneId.of(tz) }.getOrElse {
-                    throw GtfsImportException("Ungültige Zeitzone in agency.txt: $tz")
+                    throw GtfsImportException(GtfsIssue.ZONE, tz)
+                }
+                if (timezone != null && timezone != tz) {
+                    throw GtfsImportException(GtfsIssue.ZONES)
                 }
                 timezone = tz
             }
         }
-        return name to timezone
+        return name to (timezone ?: DEFAULT_TIMEZONE)
     }
 
     private data class ParsedFeedInfo(
@@ -449,18 +581,35 @@ class LocalGtfsStore(
         val maxDate = feedInfo.endDate
             ?: (rules.values.map { it.endDate } + addedDates).maxOrNull()
         if (minDate == null || maxDate == null || maxDate.isBefore(minDate)) {
-            throw GtfsImportException("Der GTFS-Feed enthält keinen gültigen Gültigkeitszeitraum.")
+            throw GtfsImportException(GtfsIssue.RANGE)
         }
         return minDate to maxDate
     }
 
-    private fun parseRoutes(file: File): Map<String, String> {
-        val routes = linkedMapOf<String, String>()
+    private data class RouteInfo(val label: String, val demandResponsive: Boolean = false)
+
+    /** Rufbus/AST signals from explicit feed fields only: `route_type` 715 / 1500–1599 or demand wording. */
+    private fun isDemandResponsive(routeType: String, vararg texts: String): Boolean {
+        val type = routeType.trim()
+        val numeric = type.toIntOrNull()
+        if (type == "715" || (numeric != null && numeric in 1500..1599)) return true
+        return texts.any { text ->
+            val lowered = text.lowercase(Locale.ROOT)
+            DEMAND_KEYWORDS.any { it in lowered } || AST_WORD.containsMatchIn(text)
+        }
+    }
+
+    private fun parseRoutes(file: File, translations: GtfsTranslations): Map<String, RouteInfo> {
+        val routes = linkedMapOf<String, RouteInfo>()
         readCsv(file) { row ->
             val routeId = row("route_id")
             if (routeId.isBlank()) return@readCsv
-            val label = row("route_short_name").ifBlank { row("route_long_name") }.ifBlank { routeId }
-            routes[routeId] = sanitizeField(label)
+            val raw = row("route_short_name").ifBlank { row("route_long_name") }.ifBlank { routeId }
+            val label = translations.routes[routeId] ?: translations.routes[raw] ?: raw
+            val demand = isDemandResponsive(
+                row("route_type"), row("route_short_name"), row("route_long_name"), label
+            )
+            routes[routeId] = RouteInfo(sanitizeField(label), demand)
         }
         return routes
     }
@@ -468,86 +617,233 @@ class LocalGtfsStore(
     private data class TripInfo(
         val serviceId: String,
         val line: String,
-        val destination: String
+        val destination: String,
+        val demandResponsive: Boolean = false
     )
 
-    private fun parseTrips(file: File, routes: Map<String, String>): Map<String, TripInfo> {
+    private fun parseTrips(
+        file: File,
+        routes: Map<String, RouteInfo>,
+        translations: GtfsTranslations
+    ): Map<String, TripInfo> {
         val trips = linkedMapOf<String, TripInfo>()
         readCsv(file) { row ->
             val tripId = row("trip_id")
             val routeId = row("route_id")
             val serviceId = row("service_id")
-            if (tripId.isBlank() || serviceId.isBlank()) return@readCsv
+            val cleanTripId = sanitizeField(tripId)
+            if (cleanTripId.isBlank() || serviceId.isBlank()) return@readCsv
             if (trips.size >= limits.maxTrips) {
-                throw GtfsImportException("Zu viele Fahrten im GTFS-Feed (max. ${limits.maxTrips}).")
+                throw GtfsImportException(GtfsIssue.TRIP_LIMIT, limits.maxTrips)
             }
-            val line = routes[routeId] ?: routeId.ifBlank { "?" }
-            val destination = sanitizeField(row("trip_headsign").ifBlank { row("trip_short_name") }.ifBlank { line })
-            trips[tripId] = TripInfo(sanitizeField(serviceId), line, destination)
+            val routeInfo = routes[routeId]
+            val line = routeInfo?.label ?: routeId.ifBlank { "?" }
+            val rawDestination = row("trip_headsign")
+            val destination = translations.headsigns[cleanTripId]
+                ?: translations.headsigns[rawDestination]
+                ?: rawDestination
+            val demand = (routeInfo?.demandResponsive == true) ||
+                isDemandResponsive("", rawDestination, destination, row("trip_short_name"))
+            trips[cleanTripId] = TripInfo(sanitizeField(serviceId), line, sanitizeField(destination), demand)
         }
         return trips
     }
 
-    private fun writeStopsIndex(stopsFile: File, outFile: File): Int {
-        var count = 0
-        outFile.bufferedWriter(Charsets.UTF_8).use { writer ->
-            readCsv(stopsFile) { row ->
-                val stopId = row("stop_id")
-                val name = row("stop_name")
-                if (stopId.isBlank() || name.isBlank()) return@readCsv
-                if (++count > limits.maxStops) {
-                    throw GtfsImportException("Zu viele Haltestellen im GTFS-Feed (max. ${limits.maxStops}).")
-                }
-                val lat = row("stop_lat").toDoubleOrNull()
-                val lon = row("stop_lon").toDoubleOrNull()
-                val platform = sanitizeField(row("platform_code"))
-                val parent = sanitizeField(row("parent_station"))
-                writer.append(sanitizeField(stopId)).append('\t')
-                    .append(sanitizeField(name)).append('\t')
-                    .append(lat?.toString().orEmpty()).append('\t')
-                    .append(lon?.toString().orEmpty()).append('\t')
-                    .append(platform).append('\t')
-                    .append(parent).append('\n')
+    private data class GtfsTranslations(
+        val stopNames: Map<String, String> = emptyMap(),
+        val headsigns: Map<String, String> = emptyMap(),
+        val routes: Map<String, String> = emptyMap()
+    )
+
+    /** Reads optional `translations.txt`; German rows win over undetermined, then other languages. */
+    private fun parseTranslations(file: File): GtfsTranslations {
+        if (!file.isFile) return GtfsTranslations()
+        val stopNames = TranslationTable()
+        val headsigns = TranslationTable()
+        val routes = TranslationTable()
+        readCsv(file) { row ->
+            val table = row("table_name").lowercase(Locale.ROOT)
+            val field = row("field_name").lowercase(Locale.ROOT)
+            val translation = sanitizeField(row("translation"))
+            if (translation.isBlank()) return@readCsv
+            val language = row("language").trim()
+            val rank = when {
+                language.startsWith("de", ignoreCase = true) -> 2
+                language.isBlank() -> 1
+                else -> 0
             }
+            if (rank == 0) return@readCsv
+            val recordId = sanitizeField(row("record_id"))
+            val fieldValue = sanitizeField(row("field_value"))
+            val target = when (table to field) {
+                "stops" to "stop_name" -> stopNames
+                "trips" to "trip_headsign" -> headsigns
+                "routes" to "route_short_name", "routes" to "route_long_name" -> routes
+                else -> null
+            } ?: return@readCsv
+            if (recordId.isNotBlank()) target.put(recordId, translation, rank)
+            if (fieldValue.isNotBlank()) target.put(fieldValue, translation, rank)
         }
-        return count
+        return GtfsTranslations(stopNames.snapshot(), headsigns.snapshot(), routes.snapshot())
     }
 
+    private class TranslationTable {
+        private val values = linkedMapOf<String, Pair<Int, String>>()
+        fun put(key: String, value: String, rank: Int) {
+            if (key.isBlank()) return
+            val current = values[key]
+            if (current == null || rank > current.first) values[key] = rank to value
+        }
+        fun snapshot(): Map<String, String> = values.mapValues { it.value.second }
+    }
+
+    private data class StopRow(
+        val stopId: String,
+        val name: String,
+        val latitude: Double?,
+        val longitude: Double?,
+        val platform: String,
+        val parent: String
+    )
+
+    private fun writeStopsIndex(
+        stopsFile: File,
+        outFile: File,
+        translations: GtfsTranslations
+    ): Map<String, String> {
+        val names = mutableMapOf<String, String>()
+        val rows = mutableListOf<StopRow>()
+        var count = 0
+        readCsv(stopsFile) { row ->
+            val stopId = sanitizeField(row("stop_id"))
+            val rawName = row("stop_name")
+            if (stopId.isBlank() || rawName.isBlank()) return@readCsv
+            if (++count > limits.maxStops) {
+                throw GtfsImportException(GtfsIssue.STOP_LIMIT, limits.maxStops)
+            }
+            val name = sanitizeField(translations.stopNames[stopId] ?: translations.stopNames[rawName] ?: rawName)
+            val lat = row("stop_lat").toDoubleOrNull()?.takeIf { it in -90.0..90.0 }
+            val lon = row("stop_lon").toDoubleOrNull()?.takeIf { it in -180.0..180.0 }
+            val hasPoint = lat != null && lon != null && !(lat == 0.0 && lon == 0.0)
+            names[stopId] = name
+            rows += StopRow(
+                stopId = stopId,
+                name = name,
+                latitude = lat.takeIf { hasPoint },
+                longitude = lon.takeIf { hasPoint },
+                platform = sanitizeField(row("platform_code")),
+                parent = sanitizeField(row("parent_station"))
+            )
+        }
+        outFile.bufferedWriter(Charsets.UTF_8).use { writer ->
+            rows.forEach { stop ->
+                writer.append(stop.stopId).append('\t')
+                    .append(stop.name).append('\t')
+                    .append(stop.latitude?.toString().orEmpty()).append('\t')
+                    .append(stop.longitude?.toString().orEmpty()).append('\t')
+                    .append(stop.platform).append('\t')
+                    .append(stop.parent).append('\n')
+            }
+        }
+        return names
+    }
+
+    private data class BucketCounts(val boardable: Int, val onDemand: Int, val noPickup: Int, val finalServiceSeconds: Int)
+
     private fun writeStopTimesBuckets(
+        finalServices: Set<String>,
         stopTimesFile: File,
         trips: Map<String, TripInfo>,
-        bucketsDir: File
-    ): Int {
+        stopNames: Map<String, String>,
+        bucketsDir: File,
+        tripStopsDir: File
+    ): BucketCounts {
+        // The feed may be unsorted; use stop_sequence rather than file order.
+        val maxSequence = mutableMapOf<String, Int>()
+        val terminalStops = mutableMapOf<String, String>()
+        readCsv(stopTimesFile) { row ->
+            val tripId = sanitizeField(row("trip_id"))
+            if (tripId !in trips) return@readCsv
+            val sequence = row("stop_sequence").toIntOrNull()?.takeIf { it >= 0 } ?: return@readCsv
+            if (sequence > (maxSequence[tripId] ?: -1)) {
+                maxSequence[tripId] = sequence
+                terminalStops[tripId] = sanitizeField(row("stop_id"))
+            }
+        }
         val writers = Array<BufferedWriter?>(BUCKET_COUNT) { null }
+        val tripWriters = Array<BufferedWriter?>(BUCKET_COUNT) { null }
         var count = 0
+        var onDemandCount = 0
+        var noPickupCount = 0
+        var finalServiceSeconds = 0
         try {
             readCsv(stopTimesFile) { row ->
-                val tripId = row("trip_id")
-                val stopId = row("stop_id")
+                val tripId = sanitizeField(row("trip_id"))
+                val stopId = sanitizeField(row("stop_id"))
                 if (tripId.isBlank() || stopId.isBlank()) return@readCsv
                 val trip = trips[tripId] ?: return@readCsv
-                val depRaw = row("departure_time").ifBlank { row("arrival_time") }
-                val depSeconds = GtfsTime.parseSeconds(depRaw) ?: return@readCsv
+                val sequence = row("stop_sequence").toIntOrNull()?.takeIf { it >= 0 } ?: return@readCsv
+                val arrivalRaw = row("arrival_time")
+                val departureRaw = row("departure_time")
+                val arrivalSeconds = GtfsTime.parseSeconds(arrivalRaw)
+                val departureSeconds = GtfsTime.parseSeconds(departureRaw)
+                if (trip.serviceId in finalServices) {
+                    finalServiceSeconds = maxOf(finalServiceSeconds, arrivalSeconds ?: 0, departureSeconds ?: 0)
+                }
+                val pickupRaw = row("pickup_type").toIntOrNull() ?: 0
+                // Demand-responsive routes book like pickup_type=2 unless the stop explicitly
+                // forbids boarding (pickup_type=1 always wins) or already requires coordination.
+                val effectivePickup = when {
+                    pickupRaw == 1 || pickupRaw == 3 -> pickupRaw
+                    pickupRaw == 2 || trip.demandResponsive -> 2
+                    else -> pickupRaw
+                }
+
+                // Retain every stop of the trip, including the terminal that is not a departure.
+                val tripBucket = bucketIndex(tripId)
+                val tripWriter = tripWriters[tripBucket]
+                    ?: File(tripStopsDir, "t%02d.tsv".format(tripBucket)).bufferedWriter(Charsets.UTF_8).also {
+                        tripWriters[tripBucket] = it
+                    }
+                tripWriter.append(tripId).append('\t')
+                    .append(sequence.toString()).append('\t')
+                    .append(stopId).append('\t')
+                    .append(arrivalSeconds?.toString().orEmpty()).append('\t')
+                    .append(departureSeconds?.toString().orEmpty()).append('\t')
+                    .append(effectivePickup.toString()).append('\n')
+
+                if (pickupRaw == 1) noPickupCount++
+                // pickup_type=1 means no boarding; the terminal stop is never a departure either.
+                if (pickupRaw == 1) return@readCsv
+                if (sequence == maxSequence[tripId]) return@readCsv
+                if (effectivePickup == 2 || effectivePickup == 3) onDemandCount++
+                val depSeconds = departureSeconds ?: arrivalSeconds ?: return@readCsv
 
                 val bucket = bucketIndex(stopId)
                 val writer = writers[bucket]
                     ?: File(bucketsDir, "b%02d.tsv".format(bucket)).bufferedWriter(Charsets.UTF_8).also {
                         writers[bucket] = it
                     }
-                val platform = sanitizeField(row("stop_headsign"))
-                writer.append(sanitizeField(stopId)).append('\t')
+                val destination = sanitizeField(row("stop_headsign"))
+                    .ifBlank { trip.destination }
+                    .ifBlank { stopNames[terminalStops[tripId]].orEmpty() }
+                    .ifBlank { trip.line }
+                writer.append(stopId).append('\t')
                     .append(trip.serviceId).append('\t')
                     .append(depSeconds.toString()).append('\t')
                     .append(trip.line).append('\t')
-                    .append(trip.destination).append('\t')
-                    .append(platform).append('\t')
-                    .append(sanitizeField(tripId)).append('\n')
+                    .append(destination).append('\t')
+                    .append('\t')
+                    .append(tripId).append('\t')
+                    .append(effectivePickup.toString()).append('\t')
+                    .append(sequence.toString()).append('\n')
                 count++
             }
         } finally {
             writers.forEach { runCatching { it?.close() } }
+            tripWriters.forEach { runCatching { it?.close() } }
         }
-        return count
+        return BucketCounts(count, onDemandCount, noPickupCount, finalServiceSeconds)
     }
 
     private fun writeServicesJson(
@@ -608,11 +904,18 @@ class LocalGtfsStore(
     }
 
     private fun loadAllStops(): List<GtfsStop> {
+        val feedId = readMetadataFromDisk()?.feedId
+        if (feedId != null && feedId == cachedFeedId) return cachedStops
         val stopsFile = File(activeDir, "stops.tsv")
         if (!stopsFile.isFile) return emptyList()
-        return stopsFile.bufferedReader(Charsets.UTF_8).use { reader ->
+        val loaded = stopsFile.bufferedReader(Charsets.UTF_8).use { reader ->
             reader.lineSequence().mapNotNull(::decodeStopLine).toList()
         }
+        if (feedId != null) {
+            cachedFeedId = feedId
+            cachedStops = loaded
+        }
+        return loaded
     }
 
     private fun decodeStopLine(line: String): GtfsStop? {
@@ -628,15 +931,25 @@ class LocalGtfsStore(
         )
     }
 
+    private fun restoreActiveIndex(): GtfsFeedMetadata? {
+        // If Android stopped us between the two renames, the confirmed old index still exists.
+        val active = readMetadataFromDisk()
+        if (active != null || activeDir.exists() || !previousDir.isDirectory) return active
+        return if (previousDir.renameTo(activeDir)) readMetadataFromDisk() else null
+    }
+
     private fun swapActiveIndex(newIndexDir: File) {
-        val previousDir = File(rootDir, "previous-${UUID.randomUUID()}")
+        restoreActiveIndex()
         val hadActive = activeDir.exists()
+        if (previousDir.exists() && (!hadActive || !previousDir.deleteRecursively())) {
+            throw GtfsImportException(GtfsIssue.BACKUP)
+        }
         if (hadActive && !activeDir.renameTo(previousDir)) {
-            throw GtfsImportException("Vorhandener Fahrplan konnte nicht ersetzt werden.")
+            throw GtfsImportException(GtfsIssue.REPLACE_FAILED)
         }
         if (!newIndexDir.renameTo(activeDir)) {
             if (hadActive) previousDir.renameTo(activeDir)
-            throw GtfsImportException("Neuer Fahrplan konnte nicht aktiviert werden.")
+            throw GtfsImportException(GtfsIssue.ACTIVATE_FAILED)
         }
         previousDir.deleteRecursively()
     }
@@ -657,6 +970,9 @@ class LocalGtfsStore(
             .put("routeCount", meta.routeCount)
             .put("tripCount", meta.tripCount)
             .put("stopTimeCount", meta.stopTimeCount)
+            .put("onDemandCount", meta.onDemandCount)
+            .put("noPickupCount", meta.noPickupCount)
+            .put("finalServiceSeconds", meta.finalServiceSeconds)
         outFile.writeText(json.toString(), Charsets.UTF_8)
     }
 
@@ -679,19 +995,22 @@ class LocalGtfsStore(
                 stopCount = json.getInt("stopCount"),
                 routeCount = json.getInt("routeCount"),
                 tripCount = json.getInt("tripCount"),
-                stopTimeCount = json.getInt("stopTimeCount")
+                stopTimeCount = json.getInt("stopTimeCount"),
+                onDemandCount = json.optInt("onDemandCount", 0),
+                noPickupCount = json.optInt("noPickupCount", 0),
+                finalServiceSeconds = json.optInt("finalServiceSeconds", 0).coerceIn(0, 172799)
             )
         }.getOrNull()
     }
 
     private inline fun readCsv(file: File, onRow: (lookup: (String) -> String) -> Unit) {
         BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8)).use { reader ->
-            val headerLine = reader.readLine() ?: return
+            val headerLine = GtfsCsv.readRecord(reader) ?: return
             val headers = GtfsCsv.parseLine(GtfsCsv.stripBom(headerLine))
                 .mapIndexed { idx, col -> col.trim().lowercase(Locale.ROOT) to idx }
                 .toMap()
             while (true) {
-                val raw = reader.readLine() ?: break
+                val raw = GtfsCsv.readRecord(reader) ?: break
                 if (raw.isBlank()) continue
                 val cells = GtfsCsv.parseLine(raw)
                 onRow { col ->
@@ -703,7 +1022,7 @@ class LocalGtfsStore(
     }
 
     private fun bucketIndex(stopId: String): Int =
-        abs(stopId.hashCode()) % BUCKET_COUNT
+        abs(sanitizeField(stopId).hashCode()) % BUCKET_COUNT
 
     private fun sanitizeField(value: String): String =
         value.trim().replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
@@ -718,5 +1037,7 @@ class LocalGtfsStore(
     companion object {
         private const val BUCKET_COUNT = 64
         private const val DEFAULT_TIMEZONE = "Europe/Berlin"
+        private val DEMAND_KEYWORDS = listOf("rufbus", "anruf", "taxibus", "anmeldung")
+        private val AST_WORD = Regex("""(?<![A-Za-zÄÖÜäöüß])AST(?![A-Za-zÄÖÜäöüß])""")
     }
 }

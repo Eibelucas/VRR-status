@@ -1,0 +1,106 @@
+{
+  "config": {
+    "flow_title": "Mitfahrt (lokaler Server)",
+    "step": {
+      "user": {
+        "title": "Lokalen Mitfahrt-Server verbinden",
+        "description": "Adresse des selbst betriebenen Mitfahrt-Servers im lokalen Netzwerk. Es werden keine Cloud-Dienste kontaktiert.",
+        "data": {
+          "base_url": "Server-Adresse"
+        }
+      },
+      "region": {
+        "title": "Region auswählen",
+        "description": "Wähle das Quellenprofil, das der lokale Server anbietet.",
+        "data": {
+          "region_id": "Region / Quelle"
+        }
+      },
+      "stop": {
+        "title": "Haltestelle suchen",
+        "description": "Suche nach einem Haltestellennamen. Es werden nur Haltestellen aus der gewählten Region abgefragt; keine Standortdaten des Telefons übertragen.",
+        "data": {
+          "q": "Suchbegriff"
+        }
+      },
+      "stop_select": {
+        "title": "Haltestelle auswählen",
+        "description": "Wähle die Haltestelle für das Abfahrtsboard.",
+        "data": {
+          "stop_id": "Haltestelle"
+        }
+      },
+      "options": {
+        "title": "Filter und Aktualisierung",
+        "description": "Optionale Filter für {stop} ({profile}). Leer lassen, um alle Abfahrten anzuzeigen.",
+        "data": {
+          "direction_filter": "Zielrichtung (optional)",
+          "line_filter": "Linienfilter, kommagetrennt (optional)",
+          "scan_interval": "Abfrageintervall in Sekunden",
+          "enable_vehicles": "Fahrzeugpositionen anzeigen (nur wenn Quelle und Lizenz es erlauben)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Der lokale Mitfahrt-Server ist nicht erreichbar oder antwortet nicht im erwarteten Format.",
+      "no_profiles": "Der lokale Mitfahrt-Server stellt keine Quellenprofile bereit.",
+      "unknown_region": "Das gewählte Quellenprofil ist nicht mehr verfügbar.",
+      "query_too_short": "Bitte mindestens zwei Zeichen für die Haltestellensuche eingeben.",
+      "no_stops": "Zu diesem Suchbegriff wurden keine Haltestellen gefunden.",
+      "unknown_stop": "Die gewählte Haltestelle ist nicht mehr verfügbar.",
+      "invalid_interval": "Das Abfrageintervall muss eine ganze Zahl zwischen 15 und 3600 Sekunden sein."
+    },
+    "abort": {
+      "already_configured": "Diese Haltestelle ist für diesen Server bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Mitfahrt-Optionen",
+        "description": "Filter, Abfrageintervall und optional die Fahrzeugkarte anpassen.",
+        "data": {
+          "direction_filter": "Zielrichtung (optional)",
+          "line_filter": "Linienfilter, kommagetrennt (optional)",
+          "scan_interval": "Abfrageintervall in Sekunden",
+          "enable_vehicles": "Fahrzeugpositionen anzeigen"
+        }
+      }
+    },
+    "error": {
+      "invalid_interval": "Das Abfrageintervall muss eine ganze Zahl zwischen 15 und 3600 Sekunden sein."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "next_departure": {
+        "name": "Nächste Abfahrt"
+      },
+      "delay": {
+        "name": "Verspätung"
+      },
+      "data_age": {
+        "name": "Datenalter"
+      },
+      "source_status": {
+        "name": "Quellenstatus"
+      }
+    },
+    "binary_sensor": {
+      "cancelled": {
+        "name": "Ausfall"
+      },
+      "delayed": {
+        "name": "Verspätung"
+      },
+      "platform_changed": {
+        "name": "Steigwechsel"
+      }
+    },
+    "device_tracker": {
+      "vehicle": {
+        "name": "Fahrzeug"
+      }
+    }
+  }
+}

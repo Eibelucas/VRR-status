@@ -24,12 +24,15 @@ data class SettingDefinition(
     val range: IntRange = 0..100, val advanced: Boolean = false, val hint: String = ""
 ) {
     fun clean(value: String): String? {
-        val text = value.trim()
+        // Template texts keep trailing spaces while typing; other values are trimmed as before.
+        val text = if (key.startsWith("tpl_")) value else value.trim()
         if (text.length > 4096 || text.any { it == '\u0000' }) return null
+        if (key == TransitSources.SETTING_REGION_ID && text.startsWith("custom:"))
+            return text.takeIf { CustomSourceProfilesStore.validId(it.removePrefix("custom:")) }
         return when (kind) {
             SettingKind.BOOLEAN -> text.takeIf { it == "true" || it == "false" }
             SettingKind.CHOICE -> (SettingsMigration.choice(key, text) ?: text).takeIf { v -> choices.any { it.value == v } }
-            SettingKind.NUMBER -> text.toIntOrNull()?.takeIf { it in range && (key != "trip_walking_speed" || it == 0 || it >= 50) }?.toString()
+            SettingKind.NUMBER -> text.toIntOrNull()?.takeIf { it in range }?.toString()
             SettingKind.TEXT -> when (key) {
                 "quiet_start", "quiet_end" -> runCatching { LocalTime.parse(text).toString() }.getOrNull()
                 "routes_free_dates" -> runCatching {
@@ -58,20 +61,10 @@ data class SettingDefinition(
                     .distinct().joinToString(",")
                 "report_fields" -> (text.split(',').map(String::trim).filter { it in listOf("line", "route", "date", "operator_times", "own_arrival", "sources") } + "sources")
                     .distinct().joinToString(",")
-                TransitSources.SETTING_VRS_TRIAS_ENDPOINT -> when {
-                    text.isEmpty() -> ""
-                    text.length <= 512 &&
-                        !text.any { it.isWhitespace() || it.isISOControl() } &&
-                        text.startsWith("https://", ignoreCase = true) &&
-                        text.length > 8 -> text
-                    else -> null
-                }
-                TransitSources.SETTING_VRS_REQUESTOR_REF -> when {
-                    text.isEmpty() -> ""
-                    text.length <= 128 &&
-                        !text.any { it.isWhitespace() || it.isISOControl() || it in "<>&\"'" } -> text
-                    else -> null
-                }
+                "ha_webhook_events" -> text.split(',').map(String::trim)
+                    .filter { it in listOf("ride_started", "exit_approaching", "ride_ended") }
+                    .distinct().joinToString(",")
+                "analytics_endpoint", "ha_webhook_url" -> text.takeIf { v -> v.none { it.isISOControl() } }
                 else -> if (key.startsWith("tpl_")) TextTemplates.clean(text, TextTemplates.slots.firstOrNull { it.key == key }?.maxLength ?: 120) else text
             }
         }
@@ -81,7 +74,7 @@ data class SettingDefinition(
 /** Values of earlier versions that are mapped instead of being dropped. */
 object SettingsMigration {
     /** Bottom navigation since the journey planner: "Fahrt" became "Start", "Haltestellen" became "In der Nähe". */
-    val TABS = listOf("home", "nearby", "reports", "settings")
+    val TABS = listOf("home", "nearby", "reports")
     val TAB_ALIASES = mapOf("ride" to "home", "stops" to "nearby")
     val HOME_CARDS = listOf("planned", "school", "suggestions", "last", "map")
     private val CHOICES = mapOf("start_page" to mapOf("ride" to "home", "stops" to "nearby"))
@@ -113,9 +106,9 @@ object SettingsCatalog {
         c("trip_route_type", "Verbindungen bevorzugen", "trip", "leasttime", "leasttime" to "Schnellste", "leastinterchange" to "Wenig Umstiege", "leastwalking" to "Wenig Fußweg"),
         c("trip_max_changes", "Umstiege höchstens", "trip", "any", "any" to "Beliebig", "0" to "Nur direkt", "1" to "1", "2" to "2", "3" to "3"),
         c("trip_walk_speed", "Gehgeschwindigkeit", "trip", "normal", "slow" to "Langsam", "normal" to "Normal", "fast" to "Schnell"),
-        n("trip_walking_speed", "Eigene Gehgeschwindigkeit in cm/s", "trip", 0, 0..220, true, "0 verwendet die Stufe oben. Eigene Werte ab 50 cm/s."),
+        n("trip_walking_speed", "Eigene Gehgeschwindigkeit in cm/s", "trip", 0, 0..220, true, "0 verwendet die Stufe oben. Jeder Wert im Bereich ist frei einstellbar."),
         n("trip_transfer_buffer", "Extra Zeit beim Umsteigen", "trip", 0, 0..20, hint = "Minuten zusätzlich zum Fußweg."),
-        t("trip_preferred_lines", "Wunschlinien", "trip", hint = "Zum Beispiel 017, 025 oder RE8."),
+        t("trip_preferred_lines", "Wunschlinien", "trip", hint = "Liniennummern durch Kommas getrennt eintragen."),
         t("trip_excluded_stops", "Haltestellen bei der Suche meiden", "trip"),
         t("line_route_colors", "Eigene Linienfarben", "appearance"),
         c("trip_max_walk", "Fußweg zur Haltestelle höchstens", "trip", "default", "default" to "Wie VRR", "5" to "5 Min", "10" to "10 Min", "15" to "15 Min", "20" to "20 Min", "30" to "30 Min"),
@@ -144,7 +137,7 @@ object SettingsCatalog {
         c("delay_display", "Verspätung anzeigen", "live", "minutes", "minutes" to "+ Minuten", "times" to "Plan & Prognose"),
         b("live_only", "Abfahrten ohne Live-Zeit ausblenden", "live", false),
         b("show_cancelled", "Ausgefallene Fahrten anzeigen", "live", true),
-        t("line_allow", "Erlaubte Linien", "live", hint = "Linien durch Kommas trennen, z. B. 007, 017."),
+        t("line_allow", "Erlaubte Linien", "live", hint = "Liniennummern durch Kommas trennen."),
         t("line_block", "Ausgeblendete Linien", "live", hint = "Linien durch Kommas trennen."),
         c("transport_filter", "Verkehrsmittel", "live", "all", "all" to "Alle", "bus" to "Bus", "rail" to "Bahn"),
         c("data_detail", "Quellenanzeige", "live", "compact", "compact" to "Kompakt", "full" to "Ausführlich", advanced = true),
@@ -194,22 +187,6 @@ object SettingsCatalog {
             "live",
             BuiltInRegionProfiles.MOENCHENGLADBACH.id,
             *BuiltInRegionProfiles.all.map { it.id to it.displayName }.toTypedArray()
-        ),
-        t(
-            TransitSources.SETTING_VRS_TRIAS_ENDPOINT,
-            "VRS TRIAS-Endpunkt (optional)",
-            "live",
-            "",
-            advanced = true,
-            hint = "Nur nach eigener VRS-OpenService-Freigabe (api@vrs.de) als https://-URL eintragen. Bleibt leer für Testdaten/Offline."
-        ),
-        t(
-            TransitSources.SETTING_VRS_REQUESTOR_REF,
-            "VRS RequestorRef / Zugangskennung (optional)",
-            "live",
-            "",
-            advanced = true,
-            hint = "Persönliche Kennung aus der VRS-Nutzungsvereinbarung. Wird niemals im Repository hinterlegt."
         ),
         c("alert_target", "Vibration auf", "alerts", "both", "phone" to "Handy", "watch" to "Watch", "both" to "Beiden Geräten", "auto" to "Watch, wenn verbunden"),
         c("vibration_arrival", "Vibration: Bus kommt", "alerts", "double", "short" to "Kurz", "double" to "Zweimal", "long" to "Lang", "off" to "Aus", advanced = true),
@@ -274,12 +251,12 @@ object SettingsCatalog {
         n("arrival_retention_days", "Eigene Ankunft nach Tagen löschen", "reports", 0, 0..365, true, "0 = behalten"),
         b("wifi_detection", "NEW-Hotspot erkennen", "automation", true),
         t("wifi_names", "Bekannte Bus-WLANs", "automation", "NEW-Hotspot", hint = "Namen durch Kommas trennen."),
-        b("wifi_confirm", "Hinweis zur WLAN-Erkennung anzeigen", "automation", true),
         b("learn_stops", "Haltestellen vorschlagen", "automation", true),
         b("learn_routes", "Strecken vorschlagen", "automation", true),
         c("suggestion_threshold", "Vorschläge nach Aufrufen", "automation", "3", "3" to "3 Aufrufe", "5" to "5 Aufrufe", "10" to "10 Aufrufe"),
         c("theme", "Helligkeit", "appearance", "system", "system" to "Wie Android", "light" to "Hell", "dark" to "Dunkel"),
-        c("accent", "Farben", "appearance", "new", "new" to "NEW", "system" to "Android", "custom" to "Eigene Akzentfarbe"),
+        c("accent", "Farben", "appearance", "new", "new" to "NEW Beere", "system" to "Android Systemfarben", "ocean" to "Ozeanblau", "forest" to "Signalgrün", "amber" to "Bernstein", "mono" to "Monochrom", "custom" to "Eigene Akzentfarbe"),
+        c("app_icon", "App-Symbol", "appearance", "default", "default" to "Standard (Beere)", "dark" to "Dunkel", "minimal" to "Minimal", "retro" to "Retro"),
         t("accent_hex", "Eigene Akzentfarbe", "appearance", "#B40055", false, "Hex-Farbe, z. B. #B40055"),
         b("oled", "Schwarzer Hintergrund", "appearance", false),
         c("density", "Informationsdichte", "appearance", "normal", "compact" to "Kompakt", "normal" to "Normal", "comfortable" to "Großzügig"),
@@ -287,13 +264,23 @@ object SettingsCatalog {
         b("high_contrast", "Hoher Kontrast", "appearance", false),
         b("reduce_motion", "Weniger Animationen", "appearance", false),
         c("surface_style", "Kartenstil", "appearance", "flat", "flat" to "Flächen", "outlined" to "Umrandungen"),
-        t("nav_order", "Navigation & Reihenfolge", "appearance", "home,nearby,reports,settings", hint = "home, nearby, reports, settings"),
+        t("nav_order", "Navigation & Reihenfolge", "appearance", "home,nearby,reports", hint = "home, nearby, reports"),
         c("location_mode", "Standort verwenden", "privacy", "active", "off" to "Aus", "foreground" to "Bei geöffneter App", "active" to "Auch während aktiver Fahrten"),
         b("history_enabled", "Fahrthistorie speichern", "privacy", true),
         n("history_days", "Fahrthistorie nach Tagen löschen", "privacy", 0, 0..365, true, "0 = behalten"),
         b("trip_history", "Suchverlauf der Verbindungssuche speichern", "privacy", true,
             hint = "Nur Start und Ziel, nie dein Standort. Einträge einzeln löschbar."),
         b("export_personal", "Persönliche Angaben in Sicherungen", "privacy", false, true),
+        c("app_language", "App-Sprache", "appearance", "system", "system" to "Wie System", "de" to "Deutsch", "en" to "English"),
+        b("analytics_opt_in", "Nutzungs- & Fehlerstatistik (freiwillig)", "privacy", false,
+            hint = "Standardmäßig aus. Es werden nur grobe, vorgegebene Zähler ohne Standorte, Haltestellen, Routen, Suchanfragen oder Gerätekennungen gespeichert."),
+        t("analytics_endpoint", "Statistik-Endpunkt (eigenes Ziel)", "privacy", advanced = true,
+            hint = "Optional, nur HTTPS oder lokale Adresse. Ohne Endpunkt bleibt alles lokal. Wird nie exportiert."),
+        b("ha_webhook_enabled", "Home Assistant Webhook (freiwillig)", "privacy", false,
+            hint = "Sendet nur Ereignisname, Linie und Zeitpunkt an dein eigenes Zuhause. Keine Standorte, keine Hintergrund-Ortung."),
+        t("ha_webhook_url", "Home Assistant Webhook-Adresse", "privacy", advanced = true,
+            hint = "Nur HTTPS oder lokale/LAN-Adresse. Wird nie exportiert."),
+        t("ha_webhook_events", "Home Assistant Ereignisse", "privacy", hint = "ride_started, exit_approaching, ride_ended (durch Kommas getrennt)."),
         c("update_check", "Nach Updates suchen", "updates", "open", "manual" to "Nur manuell", "open" to "Beim Öffnen", "daily" to "Täglich", "weekly" to "Wöchentlich"),
         b("update_wifi_only", "APK nur über WLAN herunterladen", "updates", false),
         b("update_show_changes", "Änderungen vor dem Update anzeigen", "updates", true)
@@ -316,7 +303,8 @@ data class AppSettings(
     val values: Map<String, String> = emptyMap(),
     val profiles: List<SettingsProfile> = emptyList(),
     val manualProfileId: String = "base", val activeProfileId: String? = null,
-    val recentKeys: List<String> = emptyList(), val advanced: Boolean = false
+    val recentKeys: List<String> = emptyList(), val advanced: Boolean = false,
+    val customRegion: RegionProfile? = null
 ) {
     fun string(key: String, default: String = ""): String = values[key] ?: SettingsCatalog.byKey[key]?.default ?: default
     fun bool(key: String, default: Boolean = false): Boolean = string(key, default.toString()).toBooleanStrictOrNull() ?: default
@@ -426,19 +414,37 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
     }
     fun exportSettings(includePersonal: Boolean = false): String {
         val old = read()
-        val excluded = if (includePersonal) emptySet() else setOf("report_name", "report_class", "report_note")
+        // Legacy credential keys are always stripped, even if an older install still carries them.
+        val credentialKeys = privateIntegrationKeys + setOf("vrs_requestor_ref", "vrs_trias_endpoint")
+        val excluded = credentialKeys + if (includePersonal) emptySet() else setOf(
+            "report_name", "report_class", "report_note", "ha_webhook_url", "analytics_endpoint"
+        )
         return AppSettingsCodec.encode(rawBase() - excluded, old.profiles.map { it.copy(values = it.values - excluded) },
             "base", emptyList(), old.advanced)
     }
     @Synchronized fun importSettings(value: String): Boolean = runCatching {
         val parsed = AppSettingsCodec.decode(value, clock())
-        val base = AppSettingsCodec.base(value)
-        persist(base, parsed.profiles, "base", emptyList(), parsed.advanced)
+        // A backup cannot opt in, replace a local target or broaden the selected outbound events.
+        // Never promote temporary profile permissions to the base profile on import.
+        val local = rawBase().filterKeys { it in privateIntegrationKeys }.toMutableMap()
+        val current = read()
+        if (!current.bool("analytics_opt_in") || current.string("analytics_endpoint") != local["analytics_endpoint"].orEmpty())
+            local.remove("analytics_opt_in")
+        if (!current.bool("ha_webhook_enabled") || current.string("ha_webhook_url") != local["ha_webhook_url"].orEmpty() ||
+            current.string("ha_webhook_events") != local["ha_webhook_events"].orEmpty())
+            local.remove("ha_webhook_enabled")
+        val base = (AppSettingsCodec.base(value) - privateIntegrationKeys) + local
+        persist(base, parsed.profiles.map { it.copy(values = it.values - privateIntegrationKeys) }, "base", emptyList(), parsed.advanced)
         true
     }.getOrDefault(false)
     private fun raw(): String = runCatching { prefs.getString("state", null) }.getOrNull() ?: "{\"version\":1}"
     private fun rawBase(): Map<String, String> = runCatching { AppSettingsCodec.base(raw()) }.getOrDefault(emptyMap())
-    private fun read(): AppSettings = runCatching { AppSettingsCodec.decode(raw(), clock()) }.getOrDefault(AppSettings())
+    private fun read(): AppSettings {
+        val settings = runCatching { AppSettingsCodec.decode(raw(), clock()) }.getOrDefault(AppSettings())
+        val key = settings.string(TransitSources.SETTING_REGION_ID)
+        if (!key.startsWith("custom:")) return settings
+        return settings.copy(customRegion = CustomSourceProfilesStore(app).regionProfileFor(key.removePrefix("custom:")))
+    }
     private fun persist(base: Map<String, String>, profiles: List<SettingsProfile>, manual: String, recent: List<String>, advanced: Boolean) {
         prefs.edit().putString("state", AppSettingsCodec.encode(base, profiles, manual, recent, advanced)).apply()
         mutable.value = read()
@@ -458,15 +464,22 @@ class AppSettingsStore(context: Context, private val clock: () -> Instant = Inst
         }
         prefs.edit().putString("state", AppSettingsCodec.encode(values, emptyList(), "base", emptyList(), false)).apply()
     }
-    companion object { const val PREFERENCES = "app_customization" }
+    companion object {
+        const val PREFERENCES = "app_customization"
+        private val privateIntegrationKeys = setOf("ha_webhook_url", "ha_webhook_events", "analytics_endpoint", "ha_webhook_enabled", "analytics_opt_in")
+    }
 }
 
 /** True when VRR EFA requests and cached VRR display data are allowed. */
 fun AppSettings.vrrEnabled(): Boolean = bool(TransitSources.SETTING_VRR_ENABLED, true)
 
 /** Active declarative region profile selected in settings. */
-fun AppSettings.regionProfile(): RegionProfile =
-    BuiltInRegionProfiles.byId(string(TransitSources.SETTING_REGION_ID, BuiltInRegionProfiles.MOENCHENGLADBACH.id))
+fun AppSettings.regionProfile(): RegionProfile {
+    val key = string(TransitSources.SETTING_REGION_ID)
+    return if (key.startsWith("custom:"))
+        customRegion?.takeIf { it.id == key.removePrefix("custom:") } ?: BuiltInRegionProfiles.LOCAL_ONLY
+    else BuiltInRegionProfiles.byId(key)
+}
 
 /** Maps user settings and active region profile to the shared [SourcePolicy]. */
 fun AppSettings.toSourcePolicy(): SourcePolicy = regionProfile().toPolicy(
@@ -475,20 +488,3 @@ fun AppSettings.toSourcePolicy(): SourcePolicy = regionProfile().toPolicy(
 
 /** True only if the active region profile and user settings include an enabled vehicle-position source. */
 fun AppSettings.liveMapAllowed(): Boolean = regionProfile().liveMapAllowed(toSourcePolicy())
-
-/** Local user configuration for the VRS OpenService TRIAS interface (no embedded keys). */
-data class VrsOpenServiceConfig(
-    val endpointUrl: String = "",
-    val requestorRef: String = ""
-) {
-    val isConfigured: Boolean
-        get() = endpointUrl.startsWith("https://", ignoreCase = true) &&
-            endpointUrl.length > 8 &&
-            requestorRef.isNotBlank()
-}
-
-/** Reads optional user-supplied VRS OpenService TRIAS credentials from [AppSettings]. */
-fun AppSettings.vrsOpenServiceConfig(): VrsOpenServiceConfig = VrsOpenServiceConfig(
-    endpointUrl = string(TransitSources.SETTING_VRS_TRIAS_ENDPOINT, "").trim(),
-    requestorRef = string(TransitSources.SETTING_VRS_REQUESTOR_REF, "").trim()
-)

@@ -401,6 +401,15 @@ object RideStatusResolver {
             return ResolvedVehicleStatus(FeatureVisibility.HIDDEN_SOURCE_DISABLED)
         }
 
+        // A source the runtime reports as unsupported (e.g. no such feature in this region) must
+        // hide the vehicle layer entirely instead of surfacing an empty "no observation" state.
+        val supportedSources = enabledSources.filter {
+            policy.effectiveState(it.id, input.sourceRuntimeStates) != SourceState.UNSUPPORTED
+        }
+        if (supportedSources.isEmpty()) {
+            return ResolvedVehicleStatus(FeatureVisibility.HIDDEN_UNSUPPORTED)
+        }
+
         val evaluated = input.vehicleObservations
             .asSequence()
             .filter { obs ->

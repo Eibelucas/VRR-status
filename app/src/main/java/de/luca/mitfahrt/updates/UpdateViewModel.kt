@@ -64,6 +64,8 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     private val watchMutable = MutableStateFlow(WatchUpdateState())
     val watchState = watchMutable.asStateFlow()
     private var watchJob: Job? = null
+    /** Separate from [watchJob] so a connection refresh never cancels/drops an update check. */
+    private var connectionJob: Job? = null
     @Volatile private var sentVersion: Long? = null
 
     init {
@@ -119,8 +121,8 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Looks for connected watches and asks them for their installed build. */
     fun refreshWatchConnection() {
-        if (watchJob?.isActive == true) return
-        watchJob = viewModelScope.launch { refreshConnection() }
+        if (connectionJob?.isActive == true) return
+        connectionJob = viewModelScope.launch { refreshConnection() }
     }
 
     /** [automatic] checks only touch the network when a watch is connected. */
@@ -134,7 +136,11 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val info = client.checkWatch()
                 val folder = File(getApplication<Application>().cacheDir, "updates")
-                val cached = File(folder, info.assetName).takeIf { it.isFile && it.length() == info.size }
+                val candidate = File(folder, info.assetName).takeIf { it.isFile && it.length() == info.size }
+                // SHA-256 + full APK verification before a cached file ever enters the state;
+                // invalid cached files are deleted by the check.
+                val cached = if (candidate != null &&
+                    client.verifyCachedWatchApk(candidate, info, watchMutable.value.watch?.versionCode)) candidate else null
                 watchMutable.update { current ->
                     val tooOld = current.watch?.let { info.minSdk > it.sdkInt } == true
                     current.copy(info = info, file = cached, progress = 0f,
@@ -159,7 +165,27 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         val info = state.info ?: return
         val file = state.file?.takeIf { it.isFile } ?: return downloadAndSendWatchUpdate()
         if (watchJob?.isActive == true) return
-        watchJob = viewModelScope.launch { sendWatch(info, file) }
+        watchJob = viewModelScope.launch {
+            // Re-verify SHA-256 + APK identity immediately before sending; a tampered or stale
+            // cache entry is deleted and downloaded again instead of being sent.
+            if (client.verifyCachedWatchApk(file, info, watchMutable.value.watch?.versionCode)) {
+                sendWatch(info, file)
+            } else {
+                watchMutable.update { it.copy(file = null) }
+                downloadWatch(info)?.let { sendWatch(info, it) }
+            }
+        }
+    }
+
+    /** Verifies the cached watch APK (SHA-256 + identity) before it may be shared; deletes invalid files. */
+    suspend fun verifiedShareIntent(file: File): android.content.Intent? {
+        val info = watchMutable.value.info ?: return null
+        if (!client.verifyCachedWatchApk(file, info, watchMutable.value.watch?.versionCode)) {
+            watchMutable.update { it.copy(file = null, phase = WatchUpdatePhase.ERROR,
+                message = "Die geladene Uhr-APK ist ungültig und wurde entfernt. Bitte erneut laden.") }
+            return null
+        }
+        return WatchUpdateTransfer.shareWatchApkIntent(getApplication<Application>(), file)
     }
 
     fun downloadWatchApkOnly() {
@@ -179,6 +205,13 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun downloadWatch(info: UpdateInfo): File? {
+        watchMutable.value.watch?.let { watch ->
+            if (info.minSdk > watch.sdkInt) {
+                watchMutable.update { it.copy(phase = WatchUpdatePhase.ERROR, file = null,
+                    message = "Diese Uhr-Version braucht ein neueres Wear OS (API ${info.minSdk}).") }
+                return null
+            }
+        }
         watchMutable.update { it.copy(phase = WatchUpdatePhase.DOWNLOADING, progress = 0f, message = null) }
         return try {
             client.downloadWatch(info, watchMutable.value.watch?.versionCode) { progress ->
@@ -192,6 +225,18 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun sendWatch(info: UpdateInfo, file: File) {
+        watchMutable.value.watch?.let { watch ->
+            if (info.minSdk > watch.sdkInt) {
+                watchMutable.update { it.copy(phase = WatchUpdatePhase.ERROR, file = null,
+                    message = "Diese Uhr-Version braucht ein neueres Wear OS (API ${info.minSdk}).") }
+                return
+            }
+        }
+        if (!client.verifyCachedWatchApk(file, info, watchMutable.value.watch?.versionCode)) {
+            watchMutable.update { it.copy(phase = WatchUpdatePhase.ERROR, file = null,
+                message = "Die geladene Uhr-APK ist ungültig und wurde entfernt. Bitte erneut laden.") }
+            return
+        }
         val node = watchMutable.value.nodeId ?: refreshConnection()?.id
         if (node == null) { watchMutable.update { it.copy(phase = WatchUpdatePhase.READY, message = NO_WATCH) }; return }
         WatchUpdateBridge.status.value = null
@@ -226,6 +271,8 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             val settled = setOf(WatchUpdatePhase.CURRENT, WatchUpdatePhase.AVAILABLE, WatchUpdatePhase.READY,
                 WatchUpdatePhase.WAITING_ON_WATCH, WatchUpdatePhase.INSTALLER_OPENED, WatchUpdatePhase.PERMISSION_REQUIRED)
             when {
+                info != null && info.minSdk > watch.sdkInt -> current.copy(watch = watch, phase = WatchUpdatePhase.ERROR,
+                    file = null, message = "Diese Uhr-Version braucht ein neueres Wear OS (API ${info.minSdk}).")
                 info == null || current.phase !in settled -> current.copy(watch = watch)
                 watch.versionCode >= info.versionCode -> current.copy(watch = watch, phase = WatchUpdatePhase.CURRENT,
                     message = if (current.phase == WatchUpdatePhase.CURRENT || current.phase == WatchUpdatePhase.AVAILABLE) null

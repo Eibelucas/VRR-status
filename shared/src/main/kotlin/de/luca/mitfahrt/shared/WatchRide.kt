@@ -26,16 +26,28 @@ data class WatchRide(
     val liveObservedAt: Instant? = null,
     val sourceId: String = "",
     val timeState: String = "",
-    val dataAgeSeconds: Long = -1L
+    val dataAgeSeconds: Long = -1L,
+    val positionEstimate: WatchPositionEstimate? = null
 ) {
+    /** Republishing a snapshot must never extend the life of an older observation. */
+    fun freshnessAnchor(): Instant = listOfNotNull(sentAt, fetchedAt, liveObservedAt).minOrNull() ?: sentAt
+
     fun stale(now: Instant): Boolean = !running || refreshFailed || fetchedAt == null ||
         now.epochSecond - fetchedAt.epochSecond !in -60..120 ||
+        liveObservedAt?.let { now.epochSecond - it.epochSecond !in -60..120 } == true ||
         now.epochSecond - sentAt.epochSecond !in -60..120
 
     fun hasV2Metadata(): Boolean = plannedBoardingAt != null || plannedTerminalAt != null ||
         liveObservedAt != null || sourceId.isNotEmpty() || timeState.isNotEmpty() || dataAgeSeconds >= 0L
 
     fun resolvedTimeState(): ResolvedTimeState? = ResolvedTimeState.entries.firstOrNull { it.name == timeState }
+
+    fun usablePositionEstimate(now: Instant): WatchPositionEstimate? =
+        positionEstimate?.takeIf {
+            active && running && !demo && !cancelled &&
+                now.epochSecond - sentAt.epochSecond in -60..120 &&
+                !now.isBefore(it.measuredAt.minusSeconds(15)) && now < it.expiresAt
+        }
 
     fun plannedTargetAt(): Instant? = if (boarded) plannedTerminalAt else plannedBoardingAt
 

@@ -1,5 +1,7 @@
 package de.luca.mitfahrt.data
 
+import de.luca.mitfahrt.reports.displayDelay
+import de.luca.mitfahrt.watch.watchSnapshot
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
@@ -102,4 +104,40 @@ class BoardingCountdownTest {
         assertNull(base.copy(cancelled = true).liveEstimate(now))
     }
 
+
+    @Test fun liveDelayUsesTheCountdownEventAndExpiresOnBothDevices() {
+        val departure = Departure("source", "F10", "Nordplatz", "a", "Westplatz", "trip",
+            now.plusSeconds(600), now.plusSeconds(900), "", observedAt = now)
+        val stop = RideStop("a", "Westplatz", null, now.plusSeconds(300), departure.planned,
+            estimatedArrival = now.plusSeconds(420), estimatedDeparture = departure.estimated)
+        val ride = Ride(departure, listOf(stop, RideStop("b", "Nordplatz", null, now.plusSeconds(1200), null)),
+            0, now, boarded = false)
+        val edge = now.plusSeconds(120)
+        val expired = edge.plusSeconds(1)
+        val delay = requireNotNull(ride.displayDelay(edge, true))
+        assertTrue(delay.atBoarding)
+        assertEquals(120L, delay.timing.delaySeconds)
+        assertEquals(ride.boardingTime().at, delay.timing.estimated)
+        assertEquals("+2 Min", TrackingState(ride, running = true).watchSnapshot(edge).delay)
+        assertNull(ride.displayDelay(expired, true))
+        assertTrue(TrackingState(ride, running = true).watchSnapshot(expired).delay.isEmpty())
+        assertNull(ride.displayDelay(now, false))
+        assertNull(ride.copy(departure = departure.copy(cancelled = true)).displayDelay(now, true))
+        assertNull(ride.copy(departure = departure.copy(lineId = "gtfs:local")).displayDelay(now, true))
+    }
+
+    @Test fun displayDropsAnExpiredOffsetIndependentlyOfFreshStopTimes() {
+        val original = ride()
+        val updated = original.copy(departure = original.departure.copy(observedAt = now.minusSeconds(121)),
+            stops = original.stops.mapIndexed { i, stop ->
+                if (i == original.boardingIndex) stop.copy(estimatedArrival = now.plusSeconds(60)) else stop
+            })
+        val current = updated.forProgressDisplay(now, true)
+        assertEquals(0L, current.offsetSeconds)
+        assertEquals(now.plusSeconds(60), current.boardingTime().at)
+        assertFalse(updated.forProgressDisplay(now, false).boardingTime().live)
+        assertFalse(updated.forProgressDisplay(now.plusSeconds(121), true).boardingTime().live)
+        assertNotNull(updated.departure.estimated)
+        assertNotNull(updated.stops[updated.boardingIndex].estimatedArrival)
+    }
 }

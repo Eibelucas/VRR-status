@@ -16,29 +16,39 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import de.luca.mitfahrt.R
 import de.luca.mitfahrt.RideViewModel
 import de.luca.mitfahrt.data.*
 import java.time.LocalDate
 
-internal val personalModules = linkedMapOf("gtfs" to "Lokaler Fahrplan (GTFS)", "exceptions" to "Routenausnahmen", "calendar" to "Schulkalender NRW",
-    "archive" to "Fahrtenarchiv", "arrivals" to "Eigene Ankünfte", "punctuality" to "Pünktlichkeit", "backup" to "Sicherung")
+private val moduleTitles = linkedMapOf(
+    "gtfs" to R.string.settings_gtfs, "exceptions" to R.string.prefs_exceptions,
+    "calendar" to R.string.prefs_calendar, "archive" to R.string.prefs_archive,
+    "arrivals" to R.string.prefs_arrivals, "punctuality" to R.string.prefs_punctuality,
+    "backup" to R.string.prefs_backup
+)
 
 @Composable
 internal fun PersonalModuleLinks(onOpen: (String) -> Unit, query: String = "") {
-    val matches = personalModules.filter { (key, name) -> query.isBlank() ||
+    val labels = moduleTitles.mapValues { (_, id) -> stringResource(id) }
+    val matches = labels.filter { (key, name) -> query.isBlank() ||
         (name + when (key) {
-            "gtfs" -> " GTFS Fahrplan ZIP import lokal offline"
-            "exceptions" -> " heute später andere Uhrzeit"
-            "calendar" -> " Ferien Feiertage freie Tage"
-            "archive" -> " Fahrt Verlauf löschen"
-            else -> " Ankunft Haltestelle löschen"
+            "gtfs" -> " GTFS Fahrplan ZIP import lokal local offline timetable"
+            "exceptions" -> " heute später andere Uhrzeit today later different time"
+            "calendar" -> " Ferien Feiertage freie Tage holidays days off"
+            "archive" -> " Fahrt Verlauf löschen trip history delete"
+            "backup" -> " Sicherung import export restore ZIP"
+            else -> " Ankunft Haltestelle löschen arrival stop delete"
         }).contains(query.trim(), ignoreCase = true) }
     if (matches.isNotEmpty()) AppCard(shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
         matches.forEach { (key, title) ->
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onOpen(key) }.padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(title, modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                Icon(Icons.Outlined.ChevronRight, "Öffnen", tint = Soft)
+                Icon(Icons.Outlined.ChevronRight, null, tint = Soft)
             }
         }
     }
@@ -54,11 +64,17 @@ internal fun PersonalModuleScreen(module: String, vm: RideViewModel, today: Loca
     val overrides by vm.dayOverrides.collectAsState()
     val calendar by vm.schoolCalendar.collectAsState()
     var selectedRoute by rememberSaveable { mutableStateOf<String?>(null) }
+    var collapsedSingle by rememberSaveable { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize(), color = Ink) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Zurück") }
-                Text(personalModules[module].orEmpty(), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.accessibility_navigate_back))
+                }
+                moduleTitles[module]?.let { title ->
+                    Text(stringResource(title), style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f).semantics { heading() })
+                }
             }
             when (module) {
                 "gtfs" -> Box(Modifier.weight(1f)) { LocalGtfsScreen(vm) }
@@ -71,10 +87,13 @@ internal fun PersonalModuleScreen(module: String, vm: RideViewModel, today: Loca
                     vm::removeFreeDay, vm::markSchoolDay, vm::removeSchoolDay, modifier = Modifier.weight(1f))
                 "exceptions" -> LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), contentPadding = PaddingValues(vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (routes.routes.isEmpty()) item { Text("Lege zuerst eine eigene Route an.", color = Soft) }
+                    if (routes.routes.isEmpty()) item { Text(stringResource(R.string.module_create_route), color = Soft) }
                     routes.routes.forEach { route -> item(key = route.id) {
-                        val selected = selectedRoute == route.id || selectedRoute == null && routes.routes.size == 1
-                        AppCard(onClick = { selectedRoute = if (selected) null else route.id }, shape = RoundedCornerShape(18.dp),
+                        val selected = selectedRoute == route.id || selectedRoute == null && routes.routes.size == 1 && !collapsedSingle
+                        AppCard(onClick = {
+                            if (selected) { selectedRoute = null; if (routes.routes.size == 1) collapsedSingle = true }
+                            else { collapsedSingle = false; selectedRoute = route.id }
+                        }, shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = Panel)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(route.name, fontWeight = FontWeight.SemiBold)

@@ -7,6 +7,8 @@ plugins {
 android {
     namespace = "de.luca.mitfahrt.wear"
     compileSdk = 36
+    // Keep both translations available for offline language changes in bundled installs.
+    bundle { language { enableSplit = false } }
     buildToolsVersion = "36.0.0"
     defaultConfig {
         applicationId = "de.luca.mitfahrt"
@@ -25,6 +27,18 @@ android {
         }
     }
     buildFeatures { compose = true; buildConfig = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "1g"
+            it.jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED", "--add-opens=java.base/java.io=ALL-UNNAMED")
+            val roboHome = layout.buildDirectory.dir("robolectric-home").get().asFile
+            it.systemProperty("user.home", roboHome.absolutePath)
+            it.doFirst { roboHome.mkdirs() }
+            it.systemProperty("maven.repo.local", layout.buildDirectory.dir("robolectric-repository").get().asFile.absolutePath)
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -56,4 +70,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation(platform("androidx.compose:compose-bom:2025.10.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

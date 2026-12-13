@@ -66,6 +66,8 @@ object BoardingDetector {
     const val HOLD_SECONDS = 300L
     private const val VEHICLE_GPS = 35.0
     private const val PAIR_SECONDS = 20L
+    /** Minimum span of one speed sample; a 3 s GPS cadence needs the sliding anchor window. */
+    const val MIN_SPEED_WINDOW_SECONDS = 4.0
 
     fun initial(ride: Ride, now: Instant): BoardingState = BoardingState(ride.departure.key,
         if (ride.boarded) BoardingPhase.ON_BOARD else BoardingPhase.WAITING, ride.boardedAt ?: now)
@@ -145,15 +147,26 @@ object BoardingDetector {
         val speed: Double get() = distance / seconds.coerceAtLeast(1)
     }
 
-    /** Net movement and the fastest plausible segment; single jumps above 30 m/s are ignored. */
+    /**
+     * Net movement and the fastest plausible segment; single jumps above 30 m/s are ignored.
+     * Each sample is anchored to the oldest fix spanning the minimum 4 s speed window, so a
+     * 3 s GPS cadence still yields a usable speed instead of only sub-window pairs.
+     */
     private fun movement(fixes: List<PhoneFix>): Movement? {
         if (fixes.size < 3) return null
         var peak = 0.0
+        var anchor = 0
         for (index in 1 until fixes.size) {
-            val seconds = Duration.between(fixes[index - 1].at, fixes[index].at).toMillis() / 1000.0
-            if (seconds < 4.0) continue
-            val metres = fixes[index - 1].point.distanceTo(fixes[index].point)
-            val noise = (fixes[index - 1].accuracy + fixes[index].accuracy) * 0.5
+            while (anchor + 1 < index &&
+                Duration.between(fixes[anchor + 1].at, fixes[index].at).toMillis() / 1000.0 >= MIN_SPEED_WINDOW_SECONDS
+            ) {
+                anchor++
+            }
+            if (anchor >= index) continue
+            val seconds = Duration.between(fixes[anchor].at, fixes[index].at).toMillis() / 1000.0
+            if (seconds < MIN_SPEED_WINDOW_SECONDS) continue
+            val metres = fixes[anchor].point.distanceTo(fixes[index].point)
+            val noise = (fixes[anchor].accuracy + fixes[index].accuracy) * 0.5
             val speed = (metres - noise).coerceAtLeast(0.0) / seconds
             if (speed <= 30.0) peak = maxOf(peak, speed)
         }
@@ -182,14 +195,21 @@ object BoardingDetector {
         val recent = fixes.filter { Duration.between(it.at, input.now).seconds <= 90 }
         val move = movement(recent) ?: return null
         if (move.peak < VEHICLE_SPEED) return null // walking along the road, traffic jam or waiting
-        val first = reference.line.project(recent.first().point) ?: return null
-        val last = reference.line.project(recent.last().point) ?: return null
+        // Windowed projection around the boarding offset: project every recent fix, then start
+        // the progress window at the first fix that reaches the boarding vicinity. Fixes from
+        // far before the stop (lateral outliers, approach on foot) must not veto the evidence,
+        // while a window that begins far before the stop still means passing through, not boarding.
+        val projected = recent.mapNotNull { fix -> reference.line.project(fix.point)?.let { fix to it } }
+        if (projected.size < 2) return null
+        val windowStart = projected.firstOrNull { it.second.offset >= boardingOffset - 400.0 } ?: projected.first()
+        val first = windowStart.second
+        val last = projected.last().second
         val tolerance = reference.lateralTolerance(recent.last().accuracy.toDouble())
         if (first.distance > tolerance + 40.0 || last.distance > tolerance) return null
         val progress = last.offset - first.offset
         if (progress < 80.0) return null // opposite direction or no movement along this line
         if (last.offset < boardingOffset + 60.0) return null // not yet clearly past the boarding stop
-        if (first.offset < boardingOffset - 400.0) return null // came from far before the stop: passing through, not boarding here
+        if (windowStart.second.offset < boardingOffset - 400.0) return null // passing through from far before the stop
 
         val vehicleFresh = input.vehicle?.isFresh(input.now) == true
         if (vehicleFresh) {

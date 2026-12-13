@@ -24,7 +24,14 @@ data class Departure(
     val cancelled: Boolean = false, val notices: List<String> = emptyList(),
     val observedAt: Instant? = null,
     /** Operator code; empty for departures from the NEW departure board (always NEW). */
-    val operator: String = ""
+    val operator: String = "",
+    /** True only when the source explicitly requires booking/call before boarding (Rufbus/AST). */
+    val bookingRequired: Boolean = false,
+    /** Explicit feed pickup semantics; never inferred from the stop name. */
+    val pickupMode: de.luca.mitfahrt.shared.transit.PickupMode =
+        de.luca.mitfahrt.shared.transit.PickupMode.REGULAR,
+    /** Distinct platforms known for this stop/parent station (0 = unknown). */
+    val platformCount: Int = 0
 ) {
     val key: String get() = "$lineId/$tripCode/$planned"
     /** NEW live positions, vehicle detection and the NEW map only apply to NEW trips. */
@@ -32,6 +39,10 @@ data class Departure(
     val effective: Instant get() = estimated ?: planned
     val delayMinutes: Int get() = ((effective.epochSecond - planned.epochSecond) / 60).toInt()
 }
+
+/** Only these identifiers describe imported schedules, never an address for an EFA request. */
+internal val Departure.localSchedule: Boolean
+    get() = lineId.startsWith("offline:") || lineId.startsWith("gtfs:")
 
 /** A scheduled departure or an undated old prediction is not a live countdown. */
 fun Departure.liveEstimate(now: Instant): Instant? = estimated?.takeIf {
@@ -82,6 +93,21 @@ data class Ride(
     }
 }
 
+/**
+ * Only the display copy loses outdated predictions. Keep the original timestamps on
+ * the stored ride for reports and for explaining the fallback in the time dialog.
+ */
+internal fun Ride.forProgressDisplay(now: Instant, liveAllowed: Boolean): Ride {
+    if (demo) return this
+    val current = liveAllowed && !departure.localSchedule && !departure.cancelled &&
+        now.epochSecond - fetchedAt.epochSecond in -30..120
+    val monitor = if (current) departure.liveEstimate(now) else null
+    val timeline = if (current || stops.none { it.estimated != null }) stops else
+        stops.map { it.copy(estimatedArrival = null, estimatedDeparture = null) }
+    if (monitor == departure.estimated && timeline === stops) return this
+    return copy(departure = departure.copy(estimated = monitor), stops = timeline)
+}
+
 /** Marks the ride as boarded once; a later call keeps the first time and origin. */
 fun Ride.board(by: String, now: Instant): Ride =
     if (boarded) this else copy(boarded = true, boardedAt = now, boardedBy = by)
@@ -122,8 +148,11 @@ fun countdownUntil(at: Instant, now: Instant): String {
  * Whole minutes as on a stop display: "jetzt" below one minute, otherwise "6 Min". Rounded down,
  * so the app never promises more time than there is.
  */
+internal fun wholeMinutesUntil(at: Instant, now: Instant): Long =
+    (at.epochSecond - now.epochSecond).coerceAtLeast(0) / 60
+
 fun minutesLabel(at: Instant, now: Instant): String {
-    val minutes = (at.epochSecond - now.epochSecond).coerceAtLeast(0) / 60
+    val minutes = wholeMinutesUntil(at, now)
     return if (minutes < 1) "jetzt" else "$minutes Min"
 }
 
@@ -136,15 +165,21 @@ fun clockTime(instant: Instant?): String = instant?.atZone(ZoneId.of("Europe/Ber
     ?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "–"
 fun shortName(name: String): String = name.replace(Regex("^(Mönchengladbach[, ]+|Mönchengl\\.?[, ]+|MG )"), "")
 
-object DemoRide {
-    fun create(now: Instant = Instant.now()): Ride {
-        val names = listOf("Hbf /Europaplatz", "Vitusbad", "Prinzenstraße", "Jahnhalle", "Anton-Kreitz-Straße", "Volksgartenstraße", "Hardterbroich Markt")
-        val offsets = listOf(-2, 2, 3, 5, 7, 9, 12)
-        val stops = names.mapIndexed { index, name ->
-            val time = now.plusSeconds(offsets[index] * 60L)
-            RideStop("demo:$index", name, null, time, time)
+/** Local simulation with relative timing and translated roles, independent of any operator. */
+internal fun simulatedRide(labels: android.content.res.Resources, now: Instant = Instant.now()): Ride {
+    val intervalMinutes = intArrayOf(-2, 2, 3, 5, 7, 9, 12)
+    val stops = intervalMinutes.mapIndexed { index, minutes ->
+        val at = now.plusSeconds(minutes * 60L)
+        val label = when (index) {
+            0 -> labels.getString(de.luca.mitfahrt.R.string.simulation_start)
+            intervalMinutes.lastIndex -> labels.getString(de.luca.mitfahrt.R.string.preview_dest_name)
+            else -> labels.getString(de.luca.mitfahrt.R.string.simulation_step, index, intervalMinutes.size - 2)
         }
-        return Ride(Departure("demo", "006", "Hardterbroich Markt", "demo:0", names[0], "demo",
-            stops.first().planned!!, null, "6"), stops, 0, now, demo = true)
+        RideStop("demo:$index", label, null, at, at)
     }
+    val start = stops.first()
+    val departure = Departure("demo", labels.getString(de.luca.mitfahrt.R.string.simulation_badge),
+        stops.last().name, start.id, start.name, "demo", requireNotNull(start.departure), null, "",
+        operator = "demo")
+    return Ride(departure, stops, boardingIndex = 0, fetchedAt = now, demo = true)
 }

@@ -128,6 +128,21 @@ enum class StopEventKind {
     DEPARTURE
 }
 
+/**
+ * How a departure may be boarded. Operator-agnostic and never inferred from a stop name:
+ * callers must map explicit feed fields (GTFS `pickup_type`, EFA boarding flags, …).
+ */
+enum class PickupMode {
+    REGULAR,
+    NO_PICKUP,
+    PHONE_BOOKING,
+    DRIVER_COORDINATION,
+    ON_DEMAND;
+
+    val bookingRequired: Boolean
+        get() = this == PHONE_BOOKING || this == DRIVER_COORDINATION || this == ON_DEMAND
+}
+
 /** Planned timetable entry at a stop with full provenance. */
 data class ScheduledStopTime(
     val arrival: Instant?,

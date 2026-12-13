@@ -24,6 +24,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import java.io.IOException
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -56,10 +58,13 @@ object WatchUpdateBridge {
     }
 
     fun accept(nodeId: String, report: WatchBuildInfo) {
-        val previous = infoByNode.value[nodeId]
-        if (previous != null && previous.reportedAtMillis > report.reportedAtMillis) return
-        infoByNode.value = infoByNode.value + (nodeId to report)
-        info.value = report
+        var accepted = false
+        infoByNode.update { current ->
+            val previous = current[nodeId]
+            if (previous != null && previous.reportedAtMillis > report.reportedAtMillis) current
+            else { accepted = true; current + (nodeId to report) }
+        }
+        if (accepted) info.value = report
     }
 }
 
@@ -128,23 +133,34 @@ class WatchUpdateTransfer(context: Context) {
             if (cancelled is kotlinx.coroutines.TimeoutCancellationException) error(UNREACHABLE) else throw cancelled
         } catch (_: Exception) { error(UNREACHABLE) }
         val answer = try {
-            withContext(Dispatchers.IO) {
-                channels.getOutputStream(channel).await().use { output ->
-                    output.write(header)
-                    file.inputStream().use { input ->
-                        val buffer = ByteArray(32 * 1024)
-                        var sent = 0L
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            sent += read
-                            onProgress((sent.toFloat() / update.size).coerceIn(0f, 1f))
+            try {
+                withContext(Dispatchers.IO) {
+                    channels.getOutputStream(channel).await().use { output ->
+                        output.write(header)
+                        file.inputStream().use { input ->
+                            val buffer = ByteArray(32 * 1024)
+                            var sent = 0L
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                sent += read
+                                onProgress((sent.toFloat() / update.size).coerceIn(0f, 1f))
+                            }
                         }
+                        output.flush()
                     }
-                    output.flush()
                 }
+            } catch (e: IOException) {
+                // The watch may already have reported a specific German error; prefer it over
+                // the raw stream IOException so the user sees the actual reason.
+                val reported = WatchUpdateBridge.status.value?.takeIf { it.phase == WatchApkPhase.ERROR }
+                val awaited = reported ?: withTimeoutOrNull(3_000) {
+                    awaitStatus(update, WatchApkPhase.RECEIVING, WatchApkPhase.VERIFYING)
+                }
+                if (awaited?.phase == WatchApkPhase.ERROR && awaited.message.isNotBlank()) error(awaited.message)
+                throw e
             }
             withTimeoutOrNull(VERIFY_TIMEOUT_MILLIS) { awaitStatus(update, WatchApkPhase.RECEIVING) }
         } finally {

@@ -26,7 +26,7 @@ internal fun LineColorsEditor(value: String, onChange: (String) -> Unit) {
     val validColor = Regex("#[0-9a-fA-F]{6}").matches(color)
     Column(Modifier.heightIn(max = 410.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(line, { line = it.take(14) }, label = { Text("Linie") },
-            placeholder = { Text("017") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            placeholder = { Text("Linie") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TransitColors.palette.forEach { (name, hex) ->
                 FilterChip(color.equals(hex, true), { color = hex }, label = { Text(name) }, leadingIcon = {

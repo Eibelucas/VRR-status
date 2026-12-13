@@ -1,0 +1,165 @@
+blueprint:
+  name: Mitfahrt – Störungsalarm (Verspätung, Ausfall, Steigwechsel)
+  description: >
+    Meldet bestätigte Verspätungen, Ausfälle und Steigwechsel der lokalen
+    Mitfahrt-Integration. Der Alarm ist dedupliziert (jede Fahrt löst pro
+    Störungsart höchstens einmal aus) und verfügt über eine Schutzsperre
+    gegen veraltete Daten: Ist der Quellenstatus „Veraltet“ oder
+    „Nicht verfügbar“ oder das Datenalter über 120 Sekunden, wird nichts
+    gemeldet. Optionale Ziele: Benachrichtigungsdienst, TTS und ein
+    Kiosk-Hinweis (input_text).
+  domain: automation
+  source_url: https://github.com/Eibelucas/VRR-status/blob/main/homeassistant/blueprints/automation/mitfahrt/disruption_alert.yaml
+  input:
+    status_sensor:
+      name: Quellenstatus-Sensor
+      description: Sensor mit den Zuständen Live, Fahrplan, Veraltet oder Nicht verfügbar.
+      selector:
+        entity:
+          domain: sensor
+    cancelled_sensor:
+      name: Ausfall-Sensor (binary_sensor)
+      selector:
+        entity:
+          domain: binary_sensor
+    delayed_sensor:
+      name: Verspätungs-Sensor (binary_sensor)
+      selector:
+        entity:
+          domain: binary_sensor
+    platform_changed_sensor:
+      name: Steigwechsel-Sensor (binary_sensor)
+      selector:
+        entity:
+          domain: binary_sensor
+    delay_threshold_minutes:
+      name: Mindestverspätung in Minuten
+      description: Filter für neu gemeldete Verspätungen. Die Integration meldet ab fünf Minuten.
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 60
+          unit_of_measurement: min
+          mode: slider
+    notify_enabled:
+      name: Benachrichtigung senden
+      default: true
+      selector:
+        boolean:
+    notify_service:
+      name: Benachrichtigungsdienst
+      description: Zum Beispiel notify.mobile_app_mein_geraet (keine Zugangsdaten hier eintragen).
+      default: notify.notify
+      selector:
+        text:
+    tts_enabled:
+      name: Sprachansage aktivieren
+      default: false
+      selector:
+        boolean:
+    tts_service:
+      name: TTS-Dienst
+      description: Optional, zum Beispiel tts.google_translate_say. Leer lassen, wenn keine Sprachansage gewünscht ist.
+      default: ""
+      selector:
+        text:
+    media_player:
+      name: Mediaplayer für TTS
+      default: ""
+      selector:
+        entity:
+          domain: media_player
+    kiosk_notice_entity:
+      name: Kiosk-Hinweis (input_text)
+      description: Optionaler input_text-Helfer für die Anzeige auf einem Wandtablet.
+      default: input_text.mitfahrt_kiosk_hinweis
+      selector:
+        entity:
+          domain: input_text
+
+mode: queued
+max: 10
+
+trigger:
+  - platform: state
+    entity_id: !input cancelled_sensor
+    attribute: cancellations
+    id: cancelled
+  - platform: state
+    entity_id: !input delayed_sensor
+    attribute: delays
+    id: delayed
+  - platform: state
+    entity_id: !input platform_changed_sensor
+    attribute: platform_changes
+    id: platform_changed
+
+variables:
+  status_entity: !input status_sensor
+  delay_threshold_minutes: !input delay_threshold_minutes
+  notify_enabled: !input notify_enabled
+  notify_service: !input notify_service
+  tts_enabled: !input tts_enabled
+  tts_service: !input tts_service
+  media_player: !input media_player
+  kiosk_notice_entity: !input kiosk_notice_entity
+  is_fresh: >-
+    {% set age = state_attr(status_entity, 'data_age_seconds') | int(99999) %}
+    {% set status = states(status_entity) %}
+    {{ 0 <= age <= 120 and status in ['Live', 'Fahrplan'] }}
+  event_title: >-
+    {{ {'cancelled': 'Ausfall', 'delayed': 'Verspätung',
+        'platform_changed': 'Steigwechsel'}.get(trigger.id, 'Störung') }}
+  event_message: >-
+    {% set events = trigger.to_state.attributes.get(trigger.attribute, [])
+                    if trigger.to_state is not none else [] %}
+    {% if trigger.id == 'delayed' %}
+      {% set events = events | selectattr('delay_minutes', 'number')
+                             | selectattr('delay_minutes', 'ge', delay_threshold_minutes | int(5)) %}
+    {% endif %}
+    {{ events | map(attribute='message') | select('string') | map('trim') | select | join(' ') }}
+
+condition:
+  - condition: template
+    value_template: "{{ trigger.to_state is not none and trigger.to_state.state == 'on' }}"
+  - condition: template
+    value_template: "{{ is_fresh }}"
+  - condition: template
+    value_template: "{{ event_message | trim != '' }}"
+
+action:
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ notify_enabled and notify_service | trim != '' }}"
+        sequence:
+          - service: "{{ notify_service }}"
+            data:
+              title: "Mitfahrt: {{ event_title }}"
+              message: "{{ event_message | trim }}"
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ tts_enabled and tts_service | trim != ''
+                 and media_player | trim != '' }}
+        sequence:
+          - service: "{{ tts_service }}"
+            data:
+              entity_id: "{{ media_player }}"
+              message: "{{ event_message | trim }}"
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ kiosk_notice_entity | trim != ''
+                 and states(kiosk_notice_entity) not in ['unknown', 'unavailable'] }}
+        sequence:
+          - service: input_text.set_value
+            target:
+              entity_id: "{{ kiosk_notice_entity }}"
+            data:
+              value: >-
+                {% set limit = state_attr(kiosk_notice_entity, 'max') | int(100) %}
+                {{ (event_title ~ ': ' ~ (event_message | trim))[:limit] }}

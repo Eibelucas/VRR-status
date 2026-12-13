@@ -11,7 +11,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 data class OfflineDeparture(val line: String, val direction: String, val time: Instant, val platform: String)
-data class OfflineBoard(val day: LocalDate, val savedAt: Instant, val departures: List<OfflineDeparture>, val reachedEnd: Boolean) {
+data class OfflineBoard(val day: LocalDate, val savedAt: Instant, val departures: List<OfflineDeparture>, val reachedEnd: Boolean, val fromVrr: Boolean = false) {
     /** Converts stored timetable rows into schedule-only [Departure] items (never marked live). */
     fun asDepartures(stop: Stop, now: Instant): List<Departure> = departures
         .filter { !it.time.isBefore(now.minusSeconds(60)) }
@@ -22,7 +22,8 @@ data class OfflineBoard(val day: LocalDate, val savedAt: Instant, val departures
                 destination = row.direction,
                 stopId = stop.id,
                 stopName = stop.name,
-                tripCode = "offline-${row.line}-${row.time.epochSecond}",
+                tripCode = "offline-${row.line}-${row.time.epochSecond}-${row.direction}-${row.platform}"
+                    .replace(Regex("[^A-Za-z0-9_-]"), "_"),
                 planned = row.time,
                 estimated = null,
                 platform = row.platform,
@@ -38,28 +39,32 @@ data class OfflineBoard(val day: LocalDate, val savedAt: Instant, val departures
  * Stored as per-stop JSON files to avoid SharedPreferences memory bloat; falls back transparently
  * to legacy SharedPreferences entries if present.
  */
-class OfflineBoards(context: Context) {
+class OfflineBoards(context: Context, private val allowVrr: () -> Boolean = {
+    (context.applicationContext as? de.luca.mitfahrt.MitfahrtApplication)?.settingsStore?.current()?.vrrEnabled() ?: true
+}) {
     private val appContext = context.applicationContext
     private val dir = File(appContext.filesDir, "offline_boards")
     private val legacyPrefs by lazy { appContext.getSharedPreferences("offline_boards_v1", Context.MODE_PRIVATE) }
 
     fun get(stop: Stop, day: LocalDate): OfflineBoard? = getById(stop.id, day)
 
-    fun getById(stopId: String, day: LocalDate): OfflineBoard? {
+    @Synchronized
+    fun getById(stopId: String, day: LocalDate, includeVrr: Boolean = allowVrr()): OfflineBoard? {
         val file = boardFile(stopId, day)
         val text = when {
             file.isFile -> runCatching { file.readText() }.getOrNull()
             else -> legacyPrefs.getString(legacyKey(stopId, day), null)
         } ?: return null
-        return parseBoard(text, day)
+        return parseBoard(text, day)?.takeUnless { it.fromVrr && (!includeVrr || !allowVrr()) }
     }
 
+    @Synchronized
     fun save(stop: Stop, board: OfflineBoard) {
         val today = LocalDate.now(zone)
         pruneExpired(today)
         runCatching {
             if (!dir.isDirectory) dir.mkdirs()
-            val json = JSONObject().put("savedAt", board.savedAt.toString()).put("reachedEnd", board.reachedEnd)
+            val json = JSONObject().put("fromVrr", board.fromVrr).put("savedAt", board.savedAt.toString()).put("reachedEnd", board.reachedEnd)
                 .put("departures", JSONArray(board.departures.map {
                     JSONObject().put("line", it.line).put("direction", it.direction)
                         .put("time", it.time.toString()).put("platform", it.platform)
@@ -78,6 +83,7 @@ class OfflineBoards(context: Context) {
         }
     }
 
+    @Synchronized
     fun remove(stop: Stop, day: LocalDate) {
         runCatching { boardFile(stop.id, day).delete() }
         if (legacyPrefs.contains(legacyKey(stop.id, day))) {
@@ -89,6 +95,11 @@ class OfflineBoards(context: Context) {
         val todayStr = today.toString()
         runCatching {
             dir.listFiles().orEmpty().forEach { file ->
+                // Interrupted atomic saves leave .tmp files behind; they are never valid boards.
+                if (file.name.endsWith(".tmp")) {
+                    file.delete()
+                    return@forEach
+                }
                 val datePart = file.nameWithoutExtension.substringAfterLast('_', "")
                 if (datePart.length == 10 && datePart < todayStr) file.delete()
             }
@@ -105,7 +116,7 @@ class OfflineBoards(context: Context) {
                 row.getString("platform")
             )
         }.filter { it.time.atZone(zone).toLocalDate() == day }
-        OfflineBoard(day, Instant.parse(json.getString("savedAt")), rows, json.optBoolean("reachedEnd"))
+        OfflineBoard(day, Instant.parse(json.getString("savedAt")), rows, json.optBoolean("reachedEnd"), json.optBoolean("fromVrr", true))
     }.getOrNull()
 
     private fun boardFile(stopId: String, day: LocalDate): File {
@@ -166,7 +177,13 @@ object OfflinePrefetcher {
                 if (!isVrrEnabled()) return
                 val existing = boards.get(stop, day)
                 if (existing != null && now.epochSecond - existing.savedAt.epochSecond < 12 * 3600) continue
-                val board = runCatching { vrr.offlineTimetable(stop, day) }.getOrNull() ?: continue
+                val board = try {
+                    vrr.offlineTimetable(stop, day)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    continue
+                }
                 if (!isVrrEnabled()) return
                 boards.save(stop, board)
                 fetchedAny = true

@@ -28,27 +28,35 @@ class WatchFaceMapPublisher(
     private val appContext = context.applicationContext
     private val client = Wearable.getDataClient(appContext)
     @Volatile private var lastFingerprint: String = ""
+    @Volatile private var lastPreRenderKey: String = ""
     @Volatile private var lastPublishedAt: Instant = Instant.EPOCH
 
     suspend fun publish(
         state: TrackingState,
         gpsEnabled: Boolean,
         now: Instant = Instant.now(),
-        force: Boolean = false
+        force: Boolean = false,
+        stillAllowed: () -> Boolean = { true }
     ) {
         val activeMode = mode(appContext)
+        // Cheap pre-render key: skip the expensive bitmap render when nothing visible changed.
+        val preRenderKey = preRenderKey(state, gpsEnabled, activeMode, now)
+        val elapsedPre = now.epochSecond - lastPublishedAt.epochSecond
+        if (!force && preRenderKey == lastPreRenderKey && elapsedPre in 0 until MIN_REFRESH_SECONDS) return
         val snapshot = buildSnapshot(state, gpsEnabled, now, activeMode)
         val fingerprint = fingerprint(snapshot, activeMode)
         val elapsed = now.epochSecond - lastPublishedAt.epochSecond
         if (!force && fingerprint == lastFingerprint && elapsed in 0 until MIN_REFRESH_SECONDS) return
 
         val payload = WatchFaceMapProtocol.encode(snapshot)
+        if (!stillAllowed()) return
         client.putDataItem(
             PutDataRequest.create(WatchFaceMapProtocol.PATH)
                 .setData(payload)
                 .setUrgent()
         ).await()
         lastFingerprint = fingerprint
+        lastPreRenderKey = preRenderKey
         lastPublishedAt = now
     }
 
@@ -141,6 +149,19 @@ class WatchFaceMapPublisher(
             if (jpeg.size <= WatchFaceMapProtocol.MAX_PNG_BYTES) return jpeg
         }
         return ByteArray(0)
+    }
+
+    private fun preRenderKey(state: TrackingState, gpsEnabled: Boolean, activeMode: MapWidgetMode, now: Instant): String {
+        val ride = state.ride ?: return "idle|$activeMode|$gpsEnabled|${state.running}"
+        return listOf(
+            activeMode.name, gpsEnabled.toString(), state.running.toString(),
+            ride.departure.key, ride.boarded.toString(), ride.gpsPassedIndex.toString(),
+            ride.exitTargetIndex().toString(), ride.nextIndex(now).toString(),
+            state.liveBus.journeyKey, state.liveBus.vehicle?.id.orEmpty(),
+            state.liveBus.vehicle?.observedAt?.toEpochMilli()?.toString().orEmpty(),
+            state.liveBus.selectedVehicleId.orEmpty(), state.liveBus.confirmed.toString(),
+            (state.routeShape != null).toString(), state.gpsProgress?.confirmedAt?.toEpochMilli()?.toString().orEmpty()
+        ).joinToString("|")
     }
 
     private fun fingerprint(s: WatchFaceMapSnapshot, activeMode: MapWidgetMode): String =

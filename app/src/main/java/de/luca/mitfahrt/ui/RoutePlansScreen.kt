@@ -1,8 +1,12 @@
 package de.luca.mitfahrt.ui
 
+import de.luca.mitfahrt.R
+import androidx.compose.ui.res.stringResource
 import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
@@ -308,7 +313,7 @@ private fun RoutePlanEditor(draft: RouteDraft, editing: Boolean, savedStops: Sav
                 verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 item {
                     OutlinedTextField(value = draft.name, onValueChange = { change(draft.copy(name = it.take(RoutePlans.MAX_NAME_LENGTH))) },
-                        label = { Text("Name für diese Richtung") }, placeholder = { Text("Zum Beispiel Zur Schule") },
+                        label = { Text("Name für diese Richtung") }, placeholder = { Text("Name der Richtung") },
                         singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { keyboard?.hide(); focus.clearFocus() }))
                 }
@@ -333,7 +338,7 @@ private fun RoutePlanEditor(draft: RouteDraft, editing: Boolean, savedStops: Sav
                         }
                         if (draft.match == RouteMatch.LINE) OutlinedTextField(value = draft.line,
                             onValueChange = { change(draft.copy(line = it.take(360))) }, modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Erlaubte Linien") }, placeholder = { Text("006, SB81") }, singleLine = true,
+                            label = { Text(stringResource(R.string.route_lines_label)) }, placeholder = { Text(stringResource(R.string.route_lines_hint)) }, singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { keyboard?.hide(); focus.clearFocus() }))
                         Text(if (draft.match == RouteMatch.STOP) "Alle passenden Linien ab deinem Start." else "Mehrere Linien mit Komma trennen.", color = Soft, fontSize = 13.sp)
@@ -407,7 +412,7 @@ private fun RoutePlanEditor(draft: RouteDraft, editing: Boolean, savedStops: Sav
                             }
                             OutlinedTextField(value = draft.color.takeIf { it.startsWith("#") }.orEmpty(),
                                 onValueChange = { change(draft.copy(color = if (it.isBlank()) "new" else it.take(7))) },
-                                label = { Text("Eigene Farbe") }, placeholder = { Text("#80C72B") }, singleLine = true,
+                                label = { Text("Eigene Farbe") }, placeholder = { Text(stringResource(R.string.route_color_hint)) }, singleLine = true,
                                 supportingText = { Text("Optionaler Hex-Farbwert.") }, modifier = Modifier.fillMaxWidth())
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 RoutePlans.ICONS.forEach { icon ->
@@ -432,7 +437,7 @@ private fun RoutePlanEditor(draft: RouteDraft, editing: Boolean, savedStops: Sav
                             RouteSwitch("Schulroute", "Im Ferienmodus und an deinen freien Tagen ausblenden.", draft.schoolOnly) { change(draft.copy(schoolOnly = it)) }
                             RouteSwitch("Morgen-Check", "Vor dem Zeitfenster still prüfen und melden, wann du los musst oder ob der Bus ausfällt.", draft.morningCheck) { change(draft.copy(morningCheck = it)) }
                             OutlinedTextField(value = draft.excludedDates, onValueChange = { change(draft.copy(excludedDates = it.take(4400))) },
-                                label = { Text("Zusätzliche freie Tage") }, placeholder = { Text("2026-11-16, 2026-11-17") },
+                                label = { Text(stringResource(R.string.route_days_off)) }, placeholder = { Text(stringResource(R.string.route_days_hint)) },
                                 supportingText = { Text("Datum als JJJJ-MM-TT, mehrere mit Komma trennen.") }, modifier = Modifier.fillMaxWidth())
                         }
                     }
@@ -675,9 +680,15 @@ private fun routeTimeLabel(start: Int, end: Int): String = if (start == end) "Ga
 
 @Composable
 internal fun routeColor(value: String): Color = when (value) {
-    "blue" -> Color(0xFF70B9FF); "violet" -> Color(0xFFB8A0FF); "orange" -> Color(0xFFFFB566)
-    "pink" -> Color(0xFFF3A2CE); "teal" -> Color(0xFF70DACC); "red" -> Color(0xFFFF9299)
-    "yellow" -> Color(0xFFFFD775); else -> if (value.startsWith("#")) runCatching { Color(android.graphics.Color.parseColor(value)) }.getOrDefault(Lime) else Lime
+    // Darkened pastels: on the light page background these keep >= 3:1 for icons/graphics (WCAG non-text).
+    "blue" -> Color(0xFF1F6FBE); "violet" -> Color(0xFF6C4BD8); "orange" -> Color(0xFFB45F00)
+    "pink" -> Color(0xFFC2187A); "teal" -> Color(0xFF00796B); "red" -> Color(0xFFC62828)
+    "yellow" -> Color(0xFF8A6D00); else -> if (value.startsWith("#")) {
+        val parsed = runCatching { Color(android.graphics.Color.parseColor(value)) }.getOrDefault(Lime)
+        // A very light custom pastel is darkened so it stays readable as an icon on the light theme.
+        if (parsed.luminance() > 0.72f) parsed.copy(
+            red = parsed.red * 0.55f, green = parsed.green * 0.55f, blue = parsed.blue * 0.55f) else parsed
+    } else Lime
 }
 private fun routeColorName(value: String): String = when (value) {
     "blue" -> "Blau"; "violet" -> "Violett"; "orange" -> "Orange"; "pink" -> "Pink"
@@ -732,7 +743,9 @@ private fun TemporaryDestinationDialog(
 ) {
     val today = remember { LocalDate.now(ZoneId.of("Europe/Berlin")) }
     val existing = plan.activeTemporaryDestination(today)
-    var stop by remember(plan.id) { mutableStateOf(existing?.stop) }
+    // Persist stop as primitive JSON (Stop itself is not saveable); rotation keeps the choice.
+    var stopJson by rememberSaveable(plan.id) { mutableStateOf(existing?.stop?.let { org.json.JSONObject().put("id", it.id).put("name", it.name) }?.toString()) }
+    var stop by remember(plan.id, stopJson) { mutableStateOf(runCatching { stopJson?.let { val o = org.json.JSONObject(it); Stop(o.getString("id"), o.getString("name")) } }.getOrNull() ?: existing?.stop) }
     var preset by rememberSaveable(plan.id) {
         mutableStateOf(
             when {
@@ -746,11 +759,13 @@ private fun TemporaryDestinationDialog(
     var label by rememberSaveable(plan.id) { mutableStateOf(existing?.label.orEmpty()) }
     var pickingStop by rememberSaveable(plan.id) { mutableStateOf(false) }
 
-    val selectedRange = remember(preset, today) {
+    val selectedRange = remember(preset, today, existing) {
         when (preset) {
             "today" -> today to today
             "two_weeks" -> today to today.plusDays(13)
-            else -> today to TemporaryDestinationPresets.thisWeek(plan.destination, today).endDate
+            // Preserve an existing end date instead of silently resetting it to this week's end.
+            else -> today to (existing?.takeIf { it.startDate == today || !it.startDate.isAfter(today) }?.endDate
+                ?: TemporaryDestinationPresets.thisWeek(plan.destination, today).endDate)
         }
     }
     val validation = when {
@@ -764,8 +779,8 @@ private fun TemporaryDestinationDialog(
         onDismissRequest = onDismiss,
         title = { Text("Zeitweises Ziel") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Für „${plan.name}“ steigst du eine Zeit lang woanders aus. Danach gilt wieder ${shortName(plan.destination.name)}.",
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Für \u201e${plan.name}\u201c steigst du eine Zeit lang woanders aus. Danach gilt wieder ${shortName(plan.destination.name)}.",
                     color = Soft, fontSize = 13.sp, lineHeight = 18.sp)
                 RouteStopField("Zeitweises Ziel", stop, onClick = { pickingStop = true })
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -780,7 +795,7 @@ private fun TemporaryDestinationDialog(
                     value = label,
                     onValueChange = { label = it.take(40) },
                     label = { Text("Hinweis (optional)") },
-                    placeholder = { Text("z. B. Praktikum") },
+                    placeholder = { Text(stringResource(R.string.route_name_hint)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -819,6 +834,7 @@ private fun TemporaryDestinationDialog(
             onDismiss = { pickingStop = false },
             onSelect = { chosen ->
                 stop = chosen
+                stopJson = org.json.JSONObject().put("id", chosen.id).put("name", chosen.name).toString()
                 pickingStop = false
             }
         )

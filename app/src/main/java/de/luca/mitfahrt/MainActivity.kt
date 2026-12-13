@@ -14,6 +14,7 @@ import android.app.NotificationManager
 import android.location.LocationManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -42,7 +43,8 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        entryIntent.value = intent
+        // Only seed a fresh launch intent; a recreated activity must not replay the old one.
+        if (savedInstanceState == null) entryIntent.value = intent
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
@@ -56,7 +58,17 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val launchRequest by entryIntent.collectAsStateWithLifecycle()
             val settings by vm.settings.collectAsStateWithLifecycle()
-            LaunchedEffect(launchRequest) { launchRequest?.let(vm::handleLaunchIntent) }
+            LaunchedEffect(settings.string("app_language"), settings.string("app_icon")) {
+                AppLocale.apply(context, settings.string("app_language", "system"))
+                // Re-assert the one-enabled-alias invariant (cheap, idempotent, DONT_KILL_APP).
+                runCatching { AppIconManager.apply(context, settings.string("app_icon", "default")) }
+            }
+            LaunchedEffect(launchRequest) {
+                launchRequest?.let { request ->
+                    vm.handleLaunchIntent(request)
+                    entryIntent.value = null
+                }
+            }
             LaunchedEffect(Unit) { updates.checkOnOpen() }
             val setup = remember { context.getSharedPreferences("first_time_setup", MODE_PRIVATE) }
             var showIntro by rememberSaveable { mutableStateOf(!setup.getBoolean("completed", false)) }
@@ -170,7 +182,7 @@ class MainActivity : ComponentActivity() {
                     val chosen = if (existing != null && selected.exitTargetStop() != null)
                         existing.remapExitTargetFrom(selected) else existing ?: selected
                     if (selected.exitTargetStop() != null && chosen.exitTargetStop() == null)
-                        notice = "Der Fahrtverlauf hat sich geändert. Bitte die Fahrt erneut öffnen."
+                        notice = AppLocale.resources(context, settings.string("app_language")).getString(R.string.module_changed)
                     else begin(chosen)
                 }
             }
@@ -191,7 +203,7 @@ class MainActivity : ComponentActivity() {
             else MitfahrtApp(tracking, search, vm, notice, updateState,
                 onCheckUpdate = updates::check, onDownloadUpdate = updates::download, onInstallUpdate = ::installUpdate,
                 onDismissNotice = { notice = null }, onMonitor = { begin(null) },
-                onDemo = { selectRide(DemoRide.create()) },
+                onDemo = { selectRide(simulatedRide(AppLocale.resources(context, settings.string("app_language")))) },
                 onResume = { tracking.ride?.let { begin(it) } },
                 onStop = { RideService.stop(context) }, onNearbyLocation = ::requestNearbyLocation,
                 onIntro = { showIntro = true })
@@ -199,10 +211,11 @@ class MainActivity : ComponentActivity() {
                 val selected = runCatching { RideCodec.decode(value) }.getOrNull()
                 if (selected != null) de.luca.mitfahrt.ui.MitfahrtTheme {
                     androidx.compose.material3.AlertDialog(onDismissRequest = { switchRideJson = null },
-                        title = { androidx.compose.material3.Text(if (selected.demo) "Demo starten?" else "Fahrt wechseln?") },
-                        text = { androidx.compose.material3.Text(if (selected.demo) "Die aktuelle Fahrt wird durch die Demofahrt ersetzt." else "Statt der aktuellen Fahrt Linie ${selected.departure.line} Richtung ${shortName(selected.departure.destination)} verfolgen?") },
-                        confirmButton = { androidx.compose.material3.TextButton(onClick = { switchRideJson = null; begin(selected) }) { androidx.compose.material3.Text("Wechseln") } },
-                        dismissButton = { androidx.compose.material3.TextButton(onClick = { switchRideJson = null }) { androidx.compose.material3.Text("Abbrechen") } })
+                        title = { androidx.compose.material3.Text(stringResource(if (selected.demo) R.string.module_demo else R.string.module_switch)) },
+                        text = { androidx.compose.material3.Text(if (selected.demo) stringResource(R.string.module_demo_body)
+                            else stringResource(R.string.module_switch_body, selected.departure.line, shortName(selected.departure.destination))) },
+                        confirmButton = { androidx.compose.material3.TextButton(onClick = { switchRideJson = null; begin(selected) }) { androidx.compose.material3.Text(stringResource(R.string.ride_switch)) } },
+                        dismissButton = { androidx.compose.material3.TextButton(onClick = { switchRideJson = null }) { androidx.compose.material3.Text(stringResource(R.string.gtfs_cancel)) } })
                 }
             }
 

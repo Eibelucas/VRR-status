@@ -56,14 +56,18 @@ object NewVehicleMatcher {
         }
     }
 
-    /** Matches NEW raw.stationid (e.g. "0023078") against VRR stop IDs ("20023078", "de:05116:23078:1:1"). */
+    /** Matches NEW raw.stationid against VRR stop IDs. */
     fun matchesStopId(efaStopId: String, vehicleStopId: String?): Boolean {
         val rawDigits = vehicleStopId?.filter(Char::isDigit)?.trimStart('0').orEmpty()
         if (rawDigits.length < 4) return false
         val key = stopKey(efaStopId)
         val efaTail = key.substringAfterLast(':').filter(Char::isDigit).trimStart('0')
         if (efaTail.length < 4) return false
-        return efaTail == rawDigits || efaTail.endsWith(rawDigits) || rawDigits.endsWith(efaTail)
+        // Numeric identity after removing the VRR DHID prefix ("200" + 5-digit station id);
+        // an arbitrary suffix match would merge unrelated stops (2307 vs 23078).
+        fun normalize(digits: String): String =
+            if (digits.length == 8 && digits.startsWith("200")) digits.drop(3) else digits
+        return normalize(efaTail) == normalize(rawDigits)
     }
 
     /** Only one current vehicle with an independently matching scheduled path is accepted. */
@@ -140,7 +144,7 @@ object NewVehicleMatcher {
 
     private fun terminalsAgree(a: String, b: String): Boolean {
         if (a == b) return true
-        // Never fold two distinct main stations (e.g. MG Hbf vs Rheydt Hbf).
+        // Never fold two distinct main stations.
         if ((a == "hbf" || b == "hbf") && a != b) return false
         val shorter = if (a.length <= b.length) a else b
         val longer = if (a.length <= b.length) b else a
@@ -155,7 +159,7 @@ object NewVehicleMatcher {
             .replace(Regex("\\bhauptbahnhof\\b"), "hbf")
             .replace(Regex("\\bbusbahnhof\\b|\\bbusbf\\b\\.?"), "busbf")
             .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().replace(Regex("\\s+"), " ")
-        // These two names designate the same MG terminal, not Rheydt or another city's Hbf.
+        // These two names designate the same terminal in the operator feed.
         return if (text == "hbf europaplatz") "hbf" else text
     }
 }

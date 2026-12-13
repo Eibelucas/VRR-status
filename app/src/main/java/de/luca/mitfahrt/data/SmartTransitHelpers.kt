@@ -131,6 +131,8 @@ object MissedBusDetector {
     fun shouldPrompt(state: TrackingState, now: Instant): Boolean {
         val ride = state.ride ?: return false
         if (!state.running || ride.demo || ride.boarded || ride.departure.cancelled) return false
+        val stop = ride.stops.getOrNull(ride.boardingIndex) ?: return false
+        if (stop.cancelled) return false
 
         // 1. Live matched NEW vehicle already clearly passed the boarding stop on the verified route.
         val shape = state.routeShape?.takeIf { it.journeyKey == ride.departure.key }
@@ -146,12 +148,11 @@ object MissedBusDetector {
             }
         }
 
-        // 2. Effective boarding time passed by more than 60s and user never boarded.
-        val boardingAt = ride.liveBoardingTime(now)?.at ?: ride.boardingTime().at
-        if (boardingAt != null && now.epochSecond - boardingAt.epochSecond >= DEPARTURE_GRACE_SECONDS) {
-            return true
-        }
-        return false
+        // Arrival is not departure. Do not mark a bus as missed while it waits at a stop.
+        val valid = !state.lastRefreshFailed && now.epochSecond - ride.fetchedAt.epochSecond in -30..120
+        val forecast = if (valid) stop.estimatedDeparture ?: ride.departure.liveEstimate(now) else null
+        val departureAt = forecast ?: stop.departure ?: ride.departure.planned
+        return now.epochSecond - departureAt.epochSecond >= DEPARTURE_GRACE_SECONDS
     }
 }
 
@@ -159,22 +160,44 @@ object MissedBusDetector {
 data class PlatformChange(val previous: String, val current: String)
 
 object PlatformHubHelper {
-    /** True for known multi-platform hubs (MG Hbf, Rheydt Hbf) or stops whose name indicates a major hub. */
+    /** True for known multi-platform hubs or stops whose name indicates a major hub. */
     fun isMultiPlatformHub(stopId: String, stopName: String): Boolean =
         PlatformStations.isKnown(stopId) ||
             stopName.contains("Hbf", ignoreCase = true) ||
             stopName.contains("Hauptbahnhof", ignoreCase = true) ||
-            stopName.contains("ZOB", ignoreCase = true) ||
-            stopName.contains("Bismarckplatz", ignoreCase = true)
+            stopName.contains("ZOB", ignoreCase = true)
+
+    private val busPlatform = Regex("""^(?:Bussteig|Steig|Bstg?)[.\s:-]*([0-9]+[a-z]?)$""", RegexOption.IGNORE_CASE)
 
     fun formatPlatform(platform: String): String? {
         val clean = platform.trim()
         if (clean.isBlank()) return null
-        return if (clean.startsWith("Steig", true) || clean.startsWith("Gleis", true) || clean.startsWith("Bst", true)) {
+        busPlatform.matchEntire(clean)?.groupValues?.get(1)?.let { return "Steig $it" }
+        return if (clean.startsWith("Steig", true) || clean.startsWith("Gleis", true) ||
+            clean.startsWith("Bussteig", true) || clean.startsWith("Bst", true)
+        ) {
             clean
         } else {
             "Steig $clean"
         }
+    }
+
+    /** A bare station name or numeric stop ID is not a platform assignment. */
+    fun departurePlatformLabel(platform: String?, stopId: String, stopName: String): String? =
+        departurePlatformLabel(platform, stopId, stopName, distinctPlatformCount = 0)
+
+    /**
+     * Dynamic variant: with more than two distinct platforms known for the stop/board the
+     * missing assignment is shown explicitly instead of silently omitted. Supplied platforms
+     * are preserved (`"Gleis"` stays `"Gleis"`, `"Bst.13"` becomes `"Steig 13"`); never guessed.
+     */
+    fun departurePlatformLabel(
+        platform: String?,
+        stopId: String,
+        stopName: String,
+        distinctPlatformCount: Int
+    ): String? = formatPlatform(platform.orEmpty()) ?: "Steig nicht angegeben".takeIf {
+        distinctPlatformCount > 2 || isMultiPlatformHub(stopId, stopName)
     }
 
     fun detectChange(previous: String?, current: String?): PlatformChange? {
@@ -287,8 +310,20 @@ data class TransferHandoff(
     val nextDestination: String,
     val nextStopName: String,
     val nextPlatform: String,
+    /** Scheduled fallback for the full handoff window. */
     val nextDepartureAt: Instant?,
-    val expiresAt: Instant
+    val expiresAt: Instant,
+    val forecastAt: Instant? = null,
+    val observedAt: Instant? = null,
+    val scheduledPlatform: String = nextPlatform
 ) {
+    val actionId: String get() = expiresAt.toEpochMilli().toString()
+
+    fun currentAt(now: Instant): TransferHandoff? = when {
+        !expiresAt.isAfter(now) -> null
+        observedAt != null && now.epochSecond - observedAt.epochSecond in -30..120 -> this
+        else -> copy(nextPlatform = scheduledPlatform, forecastAt = null, observedAt = null)
+    }
+
     val label: String get() = "Weiter mit $nextLine"
 }

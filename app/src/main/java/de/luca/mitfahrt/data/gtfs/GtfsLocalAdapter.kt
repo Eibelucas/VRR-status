@@ -17,14 +17,22 @@ import java.time.Instant
  *
  * Emits schedule-only departures (`originStatus = DataOriginStatus.SCHEDULE_ONLY`) carrying source
  * attribution and explicit `validUntil` bounds; expired feeds emit no valid departures.
+ *
+ * The descriptor may be supplied explicitly so the same store can back region-specific local
+ * sources (for example `local-gtfs-koeln` in the Köln profile) without a hardcoded ID that would be
+ * filtered out by [de.luca.mitfahrt.shared.transit.StopBoardQueryService].
  */
 class GtfsLocalAdapter(
     private val store: LocalGtfsStore,
-    private val regionId: String = BuiltInRegionProfiles.LOCAL_ONLY.id
+    private val regionId: String = BuiltInRegionProfiles.LOCAL_ONLY.id,
+    private val explicitDescriptor: SourceDescriptor? = null
 ) : TransitSourceAdapter {
 
     override val descriptor: SourceDescriptor
-        get() = TransitSources.localGtfsImport(
+        get() = explicitDescriptor?.copy(
+            displayName = store.currentMetadata()?.sourceDisplayName ?: explicitDescriptor.displayName
+        ) ?: TransitSources.localGtfs(
+            sourceId = TransitSources.LOCAL_GTFS_IMPORT_ID,
             regionId = regionId,
             displayName = store.currentMetadata()?.sourceDisplayName ?: "Lokaler GTFS-Fahrplan"
         )
@@ -33,7 +41,7 @@ class GtfsLocalAdapter(
         val activeDescriptor = descriptor
         return store.searchStops(query).map { stop ->
             TransitStop(
-                regionId = regionId,
+                regionId = activeDescriptor.regionId,
                 sourceId = activeDescriptor.id,
                 stopId = stop.stopId,
                 name = stop.name,
@@ -61,7 +69,7 @@ class GtfsLocalAdapter(
             val cleanPlatform = dep.platform.takeIf(String::isNotBlank)
             AdapterStopDeparture(
                 tripKey = ScopedTripId(
-                    regionId = regionId,
+                    regionId = activeDescriptor.regionId,
                     sourceId = activeDescriptor.id,
                     lineId = "gtfs:${dep.line}",
                     tripId = "${dep.tripId}-${dep.serviceDate}",
@@ -81,7 +89,10 @@ class GtfsLocalAdapter(
                 prediction = null,
                 cancellation = null,
                 vehicleObservation = null,
-                originStatus = DataOriginStatus.SCHEDULE_ONLY
+                originStatus = DataOriginStatus.SCHEDULE_ONLY,
+                bookingRequired = dep.bookingRequired,
+                pickupMode = dep.pickupMode,
+                platformCount = dep.platformCount
             )
         }
     }

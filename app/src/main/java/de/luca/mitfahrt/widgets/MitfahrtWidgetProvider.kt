@@ -24,20 +24,20 @@ class MitfahrtWidgetProvider : AppWidgetProvider() {
                     MitfahrtWidgets.flipSmartRoute(context, widgetId, goAsync())
                 }
             }
-            MitfahrtWidgets.ACTION_RENDER -> MitfahrtWidgets.render(context)
+            MitfahrtWidgets.ACTION_RENDER -> MitfahrtWidgets.renderAsync(context, MitfahrtWidgets.ids(context), goAsync())
             else -> super.onReceive(context, intent)
         }
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         // Show stored data at once, then refresh sparingly (system period: 30 minutes).
-        MitfahrtWidgets.render(context, appWidgetIds)
+        MitfahrtWidgets.renderAsync(context, appWidgetIds, goAsync())
         MitfahrtWidgets.refreshAsync(context, appWidgetIds, userInitiated = false, pending = goAsync())
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager,
                                            appWidgetId: Int, newOptions: Bundle) {
-        MitfahrtWidgets.render(context, intArrayOf(appWidgetId))
+        MitfahrtWidgets.renderAsync(context, intArrayOf(appWidgetId), goAsync())
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {

@@ -1,15 +1,24 @@
 package de.luca.mitfahrt.shared.transit
 
 import java.time.Instant
+import kotlin.coroutines.cancellation.CancellationException
 
 /** Resolved departure row for a stop board, including data origin and live-resolution status. */
 data class ResolvedStopBoardEntry(
     val status: ResolvedRideStatus,
     val platform: String? = null,
-    val originStatus: DataOriginStatus
+    val originStatus: DataOriginStatus,
+    val bookingRequired: Boolean = false,
+    val pickupMode: PickupMode = PickupMode.REGULAR,
+    /** Number of distinct platforms known for the stop (0 = unknown, never guessed). */
+    val platformCount: Int = 0
 ) {
     val isFictionalNotLive: Boolean
         get() = originStatus == DataOriginStatus.FICTIONAL_NOT_LIVE
+
+    /** More than two platforms is a hub where a platform must be shown next to the time. */
+    val isMultiPlatformHub: Boolean
+        get() = platformCount > 2
 }
 
 /** Shared resolved stop board combining regional adapters via [RideStatusResolver]. */
@@ -32,6 +41,7 @@ data class ResolvedStopBoard(
  * Guarantees:
  * - Only adapters declared in [profile] with [TRANSIT_ADAPTER_CONTRACT_VERSION] are queried.
  * - Disabled sources are skipped before invocation AND discarded if disabled while in flight.
+ * - Source-scoped stop/trip IDs never imply a match across independent adapters.
  * - No silent fallback to VRR or other regions occurs when a source is disabled or unavailable.
  * - Live map visibility is derived solely from active sources declaring [SourceCapability.VEHICLE_POSITIONS].
  */
@@ -50,7 +60,7 @@ class StopBoardQueryService(
     suspend fun searchStops(query: String): List<TransitStop> {
         val cleaned = query.trim()
         if (cleaned.isBlank()) return emptyList()
-        val seen = linkedMapOf<String, TransitStop>()
+        val seen = linkedMapOf<Pair<String, String>, TransitStop>()
         for (adapter in activeAdapters) {
             val sourceId = adapter.descriptor.id
             if (!currentlyEnabled(sourceId)) continue
@@ -58,16 +68,19 @@ class StopBoardQueryService(
                 adapter.searchStops(cleaned)
             } catch (_: SourceDisabledException) {
                 continue
-            } catch (_: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 continue
             }
             if (!currentlyEnabled(sourceId)) continue
             hits.forEach { stop ->
-                val key = "${stop.sourceId}:${stop.stopId}"
-                if (key !in seen) seen[key] = stop
+                if (stop.regionId == profile.id && stop.sourceId == sourceId) {
+                    seen.putIfAbsent(sourceId to stop.stopId, stop)
+                }
             }
         }
-        return seen.values.toList()
+        return seen.values.filter { currentlyEnabled(it.sourceId) }
     }
 
     suspend fun queryStopBoard(
@@ -91,7 +104,9 @@ class StopBoardQueryService(
             } catch (_: SourceDisabledException) {
                 runtimeStates[sourceId] = SourceState.DISABLED
                 continue
-            } catch (_: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 runtimeStates[sourceId] = SourceState.UNAVAILABLE
                 unavailableSources += sourceId
                 continue
@@ -101,7 +116,13 @@ class StopBoardQueryService(
                 continue
             }
             usedSources += sourceId
-            records += adapterRecords
+            records += adapterRecords.filter { row ->
+                row.tripKey.regionId == profile.id && row.tripKey.sourceId == sourceId &&
+                    listOfNotNull(
+                        row.schedule?.provenance, row.prediction?.provenance,
+                        row.cancellation?.provenance, row.vehicleObservation?.provenance
+                    ).all { it.source.regionId == profile.id && it.source.id == sourceId }
+            }
         }
 
         // Re-check dynamic disabled sources so late in-flight results cannot leak through policy.
@@ -151,17 +172,18 @@ class StopBoardQueryService(
     ): List<ResolvedStopBoardEntry> {
         if (records.isEmpty()) return emptyList()
 
+        // Matching IDs in two independent feeds are not proof of the same trip.
+        // Cross-source merging needs an explicit, verified mapping, not a string collision.
         val grouped = records.groupBy { row ->
-            TripBucketKey(
-                regionId = row.tripKey.regionId,
-                lineId = row.tripKey.lineId,
-                tripId = row.tripKey.tripId,
-                serviceDate = row.tripKey.serviceDate.toString()
-            )
+            row.tripKey to row.stopId.ifBlank { stopId }
         }
         val descriptors = profile.descriptors()
 
         return grouped.values.mapNotNull { bucket ->
+            // Coordinates alone cannot represent a departure or an arrival estimate.
+            if (bucket.none { it.schedule != null || it.prediction != null || it.cancellation != null }) {
+                return@mapNotNull null
+            }
             val primary = bucket.firstOrNull() ?: return@mapNotNull null
             val input = RideStatusInput(
                 tripKey = primary.tripKey,
@@ -186,7 +208,11 @@ class StopBoardQueryService(
             ResolvedStopBoardEntry(
                 status = resolved,
                 platform = platform,
-                originStatus = originStatus
+                originStatus = originStatus,
+                bookingRequired = bucket.any { it.bookingRequired },
+                pickupMode = bucket.map { it.pickupMode }.firstOrNull { it != PickupMode.REGULAR }
+                    ?: PickupMode.REGULAR,
+                platformCount = bucket.maxOfOrNull { it.platformCount } ?: 0
             )
         }.sortedBy { entry ->
             entry.status.time.displayAt ?: entry.status.time.plannedAt ?: Instant.MAX
@@ -204,21 +230,19 @@ class StopBoardQueryService(
         effectivePolicy: SourcePolicy,
         runtimeStates: Map<String, SourceState>
     ): CapabilityAvailability {
-        val predictionSources = descriptors.filter { SourceCapability.PREDICTIONS in it.capabilities }
+        // Only adapters that are actually declared as a live adapter and registered in the profile
+        // may make a region look live-capable. Fictional previews and unregistered descriptors never do.
+        val predictionSources = descriptors.filter { descriptor ->
+            SourceCapability.PREDICTIONS in descriptor.capabilities &&
+                profile.entryFor(descriptor.id)?.connectionMode == ProfileConnectionMode.LIVE_ADAPTER
+        }
         if (predictionSources.isEmpty()) return CapabilityAvailability.UNSUPPORTED_BY_REGION
         val states = predictionSources.map { effectivePolicy.effectiveState(it.id, runtimeStates) }
         return when {
             SourceState.ENABLED in states -> CapabilityAvailability.AVAILABLE
-            SourceState.DISABLED in states -> CapabilityAvailability.DISABLED_BY_USER
             SourceState.UNAVAILABLE in states -> CapabilityAvailability.TEMPORARILY_UNAVAILABLE
+            SourceState.DISABLED in states -> CapabilityAvailability.DISABLED_BY_USER
             else -> CapabilityAvailability.UNSUPPORTED_BY_REGION
         }
     }
-
-    private data class TripBucketKey(
-        val regionId: String,
-        val lineId: String,
-        val tripId: String,
-        val serviceDate: String
-    )
 }

@@ -69,8 +69,10 @@ internal fun TemplateEditorScreen(settings: AppSettings, onSet: (String, String)
 private fun TemplateField(slot: TemplateSlot, stored: String, enabled: Boolean, onChange: (String) -> Unit) {
     var value by remember(slot.key) { mutableStateOf(TextFieldValue(stored, TextRange(stored.length))) }
     // A reset or an import changes the stored text from outside.
-    LaunchedEffect(stored) { if (stored != value.text) value = TextFieldValue(stored, TextRange(stored.length)) }
     var focused by remember { mutableStateOf(false) }
+    // A reset/import changes the stored text from outside — but never while typing here
+    // (that would swallow trailing spaces and jump the cursor).
+    LaunchedEffect(stored) { if (!focused && stored != value.text) value = TextFieldValue(stored, TextRange(stored.length)) }
     fun update(next: TextFieldValue) {
         val clean = TextTemplates.clean(next.text, slot.maxLength)
         value = if (clean == next.text) next else TextFieldValue(clean, TextRange(clean.length))

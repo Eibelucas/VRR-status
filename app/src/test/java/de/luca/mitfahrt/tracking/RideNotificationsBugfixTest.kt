@@ -11,7 +11,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], application = Application::class)
+@Config(qualifiers = "de", sdk = [36], application = Application::class)
 class RideNotificationsBugfixTest {
     @Test
     fun `monitoring notification never duplicates the stop action`() {
@@ -23,6 +23,22 @@ class RideNotificationsBugfixTest {
             val notification = notifications.build(TrackingState(ride = null, running = true, monitoring = true))
             val titles = notification.actions.orEmpty().map { it.title.toString() }
             assertEquals("Expected exactly one Beenden action", 1, titles.count { it == "Beenden" })
+        } finally {
+            settings.close()
+        }
+    }
+
+    @Config(qualifiers = "en")
+    @Test
+    fun englishMonitoringAction() {
+        val context = RuntimeEnvironment.getApplication()
+        val settings = AppSettingsStore(context)
+        try {
+            settings.set("notification_actions", "board,arrival,stop")
+            val notifications = RideNotifications(context)
+            val notification = notifications.build(TrackingState(ride = null, running = true, monitoring = true))
+            val titles = notification.actions.orEmpty().map { it.title.toString() }
+            assertEquals("Expected exactly one End action", 1, titles.count { it == "End" })
         } finally {
             settings.close()
         }

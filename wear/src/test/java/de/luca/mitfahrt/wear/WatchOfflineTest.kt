@@ -13,10 +13,17 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.time.Instant
 
 /** Synthetic snapshots and VRR answers. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = android.app.Application::class, sdk = [35], qualifiers = "de")
 class WatchOfflineTest {
+    private val res get() = RuntimeEnvironment.getApplication().resources
     private val t0 = Instant.parse("2026-11-18T07:00:00Z")
     private fun ride(sent: Instant, boarding: Instant = t0.plusSeconds(600)) = WatchRide(sent, active = true, running = true,
         fetchedAt = sent, line = "007", destination = "Hbf", boardingAt = boarding)
@@ -25,7 +32,7 @@ class WatchOfflineTest {
         val r = ride(t0)
         assertEquals(WatchDataState.LIVE, WatchFreshness.state(r, t0.plusSeconds(60)))
         assertEquals(WatchDataState.OFFLINE, WatchFreshness.state(r, t0.plusSeconds(300)))
-        assertEquals("Offline · Stand 08:00", WatchFreshness.label(r, t0.plusSeconds(300)))
+        assertEquals("Offline · Stand 08:00", WatchFreshness.label(res, r, t0.plusSeconds(300)))
         assertEquals(WatchDataState.EXPIRED, WatchFreshness.state(r, t0.plusSeconds(31 * 60)))
         assertEquals("long after the departure", WatchDataState.EXPIRED, WatchFreshness.state(ride(t0, t0.plusSeconds(60)), t0.plusSeconds(20 * 60)))
     }
@@ -93,7 +100,7 @@ class WatchOfflineTest {
 
         // After disconnect (>120s), watch falls back to planned time on complication without countdown.
         val disconnectedAt = t0.plusSeconds(180)
-        val offlineComp = ComplicationFace.of(chosen, null, disconnectedAt)
+        val offlineComp = ComplicationFace.of(res, chosen, null, disconnectedAt)
         assertEquals("08:05", offlineComp.value)
         assertNull(offlineComp.countdownTo)
         assertTrue(offlineComp.description.contains("Stand veraltet"))
@@ -112,7 +119,7 @@ class WatchOfflineTest {
         val reconnected = selectActiveWatchRide(v2Schedule, libraryWithV1)!!
         assertEquals(reconnectAt, reconnected.sentAt)
         assertEquals(WatchDataState.LIVE, WatchFreshness.state(reconnected, reconnectAt.plusSeconds(10)))
-        assertEquals(RideTimeDisplay("08:05", "Plan · keine Live-Zeit"), rideTimeDisplay(reconnected, reconnectAt.plusSeconds(10)))
+        assertEquals(RideTimeDisplay("08:05", "Plan · keine Live-Zeit"), rideTimeDisplay(res, reconnected, reconnectAt.plusSeconds(10)))
     }
 
     @Test fun `in-flight DirectVrr is discarded on disable and v1 watches lose DepartureIdentity once synced`() = runBlocking {
@@ -156,14 +163,67 @@ class WatchOfflineTest {
     }
 
     @Test fun `complication falls back safely`() {
-        val live = ComplicationFace.of(ride(t0), null, t0.plusSeconds(30))
+        val live = ComplicationFace.of(res, ride(t0), null, t0.plusSeconds(30))
         assertEquals(t0.plusSeconds(600), live.countdownTo); assertEquals("007", live.title)
-        val offline = ComplicationFace.of(ride(t0), null, t0.plusSeconds(300))
+        val offline = ComplicationFace.of(res, ride(t0), null, t0.plusSeconds(300))
         assertNull("no countdown from old data", offline.countdownTo); assertEquals("Stand", offline.title)
-        assertEquals("–", ComplicationFace.of(ride(t0), null, t0.plusSeconds(40 * 60)).value)
+        assertEquals("–", ComplicationFace.of(res, ride(t0), null, t0.plusSeconds(40 * 60)).value)
         val tile = WatchTile("route", "r", "Schule", "017", "Hbf", t0.plusSeconds(400), true, t0)
-        assertEquals("017", ComplicationFace.of(null, tile, t0.plusSeconds(30)).title)
-        assertEquals("Mitfahrt", ComplicationFace.of(null, tile, t0.plusSeconds(300)).title)
-        assertEquals("Ausfall", ComplicationFace.of(ride(t0).copy(cancelled = true), null, t0).value)
+        assertEquals("017", ComplicationFace.of(res, null, tile, t0.plusSeconds(30)).title)
+        assertEquals("Mitfahrt", ComplicationFace.of(res, null, tile, t0.plusSeconds(300)).title)
+        assertEquals("Ausfall", ComplicationFace.of(res, ride(t0).copy(cancelled = true), null, t0).value)
+    }
+
+    @Test fun directRequestUsesOneLocalDateTimeAcrossMidnightAndRejectsLateDisable() = runBlocking {
+        var url = ""
+        val chosen = identity.copy(planned = Instant.parse("2026-12-10T23:01:00Z"))
+        DirectVrr.fetch(chosen) { url = it; null }
+        assertTrue(url.contains("itdDate=20261210"))
+        assertTrue(url.contains("itdTime=2359"))
+        var allowed = 0
+        var sent = 0
+        val result = runCatching { DirectVrr.fetch(chosen, isEnabled = { ++allowed == 1 }) { sent++; null } }
+        assertTrue(result.exceptionOrNull() is SourceDisabledException)
+        DirectVrr.fetch(chosen.copy(lineId = "gtfs:F10")) { sent++; null }
+        assertEquals(0, sent)
+        val settings = mapOf("ride_stop_id" to identity.stopId, "ride_line_id" to identity.lineId,
+            "ride_trip_code" to identity.tripCode, "ride_planned" to identity.planned.toString())
+        assertNull(DepartureIdentity.from(settings + (TransitSources.SETTING_VRR_ENABLED to "false")))
+        assertNull(DepartureIdentity.from(settings + ("ride_line_id" to "offline:F10")))
+    }
+
+    @Test fun directEventMustBeBoardableAtTheSelectedStationAndHaveAnExactStatus() {
+        val selected = identity.copy(stopId = "de:00000:10")
+        val item = JSONObject(event(selected.lineId, selected.tripCode, selected.planned.toString(),
+            selected.planned.plusSeconds(60).toString()))
+        val root = JSONObject().put("stopEvents", org.json.JSONArray().put(item))
+        item.put("location", JSONObject().put("id", "de:00000:11:1:1"))
+        assertNull(DirectVrr.parse(root, selected, t0))
+        item.put("location", JSONObject().put("id", "de:00000:10:1:1"))
+        item.put("realtimeStatus", "NOT_CANCELLED")
+        assertFalse(DirectVrr.parse(root, selected, t0)!!.cancelled)
+        item.put("realtimeStatus", org.json.JSONArray().put("canceled"))
+        val cancel = DirectVrr.parse(root, selected, t0)!!
+        assertTrue(cancel.cancelled)
+        assertFalse(cancel.live)
+        item.put("realtimeStatus", "NO_BOARDING")
+        assertNull(DirectVrr.parse(root, selected, t0))
+        item.remove("realtimeStatus")
+        item.put("properties", JSONObject().put("pickupType", 1))
+        assertNull(DirectVrr.parse(root, selected, t0))
+    }
+
+    @Test fun startRequiresTheSameJourneyBoardAndUnexpiredChoice() {
+        val choice = de.luca.mitfahrt.shared.WatchDeparture("trip", "F10", "Musterstadt", t0.plusSeconds(180), true)
+        val library = WatchLibrary(t0, selected = "route/a", departures = listOf(choice),
+            settings = mapOf("journey_key" to "a"), choicesAt = t0.minusSeconds(120))
+        assertTrue(library.canStart(choice, "a", "route/a", t0))
+        assertFalse(library.canStart(choice, "a", "route/a", t0.plusMillis(1)))
+        assertFalse(library.canStart(choice, "b", "route/a", t0))
+        assertFalse(library.canStart(choice, "a", "route/b", t0))
+        assertFalse(library.canStart(choice.copy(line = "F11"), "a", "route/a", t0))
+        assertFalse(library.copy(localChoices = true).canStart(choice, "a", "route/a", t0))
+        assertFalse(library.copy(settings = library.settings + (TransitSources.SETTING_VRR_ENABLED to "false"))
+            .canStart(choice, "a", "route/a", t0))
     }
 }

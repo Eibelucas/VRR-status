@@ -6,6 +6,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import de.luca.mitfahrt.widgets.MitfahrtWidgets
 import de.luca.mitfahrt.data.RideStore
 import de.luca.mitfahrt.data.ArrivalStore
@@ -27,7 +29,7 @@ import de.luca.mitfahrt.watch.WatchPublisher
 import de.luca.mitfahrt.data.RouteHistoryStore
 
 class MitfahrtApplication : Application() {
-    private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val settingsStore by lazy { de.luca.mitfahrt.data.AppSettingsStore(this) }
     private val settings get() = settingsStore
     val archive by lazy { de.luca.mitfahrt.data.JourneyArchiveStore(this).apply {
@@ -56,6 +58,8 @@ class MitfahrtApplication : Application() {
     val routes by lazy { RouteHistoryStore(this, store.lastRide.value) }
     val offlineBoards by lazy { de.luca.mitfahrt.data.OfflineBoards(this) }
     val localGtfs by lazy { LocalGtfsStore(this) }
+    /** User-added declarative region/source profiles (validated data only, no secrets). */
+    val customSourceProfiles by lazy { de.luca.mitfahrt.data.CustomSourceProfilesStore(this) }
     val savedStops by lazy { de.luca.mitfahrt.data.SavedStopsStore(this) }
     val schoolTrips by lazy { de.luca.mitfahrt.data.SchoolTripStore(this) }
     /** Saved destinations and the optional search history of the journey planner; never own coordinates. */
@@ -66,20 +70,39 @@ class MitfahrtApplication : Application() {
 
     internal var stopBoardServiceOverride: ((de.luca.mitfahrt.data.AppSettings) -> StopBoardQueryService)? = null
 
+    private companion object {
+        val GTFS_SOURCE_IDS = setOf(
+            TransitSources.LOCAL_GTFS_IMPORT_ID,
+            TransitSources.LOCAL_GTFS_KOELN_ID,
+            TransitSources.LOCAL_GTFS_DUESSELDORF_ID
+        )
+    }
+
     /** Builds the region-scoped stop-board query service for the active [AppSettings] profile. */
     fun stopBoardService(activeSettings: de.luca.mitfahrt.data.AppSettings = settingsStore.current()): StopBoardQueryService {
         stopBoardServiceOverride?.let { return it(activeSettings) }
         val profile = activeSettings.regionProfile()
-        val policy = activeSettings.toSourcePolicy()
+        val customStored = activeSettings.customRegion?.let { customSourceProfiles.storedFor(it.id) }
+        val policy = profile.toPolicy(
+            disabledSources = if (activeSettings.vrrEnabled()) emptySet() else setOf(TransitSources.VRR_EFA_ID)
+        )
+        val customBaseUrl = customStored?.takeIf { it.enabled }?.serverBaseUrl.orEmpty()
+        val serverBacked = customBaseUrl.isNotBlank() && customStored?.profile?.id == profile.id
         val adapters = buildList<TransitSourceAdapter> {
+            // Self-hosted Mitfahrt server adapters for enabled custom profiles with a base URL.
+            if (serverBacked) {
+                profile.sources.forEach { entry ->
+                    add(de.luca.mitfahrt.data.MitfahrtServerAdapter(entry.descriptor, customBaseUrl))
+                }
+            }
             profile.entryFor(TransitSources.VRR_EFA_ID)?.let { entry ->
                 add(VrrStopBoardAdapter(vrr, entry.descriptor))
             }
-            profile.sources
+            if (!serverBacked && activeSettings.customRegion == null) profile.sources
                 .filter { it.descriptor.kind == SourceKind.LOCAL_SCHEDULE }
                 .forEach { entry ->
-                    if (entry.descriptor.id == TransitSources.LOCAL_GTFS_IMPORT_ID) {
-                        add(GtfsLocalAdapter(localGtfs, entry.descriptor.regionId))
+                    if (entry.descriptor.id in GTFS_SOURCE_IDS) {
+                        add(GtfsLocalAdapter(localGtfs, entry.descriptor.regionId, entry.descriptor))
                     } else {
                         add(
                             LocalOfflineBoardAdapter(offlineBoards, entry.descriptor) {
@@ -129,20 +152,18 @@ class MitfahrtApplication : Application() {
         }
         widgetScope.launch { runCatching { journeyReports.prune() } }
         widgetScope.launch {
+            settings.state.map { it.vrrEnabled() }.distinctUntilChanged().collect { enabled ->
+                if (!enabled) runCatching { de.luca.mitfahrt.tracking.RideNotifications.clearVrrHints(this@MitfahrtApplication) }
+            }
+        }
+        widgetScope.launch {
             settings.state.drop(1).collect { current ->
                 if (!current.vrrEnabled()) {
                     vrr.clearCaches()
                     routeShapes.clearMemoryCache()
                     de.luca.mitfahrt.widgets.WidgetStore(this@MitfahrtApplication).clearSnapshots()
                     companionNext.value = null
-                    store.update {
-                        it.copy(
-                            routeShape = null,
-                            forecastDivergence = null,
-                            alternateBus = null,
-                            candidates = emptyList()
-                        )
-                    }
+                    store.hideVrrUpdates()
                     runCatching { watch.requestPublish(forceMap = true) }
                 }
                 runCatching {

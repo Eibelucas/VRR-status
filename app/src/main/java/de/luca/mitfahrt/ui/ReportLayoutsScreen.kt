@@ -52,7 +52,7 @@ internal fun ReportLayoutsScreen(layouts: List<ReportLayout>, selected: String?,
                         RadioButton(selected = selected == layout.id, onClick = { onSelect(layout.id) })
                         Column(Modifier.weight(1f).clickable { editing = layout }.padding(vertical = 8.dp)) {
                             Text(layout.name, fontSize = 16.sp)
-                            Text(listOfNotNull(layout.school.ifBlank { null }, layout.sections.size.let { "$it Abschnitte" }).joinToString(" · "),
+                            Text(listOfNotNull(layout.school.ifBlank { null }, layout.sections.size.let { if (it == 1) "1 Abschnitt" else "$it Abschnitte" }).joinToString(" · "),
                                 color = Soft, fontSize = 13.sp)
                         }
                         IconButton(onClick = { editing = layout }, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ChevronRight, "Bearbeiten", tint = Soft) }

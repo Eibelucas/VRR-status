@@ -1,11 +1,15 @@
 package de.luca.mitfahrt.ui
 
+import de.luca.mitfahrt.R
+import androidx.compose.ui.res.stringResource
 import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -17,6 +21,16 @@ import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.SettingsBrightness
+import androidx.compose.material.icons.outlined.Sensors
+import androidx.compose.material.icons.outlined.Cancel
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -91,7 +105,11 @@ internal fun safeAccent(seed: Color, backgrounds: List<Color>, minimum: Double =
 
 /** White or the dark ink, whichever reads better on [color]. */
 internal fun onColorFor(color: Color): Color =
-    if (contrastRatio(Color.White, color) >= contrastRatio(Color(0xFF18131D), color)) Color.White else Color(0xFF18131D)
+    when {
+        contrastRatio(Color.White, color) >= 4.5 -> Color.White
+        contrastRatio(Color(0xFF18131D), color) >= 4.5 -> Color(0xFF18131D)
+        else -> Color.Black
+    }
 
 /** True when the app setting or the system asks for less motion. */
 internal val reduceMotion: Boolean @Composable get() =
@@ -124,14 +142,33 @@ internal val MitfahrtTypography: Typography = Typography().let { t ->
 /** Time column of a departure board. */
 internal val BoardTime = TextStyle(fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = Tabular)
 
-/** Three radii with meaning: sign 6, control 12, container 20. */
+/** Expressive shape scale: sign 6, controls 14, containers 24, sheets/dialogs 28. */
 internal val MitfahrtShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(20.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp),
 )
+
+/** Expressive pill shape for buttons/chips that want the full Material 3 Expressive pill. */
+internal val PillShape = RoundedCornerShape(50)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+internal object StillMotion : MotionScheme {
+    override fun <T> defaultSpatialSpec() = androidx.compose.animation.core.snap<T>()
+    override fun <T> fastSpatialSpec() = androidx.compose.animation.core.snap<T>()
+    override fun <T> slowSpatialSpec() = androidx.compose.animation.core.snap<T>()
+    override fun <T> defaultEffectsSpec() = androidx.compose.animation.core.snap<T>()
+    override fun <T> fastEffectsSpec() = androidx.compose.animation.core.snap<T>()
+    override fun <T> slowEffectsSpec() = androidx.compose.animation.core.snap<T>()
+}
+
+internal fun tonalStep(base: Color, towards: Color, fraction: Float): Color = Color(
+    red = base.red + (towards.red - base.red) * fraction,
+    green = base.green + (towards.green - base.green) * fraction,
+    blue = base.blue + (towards.blue - base.blue) * fraction,
+    alpha = 1f)
 internal val SignShape = RoundedCornerShape(6.dp)
 
 @Composable
@@ -144,6 +181,7 @@ internal fun rememberAppSettingsStore(): AppSettingsStore {
     return local
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun MitfahrtTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
@@ -164,6 +202,10 @@ internal fun MitfahrtTheme(content: @Composable () -> Unit) {
     val background = if (dark && settings.bool("oled", false)) Color.Black else original.background
     val seed = when (settings.string("accent", "new")) {
         "system" -> base.primary
+        "ocean" -> if (dark) Color(0xFF8FC3FF) else Color(0xFF00579B)
+        "forest" -> if (dark) Color(0xFF8FD6A4) else Color(0xFF006B3F)
+        "amber" -> if (dark) Color(0xFFFFC46B) else Color(0xFF9A5200)
+        "mono" -> if (dark) Color(0xFFE3E2E6) else Color(0xFF44474F)
         "custom" -> runCatching { Color(android.graphics.Color.parseColor(settings.string("accent_hex", "#B40055"))) }.getOrDefault(original.accent)
         else -> original.accent
     }
@@ -182,7 +224,12 @@ internal fun MitfahrtTheme(content: @Composable () -> Unit) {
             }
         }
     }
-    CompositionLocalProvider(LocalPalette provides palette, LocalAppSettings provides settings,
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val resources = remember(context, configuration, settings.string("app_language")) {
+        de.luca.mitfahrt.data.AppLocale.resources(context, settings.string("app_language"))
+    }
+    CompositionLocalProvider(androidx.compose.ui.platform.LocalResources provides resources,
+        LocalPalette provides palette, LocalAppSettings provides settings,
         LocalDensity provides Density(density.density, density.fontScale * settings.int("font_scale", 100).coerceIn(85, 150) / 100f)) {
         // Every role is set on purpose: Material defaults (secondaryContainer, surfaceContainer*, tint) would bleed violet.
         val warningContainer = if (dark) Color(0xFF693C00) else Color(0xFFFFDDB8)
@@ -200,11 +247,17 @@ internal fun MitfahrtTheme(content: @Composable () -> Unit) {
             surfaceVariant = palette.well, onSurfaceVariant = palette.muted,
             surfaceTint = Color.Transparent,
             surfaceBright = palette.surface, surfaceDim = palette.background,
-            surfaceContainerLowest = palette.surface, surfaceContainerLow = palette.surface, surfaceContainer = palette.surface,
-            surfaceContainerHigh = palette.surface, surfaceContainerHighest = palette.surface,
+            // Expressive tonal hierarchy: each container level is a visible step between page
+            // background and the card surface, so boards/cards/nav bar read as distinct layers.
+            surfaceContainerLowest = tonalStep(palette.background, palette.surface, 0.55f),
+            surfaceContainerLow = tonalStep(palette.background, palette.surface, 0.8f),
+            surfaceContainer = palette.surface,
+            surfaceContainerHigh = tonalStep(palette.surface, palette.text, if (dark) 0.10f else 0.06f),
+            surfaceContainerHighest = tonalStep(palette.surface, palette.text, if (dark) 0.18f else 0.11f),
             inverseSurface = palette.text, inverseOnSurface = palette.background,
             outline = palette.outline, outlineVariant = palette.hairline, scrim = Color.Black)
-        MaterialTheme(colorScheme = scheme, typography = MitfahrtTypography, shapes = MitfahrtShapes) {
+        MaterialExpressiveTheme(motionScheme = if (reduceMotion) StillMotion else MotionScheme.expressive(),
+            colorScheme = scheme, typography = MitfahrtTypography, shapes = MitfahrtShapes) {
             // Text outside a Surface (lists on the page background) must not fall back to black.
             CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides palette.text, content = content)
         }
@@ -237,6 +290,77 @@ internal fun LineSign(line: String, onBrand: Boolean = false, large: Boolean = f
     }
 }
 
+/** Neutral status rows so contrast/readability of a theme can be judged before applying it. */
+@Composable
+internal fun ThemePreviewCard() {
+    Surface(shape = ControlShape, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(R.string.theme_status), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            listOf(
+                R.string.preview_live to Icons.Outlined.Sensors,
+                R.string.preview_schedule to Icons.Outlined.Schedule,
+                R.string.preview_estimate to Icons.Outlined.Schedule,
+                R.string.preview_late to Icons.Outlined.Schedule,
+                R.string.preview_cancel to Icons.Outlined.Cancel,
+                R.string.preview_booking to Icons.Outlined.Call,
+                R.string.preview_platform to Icons.Outlined.LocationOn,
+                R.string.preview_stale to Icons.Outlined.History
+            ).forEach { (label, icon) ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val warning = label == R.string.preview_cancel || label == R.string.preview_stale
+                    Icon(icon, null, tint = if (warning) Amber else Lime, modifier = Modifier.size(16.dp))
+                    Text(stringResource(label), fontSize = 13.sp, color = Paper,
+                        textDecoration = if (label == R.string.preview_cancel) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
+                }
+            }
+        }
+    }
+}
+
+/** App-icon picker with preview tiles; exactly one launcher alias stays enabled (see AppIconManager). */
+@Composable
+internal fun AppIconPickerRow() {
+    val store = rememberAppSettingsStore()
+    val settings by store.state.collectAsStateWithLifecycle()
+    val current = settings.string("app_icon", "default")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.icon_title), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(stringResource(R.string.icon_help), color = Soft, fontSize = 12.sp)
+        val context = LocalContext.current
+        val perRow = if (LocalDensity.current.fontScale > 1.25f) 2 else 4
+        val icons = listOf(
+            Triple("default", R.string.icon_default, R.mipmap.ic_launcher_default),
+            Triple("dark", R.string.icon_dark, R.mipmap.ic_launcher_dark),
+            Triple("minimal", R.string.icon_minimal, R.mipmap.ic_launcher_minimal),
+            Triple("retro", R.string.icon_retro, R.mipmap.ic_launcher_retro)
+        )
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            icons.chunked(perRow).forEach { line ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    line.forEach { (key, label, icon) ->
+                        val selected = current == key
+                        val preview = remember(context, icon) {
+                            requireNotNull(context.getDrawable(icon)).toBitmap(144, 144).asImageBitmap()
+                        }
+                        Column(
+                            Modifier.weight(1f).clip(ControlShape)
+                                .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Well)
+                                .border(if (selected) 2.dp else 1.dp, if (selected) Paper else Hairline, ControlShape)
+                                .selectable(selected, role = Role.RadioButton) { store.set("app_icon", key) }
+                                .padding(vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            androidx.compose.foundation.Image(preview, null, modifier = Modifier.size(48.dp))
+                            Text(stringResource(label), fontSize = 12.sp,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else Paper)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceCard() {
@@ -246,15 +370,15 @@ fun AppearanceCard() {
     val accentMode = settings.string("accent", "new")
     val accentHex = settings.string("accent_hex", "#B40055")
     val fontScale = settings.int("font_scale", 100).coerceIn(85, 150)
-    val density = settings.string("density", "standard")
+    val density = settings.string("density", "normal")
     val previewPad = when (density) { "compact" -> 10.dp; "comfortable" -> 16.dp; else -> 13.dp }
     val swatches = listOf(
-        "#B40055" to "NEW Beere",
-        "#006B5F" to "Tanne",
-        "#2F5DA8" to "Kobalt",
-        "#7C428A" to "Pflaume",
-        "#B65A00" to "Bernstein",
-        "#333333" to "Graphit"
+        "#B40055" to stringResource(R.string.appearance_berry),
+        "#006B5F" to stringResource(R.string.appearance_fir),
+        "#2F5DA8" to stringResource(R.string.appearance_cobalt),
+        "#7C428A" to stringResource(R.string.appearance_plum),
+        "#B65A00" to stringResource(R.string.appearance_amber),
+        "#333333" to stringResource(R.string.appearance_graphite)
     )
 
     AppCard(Modifier.fillMaxWidth(), shape = Shape, colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -267,45 +391,50 @@ fun AppearanceCard() {
                     Icon(Icons.Outlined.Palette, null, tint = Lime, modifier = Modifier.size(20.dp))
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Darstellung", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                    Text("Live-Vorschau für Design, Farbe und Schrift", color = Soft, fontSize = 12.sp)
+                    Text(stringResource(R.string.appearance_title), modifier = Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    Text(stringResource(R.string.appearance_preview), color = Soft, fontSize = 12.sp)
                 }
             }
 
             // Live miniature departure row reacting immediately to every visual setting.
             Surface(shape = ControlShape, color = Well, modifier = Modifier.fillMaxWidth()) {
-                Row(
+                FlowRow(
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = previewPad),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    LineSign("017", large = true)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Rheindahlen", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text("Steig 2 · +2 Min", color = Amber, fontSize = 12.sp, maxLines = 1)
+                    LineSign(stringResource(R.string.preview_line_name), large = true)
+                    Column {
+                        Text(stringResource(R.string.preview_dest_name), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.appearance_delay), color = Amber, fontSize = 12.sp)
                     }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("3 Min", style = BoardTime, color = Paper)
-                        Text("LIVE", color = Lime, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Column {
+                        Text(stringResource(R.string.preview_clock), style = BoardTime, color = Paper)
+                        Text(stringResource(R.string.nav_live), color = Lime, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
+            // Live theme preview: every state is distinguishable by text/icon, never colour alone.
+            ThemePreviewCard()
+            AppIconPickerRow()
+
             // Theme selector
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Modus", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.appearance_mode), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
-                        Triple("system", "System", Icons.Outlined.SettingsBrightness),
-                        Triple("light", "Hell", Icons.Outlined.LightMode),
-                        Triple("dark", "Dunkel", Icons.Outlined.DarkMode)
+                        Triple("system", stringResource(R.string.appearance_system), Icons.Outlined.SettingsBrightness),
+                        Triple("light", stringResource(R.string.appearance_light), Icons.Outlined.LightMode),
+                        Triple("dark", stringResource(R.string.appearance_dark), Icons.Outlined.DarkMode)
                     ).forEach { (key, label, icon) ->
                         FilterChip(
                             selected = settings.string("theme", "system") == key,
                             onClick = { store.set("theme", key) },
                             leadingIcon = { Icon(icon, null, Modifier.size(16.dp)) },
-                            label = { Text(label, maxLines = 1) },
-                            modifier = Modifier.weight(1f)
+                            label = { Text(label) },
+                            modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
                 }
@@ -313,28 +442,30 @@ fun AppearanceCard() {
 
             // Accent color selector + direct color swatches
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Akzentfarbe", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                    if (Build.VERSION.SDK_INT >= 31) {
-                        FilterChip(
-                            selected = accentMode == "system",
-                            onClick = { store.set("accent", if (accentMode == "system") "new" else "system") },
-                            label = { Text("Android-Farben", fontSize = 12.sp) }
-                        )
+                Text(stringResource(R.string.appearance_accent), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = accentMode == "system",
+                        onClick = { store.set("accent", if (accentMode == "system") "new" else "system") },
+                        label = { Text(stringResource(R.string.appearance_android)) }, modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                    listOf("ocean" to stringResource(R.string.appearance_ocean), "forest" to stringResource(R.string.appearance_forest), "amber" to stringResource(R.string.appearance_amber), "mono" to stringResource(R.string.appearance_mono)).forEach { (mode, label) ->
+                        FilterChip(selected = accentMode == mode, onClick = { store.set("accent", mode) }, label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     swatches.forEach { (hex, name) ->
                         val isNew = hex.equals("#B40055", true)
                         val selected = (isNew && accentMode == "new") || (accentMode == "custom" && accentHex.equals(hex, true))
                         val swatchColor = remember(hex) { Color(android.graphics.Color.parseColor(hex)) }
                         Box(
                             Modifier
-                                .size(38.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .background(swatchColor)
                                 .then(if (selected) Modifier.border(2.5.dp, Paper, CircleShape) else Modifier.border(1.dp, Hairline, CircleShape))
-                                .clickable(role = Role.RadioButton) {
+                                .selectable(selected, role = Role.RadioButton) {
                                     if (isNew) {
                                         store.set("accent", "new")
                                     } else {
@@ -345,7 +476,7 @@ fun AppearanceCard() {
                                 .semantics { contentDescription = name },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (selected) Icon(Icons.Outlined.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            if (selected) Icon(Icons.Outlined.Check, null, tint = onColorFor(swatchColor), modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -353,14 +484,15 @@ fun AppearanceCard() {
 
             // Density chips
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Abstände", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("compact" to "Kompakt", "standard" to "Standard", "comfortable" to "Luftig").forEach { (key, label) ->
+                Text(stringResource(R.string.appearance_spacing), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("compact" to stringResource(R.string.appearance_compact), "normal" to stringResource(R.string.appearance_standard), "comfortable" to stringResource(R.string.appearance_comfortable)).forEach { (key, label) ->
                         FilterChip(
                             selected = density == key,
                             onClick = { store.set("density", key) },
-                            label = { Text(label, maxLines = 1) },
-                            modifier = Modifier.weight(1f)
+                            label = { Text(label) },
+                            modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
                 }
@@ -369,13 +501,15 @@ fun AppearanceCard() {
             // Font size slider
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Schriftgröße", color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.appearance_font), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     Surface(shape = RoundedCornerShape(8.dp), color = Well) {
                         Text("$fontScale %", color = Paper, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                     }
                 }
+                val fontLabel = stringResource(R.string.appearance_font)
                 Slider(
+                    modifier = Modifier.semantics { contentDescription = fontLabel; stateDescription = "$fontScale %" },
                     value = fontScale.toFloat(),
                     onValueChange = { raw ->
                         val stepped = ((raw / 5f).roundToInt() * 5).coerceIn(85, 150)
@@ -388,28 +522,31 @@ fun AppearanceCard() {
 
             HorizontalDivider(color = Hairline)
 
-            // Quick visual toggles
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("OLED-Schwarz", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text(if (dark) "Tiefschwarzer Hintergrund aktivierbar" else "Wirkt im Dunkelmodus", color = Soft, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = settings.bool("oled", false),
-                    onCheckedChange = { store.set("oled", it.toString()) }
-                )
+            AppearanceSwitch(stringResource(R.string.appearance_oled),
+                stringResource(if (dark) R.string.appearance_oled_dark else R.string.appearance_oled_light),
+                settings.bool("oled", false)) { store.set("oled", it.toString()) }
+            AppearanceSwitch(stringResource(R.string.appearance_outline), stringResource(R.string.appearance_outline_info),
+                settings.string("surface_style", "flat") == "outlined") {
+                store.set("surface_style", if (it) "outlined" else "flat")
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Klare Kartenkonturen", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("Zeichnet einen deutlichen Rahmen um Karten", color = Soft, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = settings.string("surface_style", "flat") == "outlined",
-                    onCheckedChange = { store.set("surface_style", if (it) "outlined" else "flat") }
-                )
-            }
+            AppearanceSwitch(stringResource(R.string.appearance_contrast), stringResource(R.string.appearance_contrast_info),
+                settings.bool("high_contrast", false)) { store.set("high_contrast", it.toString()) }
+            AppearanceSwitch(stringResource(R.string.appearance_motion), stringResource(R.string.appearance_motion_info),
+                settings.bool("reduce_motion", false)) { store.set("reduce_motion", it.toString()) }
         }
+    }
+}
+
+@Composable
+private fun AppearanceSwitch(title: String, hint: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(value = checked, role = Role.Switch, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(hint, color = Soft, fontSize = 12.sp)
+        }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -429,11 +566,12 @@ internal fun AppCard(onClick: () -> Unit, modifier: Modifier = Modifier, enabled
     Card(onClick = onClick, modifier = modifier, enabled = enabled, shape = shape, colors = colors, border = border, content = content)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AppCircularProgressIndicator(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary,
     strokeWidth: Dp = 4.dp) {
-    if (reduceMotion) Icon(Icons.Outlined.HourglassEmpty, "Wird geladen", modifier = modifier, tint = color)
-    else CircularProgressIndicator(modifier = modifier, color = color, strokeWidth = strokeWidth)
+    if (reduceMotion) Icon(Icons.Outlined.HourglassEmpty, stringResource(R.string.loading_label), modifier = modifier, tint = color)
+    else LoadingIndicator(modifier = modifier, color = color)
 }
 
 @Composable

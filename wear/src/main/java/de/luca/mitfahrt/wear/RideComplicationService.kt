@@ -26,19 +26,19 @@ class RideComplicationService : ComplicationDataSourceService() {
     }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData = when (type) {
-        ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(text("608 · 08:35"), text("Mitfahrt, Linie 608 um 08:35"))
-            .setTitle(text("Busstatus")).build()
-        else -> ShortTextComplicationData.Builder(text("08:35"), text("Linie 608 um 08:35"))
-            .setTitle(text("608")).build()
+        ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(text(getString(R.string.preview_board)), text(getString(R.string.preview_status)))
+            .setTitle(text(getString(R.string.preview_status))).build()
+        else -> ShortTextComplicationData.Builder(text(getString(R.string.preview_time)), text(getString(R.string.preview_line)))
+            .setTitle(text(getString(R.string.preview_line))).build()
     }
 
     private fun content(type: ComplicationType): ComplicationData {
         val store = (application as WatchApplication).store
         val library = store.library.value
-        val ride = (if (library.sentAt != Instant.EPOCH) library.ride else null) ?: store.ride.value
-        val face = ComplicationFace.of(ride, library.tile, Instant.now())
-        val tap = PendingIntent.getActivity(this, 0, Intent(this, WatchActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val ride = selectActiveWatchRide(store.ride.value, library)
         val now = Instant.now()
+        val face = ComplicationFace.of(watchResources(library), ride, library.tile, now)
+        val tap = PendingIntent.getActivity(this, 0, Intent(this, WatchActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         // A live countdown is drawn by the watch face itself; no extra updates are needed for it.
         val countdown = face.countdownTo?.takeIf { it.isAfter(now) }?.let {
             TimeDifferenceComplicationText.Builder(TimeDifferenceStyle.SHORT_SINGLE_UNIT, CountDownTimeReference(it)).build()

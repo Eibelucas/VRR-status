@@ -180,13 +180,11 @@ class RouteShapeRepository(
     private val attempts = object : LinkedHashMap<String, Instant>(16, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Instant>?): Boolean = size > 64
     }
-    private var last: RouteShape? = null
-
+    @Volatile private var last: RouteShape? = null
     fun clearMemoryCache() {
         last = null
         synchronized(attempts) { attempts.clear() }
     }
-
     suspend fun load(ride: Ride): RouteShape? = mutex.withLock {
         if (!isVrrEnabled()) {
             last = null
@@ -199,9 +197,9 @@ class RouteShapeRepository(
             last = null
         }
         val key = ride.departure.key
-        val retryAfter = attempts[key]?.plus(RETRY)
+        val retryAfter = synchronized(attempts) { attempts[key]?.plus(RETRY) }
         if (retryAfter == null || clock() >= retryAfter) {
-            attempts[key] = clock()
+            synchronized(attempts) { attempts[key] = clock() }
             val points = try { fetchTrip(ride.departure) } catch (cancelled: CancellationException) { throw cancelled
             } catch (_: Exception) { null }
             if (!isVrrEnabled()) {

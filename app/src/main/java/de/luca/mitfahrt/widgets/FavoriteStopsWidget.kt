@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
@@ -44,12 +45,21 @@ class FavoriteStopsWidget : AppWidgetProvider() {
             val paper = if (dark) Color.rgb(39, 29, 44) else Color.WHITE
             val ink = if (dark) Color.rgb(248, 242, 248) else Color.rgb(34, 38, 47)
             val accent = if (dark) Color.rgb(255, 155, 199) else Color.rgb(146, 0, 70)
+            // System theme: let the launcher pick light/dark itself (API 31+) so the widget
+            // follows Dark/Light toggles without waiting for the next app update cycle.
+            val systemTheme = theme !in setOf("dark", "light")
+            val useColorInt = Build.VERSION.SDK_INT >= 31 && systemTheme
+            val lightPaper = Color.WHITE; val darkPaper = Color.rgb(39, 29, 44)
+            val lightInk = Color.rgb(34, 38, 47); val darkInk = Color.rgb(248, 242, 248)
+            val lightAccent = Color.rgb(146, 0, 70); val darkAccent = Color.rgb(255, 155, 199)
             ids.forEach { id ->
                 val rows = ((manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 128) - 30) / 44).coerceIn(1, 4)
                 val views = RemoteViews(app.packageName, R.layout.mitfahrt_favorite_stops_widget)
-                views.setInt(R.id.favorite_stops_background, "setColorFilter", paper)
+                if (useColorInt) views.setColorInt(R.id.favorite_stops_background, "setColorFilter", lightPaper, darkPaper)
+                else views.setInt(R.id.favorite_stops_background, "setColorFilter", paper)
                 views.setInt(R.id.favorite_stops_background, "setImageAlpha", settings.int("widget_opacity", 100).coerceIn(20, 100) * 255 / 100)
-                views.setTextColor(R.id.favorite_stops_title, ink)
+                if (useColorInt) views.setColorInt(R.id.favorite_stops_title, "setTextColor", lightInk, darkInk)
+                else views.setTextColor(R.id.favorite_stops_title, ink)
                 val open = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW)
                     .setData(Uri.parse("mitfahrt://favorites")).putExtra("open_favorites", true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -57,7 +67,8 @@ class FavoriteStopsWidget : AppWidgetProvider() {
                 val rowIds = listOf(R.id.favorite_stop_1, R.id.favorite_stop_2, R.id.favorite_stop_3, R.id.favorite_stop_4)
                 rowIds.forEachIndexed { index, rowId ->
                     val favorite = favorites.getOrNull(index)?.takeIf { index < rows }
-                    views.setTextColor(rowId, accent)
+                    if (useColorInt) views.setColorInt(rowId, "setTextColor", lightAccent, darkAccent)
+                    else views.setTextColor(rowId, accent)
                     views.setViewVisibility(rowId, if (favorite != null || index == 0 && favorites.isEmpty()) View.VISIBLE else View.GONE)
                     if (favorite != null) {
                         val navigate = WidgetIntents.mainActivity(app, WidgetAction.Open(WidgetKind.STOP, favorite.id, "departures"))

@@ -1,3 +1,28 @@
+## Mitfahrt 26.12.1
+
+- **Abfahrten und Steige.** Die Tafel zeigt, wo der Einstieg möglich ist und ob du die Fahrt anmelden musst. Endhalte und Halte ohne Einstieg bleiben im Fahrtverlauf sichtbar. Linien und Aktionen umbrechen bei großer Schrift.
+- **Aktive Fahrt und Umstieg.** Tippe auf die Zeit, um zwischen Fahrplan, Betreiberprognose, GPS und Fahrzeugposition zu unterscheiden. Die App vergleicht Ankunft und Abfahrt getrennt. Nur Meldungen zur passenden Fahrt und Einstiegsstation beeinflussen den Anschluss. Die Uhr blendet veraltete Umstiegsangebote auch ohne Verbindung aus.
+- **Erscheinungsbild.** Auf dem Handy gibt es sieben Akzentoptionen und vier App-Symbole mit Vorschau. Die Farbauswahl und die Korrekturen beim Einstieg bleiben bei großer Schrift bedienbar. Handy und Uhr berücksichtigen reduzierte Bewegung.
+- **Sprachen und Widgets.** Die Sprachwahl ist vom Betriebsgebiet unabhängig. Deutsch und Englisch gelten jetzt auch für Favoriten, die Suche in der Nähe, GTFS-Fehler, Umstiege und weitere Meldungen auf der Uhr und im Kartenwidget. Einige Detailtexte bleiben deutsch. Das Fahrtwidget prüft den ursprünglichen Beobachtungszeitpunkt und zeigt bei fehlenden Angaben die Planzeit.
+- **Offline-Fahrpläne.** Eine Vorschau geht dem Ersetzen des Fahrplans voraus. Abbruch und ungültige Archive lassen den bisherigen Bestand bestehen. Bei neuen Importen bleiben Fahrten nach Mitternacht am letzten Betriebstag verfügbar. Das lokale Skript verarbeitet mit `--large-feed` größere Haltezeittabellen. Die Grenzen auf dem Handy bleiben gleich.
+- **Datenquellen.** Bei ausgeschaltetem VRR blendet Mitfahrt gespeicherte Tafeln und alte VRR-Prognosen, Ausfälle und Steigwechsel aus. Die Uhr verwirft auch verspätete Nachrichten aus einem früheren Freigabezeitraum. Der VRS-Livezugriff bleibt entfernt.
+- **Eigener Server und Home Assistant.** Der Server berücksichtigt die Zeitzone des Betriebs und liefert Betriebstag und Steiganzahl. Home Assistant prüft jede Fahrt einzeln auf Aktualität. Die Vorlagen berücksichtigen aufeinanderfolgende Störungen und die Schalter für Benachrichtigung und Sprachausgabe.
+- **Datenschutz und Zuverlässigkeit.** Freiwillige Analyse und Webhook sind standardmäßig aus. Zieladressen werden beim Verlassen der Einstellungen wieder verdeckt. Sicherungen übertragen weder Webhook-Ziele noch Einwilligungen. Weitere Korrekturen betreffen Fahrtdienst, Standortabfragen, PDF-Export, Updateplanung und die Prüfung der Wear-APK.
+
+### Installation
+
+| Gerät | Datei |
+|---|---|
+| Android-Handy ab Android 10 | `Mitfahrt-26.12.1.apk` |
+| Wear OS | `Mitfahrt-Wear-26.12.1.apk` |
+| Optionales Zifferblatt für kompatible Uhren | `Mitfahrt-WatchFace-26.12.1.apk` |
+
+Alle drei Pakete verwenden dasselbe Android-Debugzertifikat wie die GitHub-Version 26.12.0. Die beiden Update-Dateien und die SHA-256-Prüfsummen sind für die Updateprüfung bestimmt.
+
+### Prüfstand
+
+1.177 automatisierte Prüfungen und sechs Builds sind erfolgreich. Der lokale Abgleich mit dem NRW-Sollfahrplan vom 29.10.2026 ergab 84 von 84 übereinstimmenden Abfahrtseinträgen. Der erneute Installations- und Upgradetest auf Android 15 ist wegen eines Emulatorproblems offen. Galaxy Watch 5 Pro, One UI, ein zweiter Launcher und die vollständige TalkBack-Bedienung stehen noch zur Geräteprüfung aus. Einzelheiten stehen in der [Roadmap](docs/ROADMAP_CHECKLIST.md) und der [Testanleitung](docs/TESTANLEITUNG_NEXT.md).
+
 ## Mitfahrt 26.12.0
 
 - **Gemeinsamer Fahrtstatus für Handy & Uhr:** Einheitliche Auflösung von Planzeit, echter Live-Prognose, Quelle und Datenalter über `:shared` sowie abwärtskompatibles Watch-Protokoll v2. Fehlen aktuelle Live-Daten, zeigt die Uhr ehrlich dieselbe Planzeit wie das Handy statt veralteter Live-Werte.

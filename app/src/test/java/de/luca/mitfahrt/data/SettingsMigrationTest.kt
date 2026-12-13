@@ -8,11 +8,12 @@ class SettingsMigrationTest {
     private fun clean(key: String, value: String) = SettingsCatalog.byKey.getValue(key).clean(value)
 
     @Test fun `old navigation order keeps the user's order with the new tabs`() {
-        assertEquals("home,nearby,reports,settings", clean("nav_order", "ride,stops,reports,settings"))
-        assertEquals("settings,home,nearby,reports", clean("nav_order", "settings,ride,stops,reports"))
-        assertEquals("reports,nearby,home,settings", clean("nav_order", "reports,stops"))
+        // The obsolete "settings" tab is filtered out during clean/migration.
+        assertEquals("home,nearby,reports", clean("nav_order", "ride,stops,reports,settings"))
+        assertEquals("home,nearby,reports", clean("nav_order", "settings,ride,stops,reports"))
+        assertEquals("reports,nearby,home", clean("nav_order", "reports,stops"))
         // Old and new names together never duplicate a tab.
-        assertEquals("home,nearby,reports,settings", clean("nav_order", "ride,home,stops,nearby"))
+        assertEquals("home,nearby,reports", clean("nav_order", "ride,home,stops,nearby"))
     }
 
     @Test fun `old start page values are mapped instead of falling back silently`() {
@@ -35,7 +36,7 @@ class SettingsMigrationTest {
             .put("nav_order", "stops,ride,settings,reports").put("start_page", "stops")
             .put("home_cards", "nearby,planned,favorites,map").put("nearby_radius", "800")).toString()
         val settings = AppSettingsCodec.decode(stored)
-        assertEquals(listOf("nearby", "home", "settings", "reports"), settings.csv("nav_order"))
+        assertEquals(listOf("nearby", "home", "reports"), settings.csv("nav_order"))
         assertEquals("nearby", settings.string("start_page"))
         assertEquals(listOf("planned", "map"), settings.csv("home_cards"))
         assertEquals(800, settings.int("nearby_radius"))

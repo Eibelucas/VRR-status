@@ -6,6 +6,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.luca.mitfahrt.data.*
 import de.luca.mitfahrt.data.gtfs.GtfsImportException
+import de.luca.mitfahrt.data.gtfs.GtfsImportPreview
+import de.luca.mitfahrt.data.gtfs.GtfsImportMessage
+import de.luca.mitfahrt.data.gtfs.GtfsIssue
+import de.luca.mitfahrt.data.gtfs.localizedName
 import de.luca.mitfahrt.reports.DelayEvidence
 import de.luca.mitfahrt.shared.transit.BuiltInRegionProfiles
 import de.luca.mitfahrt.shared.transit.ResolvedStopBoard
@@ -51,7 +55,7 @@ data class ReportsState(
 
 class RideViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as MitfahrtApplication
-    val settingsStore = AppSettingsStore(app)
+    val settingsStore = app.settingsStore
     val settings = settingsStore.state
     private val navigationState = MutableStateFlow<String?>(null)
     val navigation = navigationState.asStateFlow()
@@ -65,6 +69,15 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         if (intent.getStringExtra("widget_kind") == "active" || intent.getStringExtra("widget_action") == "ride") {
             navigationState.value = "ride"; return
         }
+        if (intent.getStringExtra("widget_kind") == "smart_route") {
+            val wanted = intent.getStringExtra("widget_id")?.takeIf { it.isNotBlank() }
+            val route = app.routePlans.current().routes.firstOrNull { it.enabled && it.id == wanted }
+                ?: app.routePlans.current().routes.firstOrNull { it.enabled }
+            if (route == null) actionState.value = "Keine Route verfügbar."
+            else { selectRoutePlan(route, recordVisit = false); navigationState.value = "stops" }
+            return
+        }
+        if (intent.getStringExtra("widget_action") == "preview") navigationState.value = "stops"
         val id = intent.getStringExtra("widget_id")?.takeIf { it.isNotBlank() && it.length <= 256 } ?: return
         when (intent.getStringExtra("widget_kind")) {
             "route" -> {
@@ -85,6 +98,10 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             "active" -> navigationState.value = "ride"
         }
     }
+    override fun onCleared() {
+        // settingsStore is the application's shared store: deliberately not closed here.
+        super.onCleared()
+    }
     val tracking = app.store.state
     val lastRide = app.store.lastRide
     val arrivals = app.arrivals.marks
@@ -95,22 +112,26 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     val archive = app.archive.state
     private val archivedLastRideUndo = mutableMapOf<Long, Ride>()
     private val lastRideArchiveUndo = mutableMapOf<String, JourneyArchiveUndo>()
+    private val undoLock = Any()
     fun removeArchived(ids: Set<String>): JourneyArchiveUndo? {
         val undo = app.archive.remove(ids) ?: return null
         app.store.lastRide.value?.takeIf { JourneyArchive.id(it) in ids }?.let { ride ->
-            app.store.forgetLastRide(ride.departure.key)?.let { archivedLastRideUndo[undo.sequence] = it }
+            app.store.forgetLastRide(ride.departure.key)?.let { forgotten ->
+                synchronized(undoLock) { archivedLastRideUndo[undo.sequence] = forgotten }
+            }
         }
         return undo
     }
     fun restoreArchived(undo: JourneyArchiveUndo): Int {
         val restored = app.archive.restore(undo)
-        archivedLastRideUndo.remove(undo.sequence)?.takeIf { ride -> archive.value.entries.any { it.id == JourneyArchive.id(ride) } }?.let(app.store::restoreLastRide)
+        val forgotten = synchronized(undoLock) { archivedLastRideUndo.remove(undo.sequence) }
+        forgotten?.takeIf { ride -> archive.value.entries.any { it.id == JourneyArchive.id(ride) } }?.let(app.store::restoreLastRide)
         return restored
     }
     fun clearArchive() {
         app.archive.clear()
         if (archive.value.entries.isNotEmpty()) return
-        archivedLastRideUndo.clear(); lastRideArchiveUndo.clear()
+        synchronized(undoLock) { archivedLastRideUndo.clear(); lastRideArchiveUndo.clear() }
         app.store.lastRide.value?.let { app.store.forgetLastRide(it.departure.key) }
     }
     fun setArchiveEnabled(enabled: Boolean) { settingsStore.set("history_enabled", enabled.toString()) }
@@ -305,39 +326,24 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             if (message != null) { actionState.value = message; app.archive.clearError() }
         } }
         var lastRegionId = settingsStore.current().regionProfile().id
-        var lastVrsConfig = settingsStore.current().vrsOpenServiceConfig()
+        var lastVrrEnabled = settingsStore.state.value.vrrEnabled()
         viewModelScope.launch {
             settingsStore.state.collect { config ->
                 val currentRegionId = config.regionProfile().id
-                val currentVrsConfig = config.vrsOpenServiceConfig()
-                if (currentRegionId != lastRegionId || currentVrsConfig != lastVrsConfig) {
+                val disabled = lastVrrEnabled && !config.vrrEnabled()
+                lastVrrEnabled = config.vrrEnabled()
+                if (currentRegionId != lastRegionId || (disabled && regionUsesVrr(config))) {
                     lastRegionId = currentRegionId
-                    lastVrsConfig = currentVrsConfig
                     queryJob?.cancel(); job?.cancel()
                     nearbyJob?.cancel(); boardsJob?.cancel(); plannedJob?.cancel()
                     alternativeJob?.cancel(); companionNextJob?.cancel()
                     companionNextState.value = null
                     mutable.value = SearchState(regionId = currentRegionId)
-                    if (!regionUsesVrr(config)) {
-                        homeState.value = homeState.value.copy(
-                            stops = emptyList(), departures = emptyList(), loading = false, departuresLoading = false
-                        )
-                        planDepartureState.value = PlanDeparturesState()
-                        alternativeState.value = AlternativesState()
-                    }
-                } else if (!config.vrrEnabled() && regionUsesVrr(config)) {
-                    nearbyJob?.cancel(); boardsJob?.cancel(); plannedJob?.cancel()
-                    alternativeJob?.cancel(); companionNextJob?.cancel()
-                    companionNextState.value = null
                     homeState.value = homeState.value.copy(
                         stops = emptyList(), departures = emptyList(), loading = false, departuresLoading = false
                     )
                     planDepartureState.value = PlanDeparturesState()
                     alternativeState.value = AlternativesState()
-                    mutable.value = mutable.value.copy(
-                        stops = emptyList(), departures = emptyList(), previewRide = null,
-                        resolvedBoard = null, boardNotice = null, searched = false, loading = false
-                    )
                 }
             }
         }
@@ -555,7 +561,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             val point = lastPoint?.takeIf { SystemClock.elapsedRealtime() - lastFix <= 90_000 }
             val selected = plan.origin.copy(distance = point?.let { plan.origin.point?.distanceTo(it)?.toInt() })
             mutable.value = mutable.value.copy(selectedStop = selected, departures = emptyList(), routeFilter = null,
-                schoolTrip = null, plannedRoute = plan, previewRide = null)
+                schoolTrip = null, plannedRoute = plan, previewRide = null, resolvedBoard = null, boardNotice = null)
             if (!settingsStore.current().vrrEnabled()) {
                 val now = Instant.now()
                 val day = now.atZone(OfflineBoards.zone).toLocalDate()
@@ -692,8 +698,10 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissDetectedArrival() { app.store.update { it.copy(pendingArrivalStopId = null, pendingArrivalAt = null) } }
     fun clearData(area: String) { viewModelScope.launch {
         try {
+            // Undo maps are main-thread state: clear them here, never inside the IO block below.
+            if (area == "history") clearArchive()
             withContext(Dispatchers.IO) { when (area) {
-                "history" -> { clearArchive(); check(archive.value.entries.isEmpty()); app.routes.clear(); de.luca.mitfahrt.widgets.MitfahrtWidgets.clearCache(app) }
+                "history" -> { check(archive.value.entries.isEmpty()); app.routes.clear(); de.luca.mitfahrt.widgets.MitfahrtWidgets.clearCache(app) }
                 "suggestions" -> { app.routes.clear(); app.savedStops.clearRecent(); app.savedStops.clearMuted() }
                 "arrivals" -> app.arrivals.clear()
                 "trip_history" -> app.tripPlaces.clearRecent()
@@ -751,7 +759,8 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
                     temporary.delete()
                 }
             }
-            backupState.value = "Gesichert: ${counts["rides"]} Fahrten, ${counts["reports"]} Berichte, ${counts["exports"]} PDFs"
+            backupState.value = "Gesichert: ${counts["rides"]} Fahrten, ${counts["reports"]} Berichte, ${counts["exports"]} PDFs" +
+                if ((counts["legacy"] ?: 0) > 0) ", ${counts["legacy"]} ältere Belege" else ""
         } catch (e: CancellationException) { throw e
         } catch (e: de.luca.mitfahrt.data.backup.BackupException) { backupState.value = e.message
         } catch (_: Exception) { backupState.value = "Die Sicherung konnte nicht geschrieben werden." }
@@ -785,8 +794,10 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     val localGtfs = app.localGtfs.metadata
     private val gtfsBusyState = MutableStateFlow(false)
     val gtfsImportBusy = gtfsBusyState.asStateFlow()
-    private val gtfsMessageState = MutableStateFlow<String?>(null)
+    private val gtfsMessageState = MutableStateFlow<GtfsImportMessage?>(null)
     val gtfsImportMessage = gtfsMessageState.asStateFlow()
+    private val gtfsPreviewState = MutableStateFlow<GtfsImportPreview?>(null)
+    val gtfsImportPreview = gtfsPreviewState.asStateFlow()
 
     fun switchToLocalMode() {
         settingsStore.set(TransitSources.SETTING_REGION_ID, BuiltInRegionProfiles.LOCAL_ONLY.id)
@@ -794,8 +805,14 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLocalGtfs() {
         if (gtfsBusyState.value) return
-        app.localGtfs.clear()
-        gtfsMessageState.value = "Importierter GTFS-Fahrplan wurde entfernt."
+        try {
+            app.localGtfs.clear()
+        } catch (e: GtfsImportException) {
+            gtfsMessageState.value = GtfsImportMessage.Failure(e.issue, e.details.toList())
+            return
+        }
+        gtfsPreviewState.value = null
+        gtfsMessageState.value = GtfsImportMessage.Removed
         if (settingsStore.current().regionProfile().id == BuiltInRegionProfiles.LOCAL_ONLY.id) {
             backToStops()
         }
@@ -805,9 +822,11 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         if (gtfsBusyState.value) return
         gtfsBusyState.value = true
         gtfsMessageState.value = null
+        gtfsPreviewState.value = null
         viewModelScope.launch {
             try {
-                val meta = withContext(Dispatchers.IO) {
+                gtfsPreviewState.value = withContext(Dispatchers.IO) {
+                    app.localGtfs.discardPreview()
                     val fileName = runCatching {
                         app.contentResolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                             ?.use { cursor ->
@@ -817,20 +836,41 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
                     }.getOrNull()?.takeIf { it.isNotBlank() } ?: "gtfs.zip"
 
                     val stream = app.contentResolver.openInputStream(source)
-                        ?: throw GtfsImportException("Die ausgewählte Datei konnte nicht geöffnet werden.")
-                    stream.use { app.localGtfs.importZip(it, fileName) }
+                        ?: throw GtfsImportException(GtfsIssue.OPEN_FAILED)
+                    stream.use { app.localGtfs.prepareZip(it, fileName) }
                 }
-                val dateFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy")
-                val rangeText = "${dateFmt.format(meta.validFrom)}–${dateFmt.format(meta.validTo)}"
-                val now = Instant.now()
-                gtfsMessageState.value = buildString {
-                    append("Importiert: ${meta.sourceDisplayName} (${meta.stopCount} Halte, ${meta.tripCount} Fahrten, gültig $rangeText).")
-                    if (meta.isExpired(now)) {
-                        append(" Hinweis: Dieser Fahrplan ist bereits abgelaufen und liefert aktuell keine Abfahrten.")
-                    } else if (meta.isNotYetValid(now)) {
-                        append(" Hinweis: Dieser Fahrplan ist erst ab ${dateFmt.format(meta.validFrom)} gültig.")
-                    }
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: GtfsImportException) {
+                gtfsMessageState.value = GtfsImportMessage.Failure(e.issue, e.details.toList())
+            } catch (_: Exception) {
+                gtfsMessageState.value = GtfsImportMessage.Failure(GtfsIssue.READ_FAILED)
+            } finally {
+                gtfsBusyState.value = false
+            }
+        }
+    }
+
+    fun discardGtfsPreview() {
+        if (gtfsBusyState.value) return
+        gtfsBusyState.value = true
+        gtfsPreviewState.value = null
+        viewModelScope.launch {
+            try { withContext(Dispatchers.IO) { app.localGtfs.discardPreview() } }
+            finally { gtfsBusyState.value = false }
+        }
+    }
+
+    fun confirmGtfsImport() {
+        if (gtfsBusyState.value) return
+        val candidate = gtfsPreviewState.value ?: return
+        gtfsBusyState.value = true
+        gtfsMessageState.value = null
+        viewModelScope.launch {
+            try {
+                val meta = withContext(Dispatchers.IO) { app.localGtfs.activatePreview(candidate) }
+                gtfsPreviewState.value = null
+                gtfsMessageState.value = GtfsImportMessage.Imported(meta)
                 if (settingsStore.current().regionProfile().id == BuiltInRegionProfiles.LOCAL_ONLY.id &&
                     mutable.value.selectedStop != null
                 ) {
@@ -839,9 +879,9 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: GtfsImportException) {
-                gtfsMessageState.value = "${e.message} Vorhandene Daten blieben unverändert."
+                gtfsMessageState.value = GtfsImportMessage.Failure(e.issue, e.details.toList())
             } catch (_: Exception) {
-                gtfsMessageState.value = "GTFS-ZIP konnte nicht gelesen werden. Vorhandene Daten blieben unverändert."
+                gtfsMessageState.value = GtfsImportMessage.Failure(GtfsIssue.ACTIVATE_FAILED)
             } finally {
                 gtfsBusyState.value = false
             }
@@ -1037,11 +1077,11 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         if (departure.cancelled) return
         val active = settingsStore.current()
         val hasFictionalBoard = mutable.value.resolvedBoard?.departures?.any { it.isFictionalNotLive } == true
-        if (hasFictionalBoard || departure.lineId.startsWith("vrs-test:")) {
+        if (hasFictionalBoard) {
             actionState.value = "Testdaten (nicht live) können nicht als echte Fahrt begleitet werden."
             return
         }
-        if (!regionUsesVrr(active) || !active.vrrEnabled() || departure.lineId.startsWith("offline:") || departure.lineId.startsWith("vrs:")) {
+        if (!regionUsesVrr(active) || !active.vrrEnabled() || departure.localSchedule) {
             actionState.value = "Fahrtbegleitung ist für diese Datenquelle noch nicht verfügbar."
             return
         }
@@ -1197,39 +1237,36 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun buildBoardNotice(regionId: String, board: ResolvedStopBoard): String? {
+        val strings = AppLocale.resources(app, settingsStore.state.value.string(AppLocale.SETTING_KEY))
         val dateFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy")
         val gtfsMeta = if (regionId == BuiltInRegionProfiles.LOCAL_ONLY.id) app.localGtfs.currentMetadata() else null
         return when {
-            TransitSources.VRS_REALTIME_ID in board.unavailableSourceIds && board.departures.isNotEmpty() ->
-                "VRS-Echtzeit gerade nicht erreichbar – Anzeige nutzt lokalen Fahrplan."
             TransitSources.VRR_EFA_ID in board.unavailableSourceIds && board.departures.isNotEmpty() ->
-                "VRR gerade nicht erreichbar – Anzeige nutzt lokalen Fahrplan."
+                strings.getString(R.string.gtfs_board_unreachable)
             board.departures.any { it.isFictionalNotLive } ->
-                "Testdaten – nicht live."
+                strings.getString(R.string.gtfs_board_test)
             regionId == BuiltInRegionProfiles.LOCAL_ONLY.id && gtfsMeta != null && board.departures.isNotEmpty() ->
-                "${gtfsMeta.sourceDisplayName} · gültig ${dateFmt.format(gtfsMeta.validFrom)}–${dateFmt.format(gtfsMeta.validTo)} · nur Planzeiten, keine Netzanfragen."
-            regionId == BuiltInRegionProfiles.KOELN.id && !board.liveMapVisible && board.departures.isNotEmpty() ->
-                "Köln: Keine Live-Fahrzeugpositionen verfügbar – Livekarte ausgeblendet."
+                strings.getString(R.string.gtfs_board, gtfsMeta.localizedName(strings),
+                    "${dateFmt.format(gtfsMeta.validFrom)}–${dateFmt.format(gtfsMeta.validTo)}")
             else -> null
         }
     }
 
     private fun emptyBoardError(settings: AppSettings, board: ResolvedStopBoard): String? {
         val profile = settings.regionProfile()
+        val strings = AppLocale.resources(app, settings.string(AppLocale.SETTING_KEY))
         val dateFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy")
         val gtfsMeta = if (profile.id == BuiltInRegionProfiles.LOCAL_ONLY.id) app.localGtfs.currentMetadata() else null
         val now = board.evaluatedAt
         return when {
-            profile.id == BuiltInRegionProfiles.KOELN.id && TransitSources.VRS_REALTIME_ID in board.unavailableSourceIds ->
-                "VRS ist gerade nicht erreichbar und es ist kein lokaler Fahrplan gespeichert."
             regionUsesVrr(settings) && !settings.vrrEnabled() ->
-                "VRR ist deaktiviert. Kein lokaler Fahrplan vorhanden."
+                strings.getString(R.string.gtfs_board_off)
             profile.id == BuiltInRegionProfiles.LOCAL_ONLY.id && gtfsMeta != null && gtfsMeta.isExpired(now) ->
-                "Lokaler GTFS-Fahrplan ist abgelaufen (gültig bis ${dateFmt.format(gtfsMeta.validTo)}). Bitte eine aktuelle GTFS-ZIP importieren."
+                strings.getString(R.string.gtfs_board_expired, dateFmt.format(gtfsMeta.validTo))
             profile.id == BuiltInRegionProfiles.LOCAL_ONLY.id && gtfsMeta != null && gtfsMeta.isNotYetValid(now) ->
-                "Lokaler GTFS-Fahrplan ist erst ab ${dateFmt.format(gtfsMeta.validFrom)} gültig."
+                strings.getString(R.string.gtfs_future_date, dateFmt.format(gtfsMeta.validFrom))
             profile.id == BuiltInRegionProfiles.LOCAL_ONLY.id ->
-                "Kein lokaler Fahrplan für diese Haltestelle gespeichert."
+                strings.getString(R.string.gtfs_board_missing)
             else -> null
         }
     }

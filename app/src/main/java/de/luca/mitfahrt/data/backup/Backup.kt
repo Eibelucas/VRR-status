@@ -11,6 +11,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -184,23 +187,63 @@ object BackupMerge {
         fun write(target: File, bytes: ByteArray) {
             val temporary = File(target.parentFile, target.name + ".tmp")
             temporary.writeBytes(bytes)
-            if (!temporary.renameTo(target)) { temporary.delete(); error("write failed") }
+            try {
+                try {
+                    Files.move(temporary.toPath(), target.toPath(),
+                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+            } catch (e: Exception) {
+                temporary.delete(); throw IllegalStateException("write failed", e)
+            }
         }
+        // Only exports present in the persisted <id>.json may be written to disk; orphaned PDFs
+        // from a backup must never permanently block a future export of the same name.
+        val persistedExports = linkedMapOf<String, Set<String>>()
         contents.reports.forEach { incoming ->
             val file = File(journeys, "${incoming.id}.json")
             val existing = if (file.isFile) runCatching { JourneyReport.decode(file.readText()) }.getOrNull() else null
             val take = existing == null || (existing.state != ReportState.RUNNING && incoming.state != ReportState.RUNNING &&
                 incoming.updatedAt.isAfter(existing.updatedAt))
-            if (take) {
-                // Keep the record of PDFs made on this device as well as those from the backup.
-                val merged = if (existing == null) incoming else incoming.copy(exports = (existing.exports + incoming.exports).distinctBy { it.number }.sortedBy { it.number })
-                write(file, merged.encode().toByteArray()); reports++
-            } else skipped++
+            val persisted: JourneyReport? = when {
+                take -> {
+                    // Keep the record of PDFs made on this device as well as those from the backup.
+                    val merged = if (existing == null) incoming else incoming.copy(exports = (existing.exports + incoming.exports).distinctBy { it.number }.sortedBy { it.number })
+                    write(file, merged.encode().toByteArray()); reports++
+                    merged
+                }
+                existing != null && existing.state != ReportState.RUNNING -> {
+                    // Not newer overall, but merge non-colliding incoming exports so their PDFs
+                    // stay reachable instead of becoming orphans.
+                    val extra = incoming.exports.filter { candidate ->
+                        existing.exports.none { it.number == candidate.number || it.fileName == candidate.fileName }
+                    }
+                    if (extra.isEmpty()) existing else {
+                        val merged = existing.copy(exports = (existing.exports + extra).sortedBy { it.number })
+                        write(file, merged.encode().toByteArray())
+                        merged
+                    }
+                }
+                else -> existing
+            }
+            if (persisted == null) {
+                skipped++
+            } else {
+                val names = persisted.exports.flatMap { listOf(it.fileName, "export-${it.number}.json") }.toSet()
+                persistedExports[incoming.id] = names
+                // Remove orphaned files that are not recorded in the persisted report.
+                val folder = File(journeys, incoming.id)
+                folder.listFiles().orEmpty().filter { it.isFile && it.name !in names }.forEach { runCatching { it.delete() } }
+                if (!take) skipped++
+            }
         }
         contents.exports.forEach { (id, files) ->
+            val allowed = persistedExports[id].orEmpty()
+            if (allowed.isEmpty()) return@forEach
             val folder = File(journeys, id).apply { check(isDirectory || mkdirs()) }
             files.forEach { (name, bytes) -> val target = File(folder, name)
-                if (!target.exists()) { write(target, bytes); if (name.endsWith(".pdf")) exports++ } }
+                if (name in allowed && !target.exists()) { write(target, bytes); if (name.endsWith(".pdf")) exports++ } }
         }
         contents.legacy.forEach { (evidence, pdf) ->
             val json = File(reportsDir, "${evidence.id}.json")

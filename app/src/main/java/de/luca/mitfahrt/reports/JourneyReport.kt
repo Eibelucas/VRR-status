@@ -209,7 +209,7 @@ object JourneyReportRecorder {
         else ReportLeg("leg/$index", line = leg.line.ifBlank { leg.lineName }, direction = leg.direction, lineId = leg.lineId,
             tripCode = leg.tripCode, operator = leg.operatorCode,
             stops = listOf(stop(leg.origin)) + leg.intermediate.map(::stop) + stop(leg.destination),
-            cancelled = leg.cancelled, notices = leg.notices.take(5), fetchedAt = fetched)
+            cancelled = leg.cancelled, notices = leg.notices.map(::plainNotice).filter { it.isNotBlank() }.distinct().take(5), fetchedAt = fetched)
     }
 
     fun update(report: JourneyReport, snapshot: ReportSnapshot, now: Instant): JourneyReport {

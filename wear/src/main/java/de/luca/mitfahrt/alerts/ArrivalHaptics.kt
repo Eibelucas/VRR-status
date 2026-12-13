@@ -10,11 +10,24 @@ import java.time.LocalTime
 
 /** A single short notification pulse; system vibration/DND settings remain authoritative. */
 object ArrivalHaptics {
-    fun pulse(context: Context, id: String) {
+    private val seenLock = Any()
+
+    /** Ordered FIFO dedup: newest ids survive, oldest fall out first (never an unordered set). */
+    private fun markSeen(context: Context, id: String): Boolean = synchronized(seenLock) {
         val prefs = context.getSharedPreferences("arrival_haptics", Context.MODE_PRIVATE)
-        val seen = prefs.getStringSet("seen", emptySet()).orEmpty()
-        if (id in seen) return
-        prefs.edit().putStringSet("seen", (seen.toList().takeLast(99) + id).toSet()).apply()
+        val legacy = prefs.getStringSet("seen", emptySet()).orEmpty()
+        val fifo = (prefs.getString("seen_fifo", null)?.split('\n')?.filter { it.isNotBlank() }
+            ?: legacy.toList()).distinct()
+        if (id in fifo) return@synchronized false
+        prefs.edit()
+            .putString("seen_fifo", (fifo.takeLast(99) + id).joinToString("\n"))
+            .remove("seen")
+            .apply()
+        true
+    }
+
+    fun pulse(context: Context, id: String) {
+        if (!markSeen(context, id)) return
         val config = context.getSharedPreferences("watch_ride", Context.MODE_PRIVATE)
         if (config.getString("alert_target", "both") in setOf("phone", "off")) return
         if (config.getString("quiet_enabled", "false") == "true") {
@@ -28,6 +41,7 @@ object ArrivalHaptics {
             if (quiet && !critical) return
         }
         if (id.startsWith("exit_countdown/")) {
+            if (config.getString("vibration_exit", "double") == "off") return
             val remaining = id.substringAfterLast('/').toIntOrNull()
             val wavePattern = when (remaining) {
                 3 -> "countdown_3"

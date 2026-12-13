@@ -28,12 +28,42 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Mitfahrt"
         android:usesCleartextTraffic="false">
-        <activity android:name=".MainActivity" android:exported="true">
+        <!-- MainActivity stays exported for explicit launches (widgets, notifications,
+             Robolectric); the LAUNCHER intent-filter lives only on the icon aliases below,
+             exactly one of which is enabled at a time (see AppIconManager). -->
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" />
+        <activity-alias android:name=".MainActivityDefault" android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_default" android:label="Mitfahrt"
+            android:enabled="true" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias android:name=".MainActivityDark" android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_dark" android:label="Mitfahrt"
+            android:enabled="false" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".MainActivityMinimal" android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_minimal" android:label="Mitfahrt"
+            android:enabled="false" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".MainActivityRetro" android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_retro" android:label="Mitfahrt"
+            android:enabled="false" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <receiver android:name=".widgets.MitfahrtWidgetProvider" android:exported="false"
             android:label="@string/mitfahrt_widget_label">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
@@ -54,14 +84,19 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
         </activity>
         <receiver android:name=".updates.UpdateCheckReceiver" android:exported="false">
-            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
         </receiver>
         <receiver android:name=".tracking.MorningCheckReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="de.luca.mitfahrt.MORNING_CHECK" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <receiver android:name=".tracking.RideNotificationActionReceiver" android:exported="false" />
         <service android:name=".tracking.RideService" android:exported="false" android:foregroundServiceType="location|dataSync" />
         <service android:name=".watch.WatchRequestService" android:exported="true">
             <intent-filter>

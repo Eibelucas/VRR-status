@@ -1,7 +1,8 @@
 package de.luca.mitfahrt.watch
 
 import de.luca.mitfahrt.data.*
-import de.luca.mitfahrt.reports.DelayEvidence
+import de.luca.mitfahrt.reports.displayDelay
+import de.luca.mitfahrt.shared.WatchPositionEstimate
 import de.luca.mitfahrt.shared.WatchRide
 import de.luca.mitfahrt.shared.transit.ResolvedTimeState
 import de.luca.mitfahrt.shared.transit.ScheduledStopTime
@@ -12,13 +13,20 @@ import java.time.Instant
 fun TrackingState.watchSnapshot(
     now: Instant = Instant.now(),
     policy: SourcePolicy = SourcePolicy(),
-    localSchedule: ScheduledStopTime? = null
+    localSchedule: ScheduledStopTime? = null,
+    positionEstimateEnabled: Boolean = true,
+    gpsEnabled: Boolean = true
 ): WatchRide {
     val ride = ride ?: return WatchRide(now)
     val resolved = resolveRideStatus(now, policy, localSchedule) ?: return WatchRide(now)
+    val positionEstimate = if (positionEstimateEnabled && !resolved.cancellation.cancelled) {
+        ride.positionEstimateForDisplay(now, running && !lastRefreshFailed, policy, TravelEstimator.estimate(this, now, gpsEnabled))
+            ?.takeIf { ride.boarded || !resolved.time.countdownAllowed }
+            ?.let { WatchPositionEstimate(it.seconds, it.basis, it.measuredAt) }
+    } else null
     val boarding = ride.boardingTime()
     val vrrDisabled = TransitSources.VRR_EFA_ID in policy.disabledSources && !ride.demo &&
-        !ride.departure.lineId.startsWith("offline:")
+        !ride.departure.localSchedule
     val extrapolatedBoarded = ride.boarded && !ride.demo && !vrrDisabled &&
         ride.displayTarget().estimated == null && ride.departure.estimated != null
 
@@ -35,7 +43,11 @@ fun TrackingState.watchSnapshot(
         extrapolatedBoarded && resolved.time.stalePrediction != null -> ride.displayTarget().effective(ride.offsetSeconds)
         else -> resolved.time.plannedAt
     }
-    val plannedBoardingAt = if (!ride.boarded) resolved.time.plannedAt else ride.stops.getOrNull(ride.boardingIndex)?.planned ?: ride.departure.planned
+    val plannedBoardingAt = when {
+        !ride.boarded -> resolved.time.plannedAt
+        vrrDisabled -> null
+        else -> ride.stops.getOrNull(ride.boardingIndex)?.planned ?: ride.departure.planned
+    }
     val plannedTerminalAt = if (ride.boarded) resolved.time.plannedAt else if (vrrDisabled) null else ride.displayTarget().planned
 
     val sourceTimestamp = when {
@@ -51,6 +63,8 @@ fun TrackingState.watchSnapshot(
 
     val sourceLabel = when {
         ride.demo -> "Demo"
+        resolved.time.state == ResolvedTimeState.NO_LIVE_TIME -> "Keine Live-Zeit"
+        ride.departure.localSchedule -> "Lokaler Fahrplan"
         !ride.boarded && !resolved.time.countdownAllowed -> "Keine Live-Zeit"
         resolved.time.state == ResolvedTimeState.LIVE -> if (extrapolatedBoarded) "Geschätzt" else "VRR live"
         extrapolatedBoarded && resolved.time.stalePrediction != null -> "Geschätzt"
@@ -59,14 +73,9 @@ fun TrackingState.watchSnapshot(
         else -> "Fahrplan"
     }
 
-    val delay = if (vrrDisabled || !resolved.time.countdownAllowed && !(extrapolatedBoarded && resolved.time.stalePrediction != null)) {
-        ""
-    } else {
-        DelayEvidence.timingFor(
-            ride,
-            if (ride.boarded) ride.nextIndex(now).coerceAtMost(ride.stops.lastIndex) else ride.boardingIndex
-        )?.shortDelay.orEmpty()
-    }
+    val delay = ride.displayDelay(now, !vrrDisabled && running && !lastRefreshFailed &&
+        resolved.time.countdownAllowed && !resolved.cancellation.cancelled)?.timing?.shortDelay.orEmpty()
+    val progress = ride.forVrrSetting(!vrrDisabled).forProgressDisplay(now, running && !lastRefreshFailed)
 
     return WatchRide(
         sentAt = now,
@@ -75,7 +84,7 @@ fun TrackingState.watchSnapshot(
         fetchedAt = sourceTimestamp,
         line = ride.departure.line,
         destination = shortName(ride.displayTarget().name),
-        nextStop = ride.nextStopToTarget(now)?.name?.let(::shortName) ?: "Ziel laut Fahrtverlauf",
+        nextStop = progress.nextStopToTarget(now)?.name?.let(::shortName) ?: "Ziel laut Fahrtverlauf",
         boarded = ride.boarded,
         boardingAt = boardingAt,
         boardingIsArrival = boarding.isArrival,
@@ -92,6 +101,7 @@ fun TrackingState.watchSnapshot(
         timeState = resolved.time.state.name,
         dataAgeSeconds = resolved.time.activeDataAge?.seconds
             ?: resolved.time.stalePrediction?.age?.seconds
-            ?: -1L
+            ?: -1L,
+        positionEstimate = positionEstimate
     )
 }

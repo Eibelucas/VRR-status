@@ -34,13 +34,26 @@ object UpdateCheckPolicy {
 /** Inexact system scheduling respects Android battery restrictions; no background APK installation. */
 object UpdateScheduler {
     private const val REQUEST = 42108
+    const val MIN_DELAY_MILLIS = 60_000L
+
+    /**
+     * Initial trigger delay derived from the last recorded check, so reopening the app (or
+     * changing a setting) never resets the +24h/+7d timer and starves the periodic check.
+     * [lastCheckMillis] is wall-clock time (see `last_check` in `update_checks` prefs).
+     */
+    fun initialDelay(lastCheckMillis: Long, intervalMillis: Long, nowMillis: Long): Long =
+        if (lastCheckMillis <= 0L) MIN_DELAY_MILLIS
+        else (lastCheckMillis + intervalMillis - nowMillis).coerceAtLeast(MIN_DELAY_MILLIS)
+
     fun schedule(context: Context) {
         val alarm = context.getSystemService(AlarmManager::class.java) ?: return
         val operation = PendingIntent.getBroadcast(context, REQUEST,
             Intent(context, UpdateCheckReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         alarm.cancel(operation)
         val interval = UpdateCheckPolicy.interval(updateMode(context)) ?: return
-        alarm.setInexactRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + interval, interval, operation)
+        val last = context.getSharedPreferences("update_checks", Context.MODE_PRIVATE).getLong("last_check", 0L)
+        val delay = initialDelay(last, interval, System.currentTimeMillis())
+        alarm.setInexactRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delay, interval, operation)
     }
 }
 
@@ -51,7 +64,9 @@ private fun updateMode(context: Context): String {
 
 class UpdateCheckReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) { UpdateScheduler.schedule(context); return }
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            UpdateScheduler.schedule(context); return
+        }
         val mode = updateMode(context)
         if (UpdateCheckPolicy.interval(mode) == null) return
         val pending = goAsync()

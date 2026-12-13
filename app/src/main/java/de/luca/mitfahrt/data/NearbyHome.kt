@@ -36,4 +36,4 @@ class NearbyHomeLoader(private val fetchStops: suspend (GeoPoint) -> List<Stop>,
 }
 
 fun validHomeFix(point: GeoPoint, accuracy: Float, ageMillis: Long): Boolean =
-    point.lat in -90.0..90.0 && point.lon in -180.0..180.0 && accuracy in 0f..3000f && ageMillis in 0..90_000
+    Geo.valid(point) && accuracy > 0f && accuracy <= 3000f && ageMillis in 0..90_000

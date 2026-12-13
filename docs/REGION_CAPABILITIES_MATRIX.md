@@ -118,3 +118,21 @@
 1. **Verbund und Betreiber getrennt modellieren:** Eine Region (z. B. `de-mg`, `de-k`, `de-d`) kombiniert Verbund-Adapter (VRR / VRS), optionale Betreiber-/Infrastruktur-Adapter (z. B. KVB Anlagenstatus, DB FaSta, zulässige Fahrzeug-Feeds) und lokale GTFS-Fahrpläne.
 2. **Fehlende Fähigkeiten sauber ausblenden:** Liefert keine aktivierte Quelle der Region `SourceCapability.VEHICLE_POSITIONS` (z. B. Köln/Düsseldorf ohne freigegebenen Fahrzeug-Feed oder Mönchengladbach mit ausgeschaltetem/unverfügbarem Fahrzeug-Feed), bleibt die Live-Fahrzeugkarte verborgen (`FeatureVisibility.HIDDEN_UNSUPPORTED`), während `PREDICTIONS` und `STOPS_AND_SCHEDULE` weiterhin funktionieren.
 3. **Nutzungsrechte vor Aktivierung prüfen:** Alle oben als `OFFEN (zu prüfen)` markierten Produktivzugänge (VRR OpenService-Vereinbarung, VRS OpenService-Registrierung, etwaige NEW-/Rheinbahn-Direktfreigaben) müssen vor einer öffentlichen Freischaltung als Standard-Adapter geklärt und im Quellenprofil mit Lizenz- und Ziel-Hinweis dokumentiert werden.
+
+## 5. Abnahmeregel für die Abfahrtstafel
+
+Eine Fahrt-ID ist nur innerhalb ihrer Region und ihrer Quelle eindeutig. Gleiche
+Linien-, Fahrt- oder Haltestellen-IDs aus zwei unabhängigen Quellen sind kein
+Nachweis, dass beide dieselbe Fahrt meinen. Mitfahrt führt solche Zeilen erst
+zusammen, wenn es dafür eine überprüfte Zuordnung gibt. Bis dahin bleiben
+Abfahrten getrennt. Daten, deren Region oder Herkunft nicht zur liefernden
+Quelle passt, werden verworfen.
+
+Für Mönchengladbach heißt das: Eine NEW-Fahrzeugposition kann die Livekarte
+unterstützen, erscheint aber allein nicht als Abfahrt und wird nicht über eine
+zufällig gleiche ID an eine VRR-Abfahrt angehängt. Eine lokale Planzeit wird
+nicht zur Live-Prognose und übernimmt keinen fremden Ausfall. Das gilt genauso
+für Köln mit lokalem Fahrplan und für Düsseldorf mit VRR und lokalem Fahrplan.
+
+Die automatisierten Tests verwenden fiktive Fahrten. Sie prüfen keine
+Freigabe oder Produktionsanbindung eines Betreibers.

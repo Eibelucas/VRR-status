@@ -70,6 +70,7 @@
                 android:contentDescription="@string/mitfahrt_widget_refresh"
                 android:padding="8dp"
                 android:scaleType="fitCenter"
+                android:tint="@color/mitfahrt_widget_muted"
                 android:src="@drawable/mitfahrt_widget_ic_refresh" />
         </LinearLayout>
 
@@ -96,6 +97,7 @@
             android:layout_height="wrap_content"
                 android:gravity="center_vertical"
             android:minHeight="38dp"
+            android:baselineAligned="false"
             android:orientation="horizontal"
             android:paddingTop="3dp"
             android:paddingBottom="3dp">
@@ -124,7 +126,7 @@
                     android:paddingEnd="6dp"
                     android:paddingBottom="2dp"
                     android:textColor="@color/mitfahrt_widget_on_accent"
-                    android:text="017"
+                    android:text="@string/preview_line_name"
                     android:textSize="13sp" />
             </FrameLayout>
 
@@ -141,7 +143,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:textColor="@color/mitfahrt_widget_text"
-                    android:text="Hauptbahnhof"
+                    android:text="@string/preview_dest_name"
                     android:textSize="14sp" />
 
                 <TextView
@@ -166,7 +168,7 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
-                    android:text="4 min"
+                    android:text="@string/preview_clock"
                     android:textColor="@color/mitfahrt_widget_accent"
                     android:textSize="15sp" />
 
@@ -174,7 +176,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
-                    android:text="live"
+                    android:text="@string/preview_prediction"
                     android:textColor="@color/mitfahrt_widget_accent"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -185,6 +187,7 @@
             android:layout_height="wrap_content"
                 android:gravity="center_vertical"
             android:minHeight="38dp"
+            android:baselineAligned="false"
             android:orientation="horizontal"
             android:paddingTop="3dp"
             android:paddingBottom="3dp">
@@ -213,7 +216,7 @@
                     android:paddingEnd="6dp"
                     android:paddingBottom="2dp"
                     android:textColor="@color/mitfahrt_widget_on_accent"
-                    android:text="023"
+                    android:text="@string/preview_line_name"
                     android:textSize="13sp" />
             </FrameLayout>
 
@@ -230,7 +233,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:textColor="@color/mitfahrt_widget_text"
-                    android:text="Rheydt Hbf"
+                    android:text="@string/mitfahrt_widget_preview_title"
                     android:textSize="14sp" />
 
                 <TextView
@@ -255,7 +258,7 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
-                    android:text="14:32"
+                    android:text="@string/preview_clock"
                     android:textColor="@color/mitfahrt_widget_text"
                     android:textSize="15sp" />
 
@@ -263,7 +266,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
-                    android:text="Plan"
+                    android:text="@string/preview_plan"
                     android:textColor="@color/mitfahrt_widget_muted"
                     android:textSize="11sp" />
             </LinearLayout>

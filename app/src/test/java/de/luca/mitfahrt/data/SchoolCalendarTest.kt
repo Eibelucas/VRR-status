@@ -100,10 +100,12 @@ class SchoolCalendarTest {
 
     @Test fun `free periods group consecutive days`() {
         val periods = SchoolCalendar.freePeriods(d("2026-12-20"), 25, on)
+        // Contiguous free days merge across internal public holidays (25./26.12., 01.01.)
+        // instead of splitting the Weihnachtsferien into separate "Feiertag" periods.
         assertEquals("Weihnachtsferien", periods.first().label)
         assertEquals(d("2026-12-23"), periods.first().start)
-        assertEquals(d("2026-12-24"), periods.first().end)
-        assertTrue(periods.any { it.label == "Feiertag: 1. Weihnachtstag" })
+        assertEquals(d("2027-01-06"), periods.first().end)
+        assertFalse(periods.any { it.label.startsWith("Feiertag") && it.start < d("2027-01-06") })
         assertEquals(d("2027-01-06"), periods.last().end)
         val bridge = SchoolCalendar.withFreeDay(SchoolCalendar.withFreeDay(on, d("2026-11-13"), "Brückentag")!!, d("2026-11-16"), "Brückentag")!!
         val grouped = SchoolCalendar.freePeriods(d("2026-11-12"), 6, bridge)

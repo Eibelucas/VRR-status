@@ -35,54 +35,63 @@ data class MobilityGuaranteeInfo(
 
 object MobilityGuarantee {
     /**
-     * Checks the first transit leg's official VRR data (never relies on user-only observations or stale guesses).
-     * Returns null if delay is below 20 minutes and no operator cancellation was reported.
+     * Checks each transit leg's own official VRR data (never user-only observations or stale
+     * guesses) and reports the leg that actually qualifies, so a cancellation of leg 2 is
+     * never blamed on leg 1. Returns null when no leg reaches 20 minutes or is cancelled.
+     * Departure delay is always departure-to-departure (boarding stop).
      */
     fun check(report: JourneyReport): MobilityGuaranteeInfo? {
-        val firstLeg = report.transit.firstOrNull() ?: return null
-        val origin = firstLeg.origin ?: return null
-        val cancelled = firstLeg.cancelled || origin.cancelled ||
-            report.events.any { it.type == ReportEventType.CANCELLED && it.source == ReportSource.OPERATOR }
-        val planned = origin.plannedDeparture ?: origin.plannedArrival
-        val forecast = origin.forecastDeparture ?: origin.forecastArrival
-        val delayMin = if (planned != null && forecast != null) {
-            ((forecast.epochSecond - planned.epochSecond) / 60).toInt()
-        } else null
+        // Evaluate every transit leg in order; report the first actually affected one.
+        for (leg in report.transit) {
+            val origin = leg.origin ?: continue
+            val cancelled = leg.cancelled || origin.cancelled ||
+                report.events.any {
+                    it.type == ReportEventType.CANCELLED && it.source == ReportSource.OPERATOR &&
+                        it.legKey == leg.key
+                }
+            val (planned, forecast) = origin.pairedTimes(preferDeparture = true)
+            val delayMin = if (planned != null && forecast != null) {
+                ((forecast.epochSecond - planned.epochSecond) / 60).toInt()
+            } else null
 
-        if (!cancelled && (delayMin == null || delayMin < MobilityGuaranteeInfo.THRESHOLD_MINUTES)) {
-            return null
-        }
+            if (!cancelled && (delayMin == null || delayMin < MobilityGuaranteeInfo.THRESHOLD_MINUTES)) continue
 
-        val plannedStr = JourneyReport.clock(planned) ?: "unbekannt"
-        val statusStr = when {
-            cancelled -> "Ausfall (laut VRR)"
-            forecast != null && delayMin != null -> "${JourneyReport.clock(forecast)} (+$delayMin Min laut VRR)"
-            else -> "Verspätung >= 20 Min (laut VRR)"
+            val plannedStr = JourneyReport.clock(planned) ?: "unbekannt"
+            val statusStr = when {
+                cancelled -> "Ausfall (laut VRR)"
+                forecast != null && delayMin != null -> "${JourneyReport.clock(forecast)} (+$delayMin Min laut VRR)"
+                else -> "Verspätung >= 20 Min (laut VRR)"
+            }
+            val capturedInstant: Instant = origin.forecastFetchedAt ?: report.updatedAt
+            val capturedClock = JourneyReport.clock(capturedInstant)
+            val capturedStr = "${JourneyReport.day(capturedInstant)}" +
+                if (capturedClock != null) ", $capturedClock" else ""
+            val stopShort = shortName(origin.name)
+            val block = buildString {
+                appendLine("Mobilitätsgarantie NRW – Datenzusammenfassung (Mitfahrt)")
+                appendLine("Datum: ${JourneyReport.day(report.serviceDay)}")
+                appendLine("Linie: ${leg.line}" + if (leg.direction.isNotBlank()) " Richtung ${shortName(leg.direction)}" else "")
+                appendLine("Einstieg: $stopShort")
+                if (planned != null) appendLine("Planmäßige Abfahrt: $plannedStr Uhr")
+                else appendLine("Planmäßige Abfahrt: $plannedStr")
+                appendLine("VRR-Meldung: $statusStr")
+                if (leg.key.isNotBlank()) appendLine("Fahrtkennung: ${leg.key}")
+                if (capturedClock != null) appendLine("Abrufzeitpunkt: $capturedStr Uhr")
+                else appendLine("Abrufzeitpunkt: $capturedStr")
+                append("Hinweis: Automatisierte Zusammenfassung aus VRR-Live-Daten. Anspruch bitte anhand der offiziellen Bedingungen prüfen (${MobilityGuaranteeInfo.OFFICIAL_URL}).")
+            }
+            return MobilityGuaranteeInfo(
+                line = leg.line,
+                stopName = stopShort,
+                plannedTime = plannedStr,
+                forecastOrStatus = statusStr,
+                delayMinutes = delayMin,
+                cancelled = cancelled,
+                capturedAt = capturedStr,
+                tripCode = leg.key,
+                summaryBlock = block
+            )
         }
-        val capturedInstant: Instant = origin.forecastFetchedAt ?: report.updatedAt
-        val capturedStr = "${JourneyReport.day(report.serviceDay)}, ${JourneyReport.clock(capturedInstant) ?: ""}".trimEnd(',', ' ')
-        val stopShort = shortName(origin.name)
-        val block = buildString {
-            appendLine("Mobilitätsgarantie NRW – Datenzusammenfassung (Mitfahrt)")
-            appendLine("Datum: ${JourneyReport.day(report.serviceDay)}")
-            appendLine("Linie: ${firstLeg.line}" + if (firstLeg.direction.isNotBlank()) " Richtung ${shortName(firstLeg.direction)}" else "")
-            appendLine("Einstieg: $stopShort")
-            appendLine("Planmäßige Abfahrt: $plannedStr Uhr")
-            appendLine("VRR-Meldung: $statusStr")
-            if (firstLeg.key.isNotBlank()) appendLine("Fahrtkennung: ${firstLeg.key}")
-            appendLine("Abrufzeitpunkt: $capturedStr Uhr")
-            append("Hinweis: Automatisierte Zusammenfassung aus VRR-Live-Daten. Anspruch bitte anhand der offiziellen Bedingungen prüfen (${MobilityGuaranteeInfo.OFFICIAL_URL}).")
-        }
-        return MobilityGuaranteeInfo(
-            line = firstLeg.line,
-            stopName = stopShort,
-            plannedTime = plannedStr,
-            forecastOrStatus = statusStr,
-            delayMinutes = delayMin,
-            cancelled = cancelled,
-            capturedAt = capturedStr,
-            tripCode = firstLeg.key,
-            summaryBlock = block
-        )
+        return null
     }
 }

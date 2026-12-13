@@ -50,7 +50,36 @@ enum class CompanionPhase {
 
 data class CompanionTransfer(val slackSeconds: Long, val risk: TransferRisk, val outgoingCancelled: Boolean)
 
+internal data class NextLegStatus(
+    val line: String, val platform: String, val planned: Instant?, val forecast: Instant?, val cancelled: Boolean
+)
+
 object JourneyCompanions {
+    /** Only the requested departure at the boarding station can supply live transfer data. */
+    internal fun freshConnection(companion: JourneyCompanion, outgoing: Ride?, now: Instant): Ride? {
+        val expected = companion.nextLeg?.asDeparture(companion.journey.fetchedAt) ?: return null
+        return outgoing?.takeIf {
+            !it.demo && it.departure.key == expected.key &&
+                stopKey(it.departure.stopId) == stopKey(expected.stopId) &&
+                it.stops.getOrNull(it.boardingIndex)?.let { stop -> stopKey(stop.id) == stopKey(expected.stopId) } == true &&
+                now.epochSecond - it.fetchedAt.epochSecond in -30..120
+        }
+    }
+
+    internal fun nextStatus(companion: JourneyCompanion, outgoing: Ride?, now: Instant, vrrEnabled: Boolean): NextLegStatus? {
+        if (!vrrEnabled) return null
+        val leg = companion.nextLeg ?: return null
+        val current = freshConnection(companion, outgoing, now)
+        val boarding = current?.let { it.stops[it.boardingIndex] }
+        val cancelled = if (current != null) current.departure.cancelled || boarding?.cancelled == true
+            else (leg.cancelled || leg.origin.cancelled) && now.epochSecond - companion.journey.fetchedAt.epochSecond in -30..120
+        // A trip lookup may retain an old departure monitor estimate. Only use the
+        // departure at this stop, never an arrival or the effective scheduled time.
+        return NextLegStatus(leg.line.ifBlank { leg.lineName },
+            current?.departure?.platform?.takeIf { it.isNotBlank() } ?: leg.origin.platform,
+            leg.origin.plannedDeparture, boarding?.estimatedDeparture?.takeUnless { cancelled }, cancelled)
+    }
+
     /** Starts with the first vehicle leg; null if no leg can be tracked with a VRR trip identity. */
     fun start(journey: TripJourney, now: Instant): JourneyCompanion? {
         val first = journey.legs.indices.firstOrNull { journey.legs[it].kind == LegKind.TRANSIT } ?: return null
@@ -92,17 +121,15 @@ object JourneyCompanions {
      * exit of the tracked ride and the expected departure of the next leg. Otherwise null.
      */
     fun transfer(companion: JourneyCompanion, incoming: Ride?, outgoing: Ride?, now: Instant): CompanionTransfer? {
-        val next = companion.nextLeg ?: return null
-        val nextRide = outgoing?.takeIf { it.departure.key == next.asDeparture(companion.journey.fetchedAt)?.key &&
-            now.epochSecond - it.fetchedAt.epochSecond in -30..180 } ?: return null
-        if (nextRide.departure.cancelled) return CompanionTransfer(Long.MIN_VALUE, TransferRisk.MISSED, true)
-        val ride = incoming?.takeIf { it.departure.key == companion.trackedKey } ?: return null
-        val exit = ride.exitTargetStop() ?: return null
+        val nextRide = freshConnection(companion, outgoing, now) ?: return null
+        val boarding = nextRide.stops[nextRide.boardingIndex]
+        if (nextRide.departure.cancelled || boarding.cancelled)
+            return CompanionTransfer(Long.MIN_VALUE, TransferRisk.MISSED, true)
+        val ride = incoming?.takeIf { it.departure.key == companion.trackedKey && !it.demo &&
+            !it.departure.cancelled && now.epochSecond - it.fetchedAt.epochSecond in -30..120 } ?: return null
+        val exit = ride.exitTargetStop()?.takeUnless { it.cancelled } ?: return null
         val arrival = exit.estimatedArrival ?: exit.estimatedDeparture ?: return null
-        if (now.epochSecond - ride.fetchedAt.epochSecond !in -30..180) return null
-        val boarding = nextRide.stops.getOrNull(nextRide.boardingIndex)
-        val departure = boarding?.estimatedDeparture ?: return null
-        if (boarding.cancelled) return CompanionTransfer(Long.MIN_VALUE, TransferRisk.MISSED, true)
+        val departure = boarding.estimatedDeparture ?: return null
         val slack = departure.epochSecond - arrival.epochSecond - companion.transferWalkSeconds
         return CompanionTransfer(slack, when {
             slack < 0 -> TransferRisk.MISSED
@@ -122,7 +149,7 @@ object JourneyCompanions {
             mode = TripTimeMode.NOW, at = null, options = options)
     }
 
-    /** Short line for notifications and the exit hint, e.g. "Umstieg: RE8 um 08:20, Gleis 2". */
+    /** Short line for notifications and the exit hint. */
     fun transferHint(companion: JourneyCompanion): String? {
         val next = companion.nextLeg ?: return null
         val time = next.origin.plannedDeparture?.let(::clockTime) ?: return null

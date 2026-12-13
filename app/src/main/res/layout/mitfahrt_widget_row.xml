@@ -6,6 +6,7 @@
     android:background="@drawable/mitfahrt_widget_button"
     android:gravity="center_vertical"
     android:minHeight="48dp"
+    android:baselineAligned="false"
     android:orientation="horizontal"
     android:paddingTop="3dp"
     android:paddingBottom="3dp">

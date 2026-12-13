@@ -3,11 +3,15 @@ package de.luca.mitfahrt.data
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.util.Locale
+import de.luca.mitfahrt.shared.transit.PickupMode
 
 internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
 internal fun JSONObject.str(key: String): String = optString(key).takeUnless { it == "null" }.orEmpty()
-internal fun JSONObject.instant(key: String): Instant? = str(key).takeIf { it.isNotBlank() }?.let {
-    runCatching { Instant.parse(it) }.getOrNull()
+internal fun JSONObject.instant(key: String): Instant? = str(key).takeIf { it.isNotBlank() }?.let { text ->
+    runCatching { Instant.parse(text) }.getOrNull()
+        ?: runCatching { OffsetDateTime.parse(text).toInstant() }.getOrNull()
 }
 internal fun canonicalStopId(value: String): String? = stopKey(value.trim()).takeIf { id ->
     id.startsWith("de:") && id.split(':').let { parts -> parts.size == 3 && parts.all { it.isNotBlank() && it.none(Char::isWhitespace) } }
@@ -77,13 +81,22 @@ object EfaParser {
      * Departure board. [newOnly] keeps the NEW focus of stop boards and suggestions; tracking a
      * leg of a planned journey (train, other operator) reads the same board without that filter.
      */
-    fun departures(root: JSONObject, observedAt: Instant = Instant.now(), newOnly: Boolean = true): List<Departure> = root.optJSONArray("stopEvents")?.objects().orEmpty()
+    fun departures(root: JSONObject, observedAt: Instant = Instant.now(), newOnly: Boolean = true): List<Departure> {
+        val events = root.optJSONArray("stopEvents")?.objects().orEmpty()
+        // Distinct platforms actually shown on this board drives the multi-platform label (> 2).
+        val boardPlatforms = events.mapNotNull { event ->
+            event.optJSONObject("location")?.optJSONObject("properties")
+                ?.str("platformName")?.takeIf(String::isNotBlank)
+        }.toSet()
+        return events
         .mapNotNull { event ->
             val transport = event.optJSONObject("transportation") ?: return@mapNotNull null
             val operator = transport.optJSONObject("operator")
-            val isNew = operator?.str("code")?.uppercase() == "NEW" || transport.str("id").startsWith("new:")
+            val isNew = operator?.str("code")?.uppercase(Locale.ROOT) == "NEW" || transport.str("id").startsWith("new:")
             // Do not suggest trains or a different operator just because it serves the same stop.
             if (newOnly && !isNew) return@mapNotNull null
+            // Disembark-only / no-pickup events are not boardable departures (ride() keeps all stops).
+            if (isNoPickup(event)) return@mapNotNull null
             val planned = event.instant("departureTimePlanned") ?: return@mapNotNull null
             val location = event.optJSONObject("location") ?: return@mapNotNull null
             val tripCode = transport.optJSONObject("properties")?.str("tripCode").orEmpty()
@@ -91,12 +104,57 @@ object EfaParser {
             val infos = event.optJSONArray("infos")?.objects().orEmpty().flatMap { info ->
                 info.optJSONArray("infoLinks")?.objects().orEmpty().map { it.str("subtitle").ifBlank { it.str("content") } }
             }.filter { it.isNotBlank() }
+            val booking = isBookingRequired(transport, infos)
             Departure(transport.str("id"), transport.str("number").ifBlank { transport.str("disassembledName") },
                 transport.optJSONObject("destination")?.str("name").orEmpty(), location.str("id"),
                 location.str("name"), tripCode, planned, event.instant("departureTimeEstimated"),
                 location.optJSONObject("properties")?.str("platformName").orEmpty(),
-                isCancelled(event), infos, observedAt, if (isNew) "" else operator?.str("code").orEmpty().ifBlank { "?" })
+                isCancelled(event), infos, observedAt, if (isNew) "" else operator?.str("code").orEmpty().ifBlank { "?" },
+                bookingRequired = booking,
+                pickupMode = if (booking) PickupMode.ON_DEMAND else PickupMode.REGULAR,
+                platformCount = boardPlatforms.size)
         }.distinctBy { it.key }.sortedBy { it.effective }
+    }
+
+    /** Explicit EFA no-boarding signals; absent fields always mean regular boarding. */
+    internal fun isNoPickup(event: JSONObject): Boolean {
+        val scopes = listOfNotNull(
+            event, event.optJSONObject("properties"), event.optJSONObject("location"),
+            event.optJSONObject("location")?.optJSONObject("properties"),
+            event.optJSONObject("transportation"), event.optJSONObject("transportation")?.optJSONObject("properties")
+        )
+        for (scope in scopes) {
+            for (key in listOf("noPickup", "isNoPickup", "noBoarding", "disembarkOnly", "alightingOnly", "pickupForbidden")) {
+                if (scope.optBoolean(key, false)) return true
+            }
+            for (key in listOf("pickupType", "pickupMode", "boardingType", "pickup_type")) {
+                val value = scope.str(key).trim().uppercase(Locale.ROOT)
+                if (value == "1" || value in NO_PICKUP_VALUES) return true
+            }
+        }
+        val statuses = event.optJSONArray("realtimeStatus")?.let { array ->
+            (0 until array.length()).map { array.optString(it).uppercase(Locale.ROOT) }
+        }.orEmpty()
+        return statuses.any { it in NO_PICKUP_VALUES }
+    }
+
+    private val NO_PICKUP_VALUES = setOf("NO_PICKUP", "NO_BOARDING", "DISEMBARK_ONLY", "ALIGHTING_ONLY", "NOT_BOARDABLE")
+
+    /** Rufbus/AST detection: EFA product class 10 or explicit demand-responsive wording in the feed text. */
+    internal fun isBookingRequired(transport: JSONObject, infos: List<String> = emptyList()): Boolean {
+        val productClass = transport.optJSONObject("product")?.optInt("class", -1) ?: -1
+        if (productClass == 10) return true
+        val haystacks = listOfNotNull(
+            transport.str("name"), transport.str("description"), transport.str("disassembledName"),
+            transport.optJSONObject("destination")?.str("name"),
+            transport.optJSONObject("operator")?.str("name")
+        ) + infos
+        return haystacks.any { text -> DEMAND_RE.containsMatchIn(text) }
+    }
+
+    private val DEMAND_RE = Regex(
+        """(?i)(rufbus|taxibus|anruf|anmeldung|\bAST\b)"""
+    )
 
     fun ride(root: JSONObject, departure: Departure, now: Instant = Instant.now()): Ride {
         val leg = root.optJSONObject("leg") ?: error("Der VRR liefert keinen Fahrtverlauf. Bitte eine andere Fahrt wählen.")
@@ -125,6 +183,6 @@ object EfaParser {
 
     private fun isCancelled(obj: JSONObject): Boolean = obj.optBoolean("isCancelled", false) ||
         obj.optJSONArray("realtimeStatus")?.let { array -> (0 until array.length()).any {
-            array.optString(it).uppercase() in setOf("CANCELLED", "CANCELED", "DELETED", "NOT_SERVICED")
+            array.optString(it).uppercase(Locale.ROOT) in setOf("CANCELLED", "CANCELED", "DELETED", "NOT_SERVICED")
         } } == true
 }

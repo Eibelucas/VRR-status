@@ -93,7 +93,7 @@ fun JourneyDetailsScreen(journey: TripJourney, results: TripResultsState, now: I
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = name, onValueChange = { routeName = it.take(40) }, singleLine = true,
-                        label = { Text("Name, z. B. Schule") }, modifier = Modifier.fillMaxWidth())
+                        label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
                     Text("Gespeichert wird die direkte NEW-Fahrt zwischen den beiden Haltestellen. Zeiten und Tage stellst du danach unter Routen ein.",
                         color = Soft, fontSize = 12.sp, lineHeight = 17.sp)
                 }
