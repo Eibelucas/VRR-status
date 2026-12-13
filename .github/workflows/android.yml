@@ -26,6 +26,8 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      publication: ${{ steps.publication.outputs.publication }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -40,6 +42,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Android SDK
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Test release and timetable scripts
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Check an existing tag release before signing
+        id: publication
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_published_release.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --github-output "$GITHUB_OUTPUT"
       - name: Tests, lint and build
         run: ./gradlew --no-daemon :shared:test :app:testDebugUnitTest :wear:testDebugUnitTest :app:lintDebug :wear:lintDebug :watchface:lintDebug :app:assembleDebug :wear:assembleDebug :watchface:assembleDebug
       - uses: actions/upload-artifact@v4
@@ -97,8 +107,54 @@ jobs:
           path: app/build/reports/device/
           retention-days: 14
 
+  published-upgrade-api35:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '13114758'
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Verify the published package set using read-only access
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sdkmanager 'build-tools;36.0.0'
+          python3 scripts/check_published_release.py Eibelucas/VRR-status v26.12.1 --github-output "$RUNNER_TEMP/verified.txt"
+          grep -qx 'publication=verified' "$RUNNER_TEMP/verified.txt"
+      - name: Test release fixture and device guards
+        run: python3 -m unittest discover -s app/src/test/python -p test_release_upgrade.py
+      - name: Enable emulator acceleration
+        run: sudo chmod a+rw /dev/kvm
+      - name: Upgrade published 26.12.0 to 26.12.1 on a fresh Android 15 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          emulator-port: 5554
+          emulator-options: -no-window -no-audio -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none
+          disable-animations: true
+          script: python3 app/src/test/python/release_upgrade.py --serial emulator-5554
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-upgrade-api35
+          path: app/build/reports/release-upgrade/
+          retention-days: 14
+
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.verify.outputs.publication == 'missing'
     needs: [verify, pdf-device-test]
     runs-on: ubuntu-latest
     permissions:
