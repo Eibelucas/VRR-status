@@ -15,7 +15,7 @@ import android.os.Bundle
 import de.luca.mitfahrt.MainActivity
 import de.luca.mitfahrt.R
 import de.luca.mitfahrt.data.*
-import de.luca.mitfahrt.reports.DelayEvidence
+import de.luca.mitfahrt.reports.displayDelay
 import de.luca.mitfahrt.widgets.MapWidgetMode
 import de.luca.mitfahrt.widgets.OsmCachedTileReader
 import de.luca.mitfahrt.widgets.RouteSketch
@@ -179,11 +179,8 @@ class RideNotifications(private val context: Context) {
                 stopPoint = ride.stops.getOrNull(ride.boardingIndex)?.point
             )?.takeIf { it.state != ReachabilityState.DEPARTED }
         } else null
-        val delay = if (cancelled || !state.running || state.lastRefreshFailed || ride.isStale(now)) null else
-            (DelayEvidence.timingFor(ride, if (waiting) ride.boardingIndex else ride.nextIndex(now).coerceAtMost(ride.stops.lastIndex))
-                ?: DelayEvidence.timingFor(ride, ride.boardingIndex))?.takeIf {
-                it.observedAt?.let { at -> now.epochSecond - at.epochSecond in -30..120 } == true
-            }?.let(res::delayText)
+        val delay = ride.displayDelay(now, !cancelled && state.running && !state.lastRefreshFailed && settings.vrrEnabled())
+            ?.let(res::delayText)
         val stale = ride.isStale(now) || state.lastRefreshFailed || !state.running
         val timeSource = when {
             cancelled -> res.getString(R.string.status_cancelled)

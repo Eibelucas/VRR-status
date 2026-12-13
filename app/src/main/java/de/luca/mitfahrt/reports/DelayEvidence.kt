@@ -23,6 +23,26 @@ data class ReportedTiming(val planned: Instant, val estimated: Instant,
     }
 }
 
+/** Pair the live delay with the same event as the countdown. Archived evidence stays unchanged. */
+internal data class DisplayDelay(val timing: ReportedTiming, val atBoarding: Boolean)
+
+internal fun Ride.displayDelay(now: Instant, liveAllowed: Boolean): DisplayDelay? {
+    if (!liveAllowed || demo || departure.localSchedule || departure.cancelled || isStale(now)) return null
+    val start = stops.getOrNull(boardingIndex) ?: return null
+    val current = forProgressDisplay(now, true)
+    val index = if (boarded) current.nextIndex(now) else boardingIndex
+    val stop = stops.getOrNull(index) ?: return null
+    if (stop.cancelled) return null
+    if (index != boardingIndex) {
+        DelayEvidence.timingFor(current, index)?.let { return DisplayDelay(it, false) }
+    }
+    if (start.cancelled) return null
+    val event = current.liveBoardingTime(now) ?: return null
+    val plan = if (event.isArrival) start.arrival ?: return null else start.departure ?: departure.planned
+    return DisplayDelay(ReportedTiming(plan, event.at, event.observedAt,
+        if (event.isArrival) "Ankunft" else "Abfahrt", start.estimated == null), true)
+}
+
 /** Frozen provider estimates. Never substitute an app-extrapolated delay as provider evidence. */
 data class DelayEvidence(
     val id: String, val createdAt: Instant, val observedAt: Instant?,

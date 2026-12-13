@@ -1,7 +1,7 @@
 package de.luca.mitfahrt.watch
 
 import de.luca.mitfahrt.data.*
-import de.luca.mitfahrt.reports.DelayEvidence
+import de.luca.mitfahrt.reports.displayDelay
 import de.luca.mitfahrt.shared.WatchPositionEstimate
 import de.luca.mitfahrt.shared.WatchRide
 import de.luca.mitfahrt.shared.transit.ResolvedTimeState
@@ -73,14 +73,9 @@ fun TrackingState.watchSnapshot(
         else -> "Fahrplan"
     }
 
-    val delay = if (vrrDisabled || !resolved.time.countdownAllowed && !(extrapolatedBoarded && resolved.time.stalePrediction != null)) {
-        ""
-    } else {
-        DelayEvidence.timingFor(
-            ride,
-            if (ride.boarded) ride.nextIndex(now).coerceAtMost(ride.stops.lastIndex) else ride.boardingIndex
-        )?.shortDelay.orEmpty()
-    }
+    val delay = ride.displayDelay(now, !vrrDisabled && running && !lastRefreshFailed &&
+        resolved.time.countdownAllowed && !resolved.cancellation.cancelled)?.timing?.shortDelay.orEmpty()
+    val progress = ride.forVrrSetting(!vrrDisabled).forProgressDisplay(now, running && !lastRefreshFailed)
 
     return WatchRide(
         sentAt = now,
@@ -89,7 +84,7 @@ fun TrackingState.watchSnapshot(
         fetchedAt = sourceTimestamp,
         line = ride.departure.line,
         destination = shortName(ride.displayTarget().name),
-        nextStop = ride.nextStopToTarget(now)?.name?.let(::shortName) ?: "Ziel laut Fahrtverlauf",
+        nextStop = progress.nextStopToTarget(now)?.name?.let(::shortName) ?: "Ziel laut Fahrtverlauf",
         boarded = ride.boarded,
         boardingAt = boardingAt,
         boardingIsArrival = boarding.isArrival,

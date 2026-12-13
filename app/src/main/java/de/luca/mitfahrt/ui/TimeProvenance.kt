@@ -201,7 +201,7 @@ private fun ProvenanceBody(provenance: TimeProvenance, now: Instant, modifier: M
         ProvenanceRow(stringResource(R.string.time_displayed), clockTime(provenance.displayed))
         val basis = when {
             provenance.cancelled -> stringResource(R.string.status_cancelled)
-            provenance.estimated -> stringResource(R.string.time_position)
+            provenance.estimated -> provenance.basis
             provenance.stale -> stringResource(R.string.time_old)
             provenance.isLive(now) -> stringResource(R.string.time_live)
             provenance.basis == "Fahrplan" -> stringResource(R.string.nav_schedule)

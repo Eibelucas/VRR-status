@@ -526,4 +526,13 @@
     <string name="appearance_motion">Weniger Animationen</string>
     <string name="appearance_motion_info">Reduziert Übergänge und zeigt ein ruhiges Ladesymbol</string>
     <string name="appearance_delay">Steig · Verspätung</string>
+    <string name="ride_at_next">%1$s am nächsten Halt</string>
+    <string name="ride_unit">Min</string>
+    <string name="ride_from_gps">Aus dem Handy-Standort berechnet</string>
+    <string name="ride_position_note">Eigene Schätzung aus der Busposition</string>
+    <string name="ride_gps_note">Eigene Schätzung per GPS</string>
+    <string name="ride_from_delay">Aus der Verspätung am Einstieg berechnet</string>
+    <string name="ride_assumed">Ankunft anhand der letzten Verspätung geschätzt · Stand %1$s</string>
+    <string name="ride_phone_gps">GPS des Handys</string>
+    <string name="ride_bus_sensor">Busposition</string>
 </resources>

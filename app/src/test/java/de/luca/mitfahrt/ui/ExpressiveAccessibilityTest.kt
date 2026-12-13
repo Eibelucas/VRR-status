@@ -452,4 +452,40 @@ class ExpressiveAccessibilityTest {
             assertTrue(store.current().bool("reduce_motion"))
         } finally { store.close() }
     }
+
+    @Config(qualifiers = "de-w320dp-h760dp-xhdpi")
+    @Test fun activeRideExplainsExpiredPredictionsAndPhoneEstimatesInEnglish() {
+        val store = AppSettingsStore(compose.activity)
+        store.set("font_scale", "150")
+        store.set("app_language", "en")
+        store.set("reduce_motion", "true")
+        store.close()
+        val departure = Departure("route", "F10", "Nordplatz", "a", "Westplatz", "trip", now.plusSeconds(120),
+            now.plusSeconds(240), "", observedAt = now)
+        val ride = Ride(departure, listOf(RideStop("a", "Westplatz", null, null, departure.planned),
+            RideStop("b", "Nordplatz", null, now.plusSeconds(600), null)), 0, now, boarded = false)
+        val elapsed = androidx.compose.runtime.mutableLongStateOf(120L)
+        val gps = androidx.compose.runtime.mutableStateOf(false)
+        compose.setContent {
+            MitfahrtTheme {
+                Column(Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    val at = now.plusSeconds(elapsed.longValue)
+                    RideHero(ride.copy(boarded = gps.value), at, liveAllowed = true,
+                        estimate = if (gps.value) TravelEstimate(300, null, "gps", at.minusSeconds(8)) else null)
+                }
+            }
+        }
+        compose.onNodeWithText("2 min").assertIsDisplayed()
+        compose.onNodeWithText("+2 min at boarding").assertIsDisplayed()
+        compose.runOnIdle { elapsed.longValue = 121 }
+        compose.onNodeWithText("+2 min at boarding").assertDoesNotExist()
+        compose.onNodeWithText("Schedule").performClick()
+        compose.onNodeWithText("Outdated forecast", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Close").performClick()
+        compose.runOnIdle { gps.value = true }
+        compose.onNodeWithText("Estimated").performClick()
+        compose.onNodeWithText("Estimated from phone GPS", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Phone GPS", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Close").performClick()
+    }
 }

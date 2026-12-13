@@ -93,6 +93,21 @@ data class Ride(
     }
 }
 
+/**
+ * Only the display copy loses outdated predictions. Keep the original timestamps on
+ * the stored ride for reports and for explaining the fallback in the time dialog.
+ */
+internal fun Ride.forProgressDisplay(now: Instant, liveAllowed: Boolean): Ride {
+    if (demo) return this
+    val current = liveAllowed && !departure.localSchedule && !departure.cancelled &&
+        now.epochSecond - fetchedAt.epochSecond in -30..120
+    val monitor = if (current) departure.liveEstimate(now) else null
+    val timeline = if (current || stops.none { it.estimated != null }) stops else
+        stops.map { it.copy(estimatedArrival = null, estimatedDeparture = null) }
+    if (monitor == departure.estimated && timeline === stops) return this
+    return copy(departure = departure.copy(estimated = monitor), stops = timeline)
+}
+
 /** Marks the ride as boarded once; a later call keeps the first time and origin. */
 fun Ride.board(by: String, now: Instant): Ride =
     if (boarded) this else copy(boarded = true, boardedAt = now, boardedBy = by)

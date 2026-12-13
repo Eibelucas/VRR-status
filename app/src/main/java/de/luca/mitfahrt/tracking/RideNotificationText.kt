@@ -3,7 +3,7 @@ package de.luca.mitfahrt.tracking
 import android.content.res.Resources
 import de.luca.mitfahrt.R
 import de.luca.mitfahrt.data.*
-import de.luca.mitfahrt.reports.ReportedTiming
+import de.luca.mitfahrt.reports.DisplayDelay
 import java.time.Instant
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -41,7 +41,8 @@ internal fun Resources.leaveText(guidance: LeaveGuidance, compact: Boolean = fal
     }
 }
 
-internal fun Resources.delayText(timing: ReportedTiming): String {
+internal fun Resources.delayText(delay: DisplayDelay): String {
+    val timing = delay.timing
     val label = when {
         timing.delaySeconds in 1..59 -> getString(R.string.ride_late_small)
         timing.delaySeconds > 0 -> getString(R.string.status_delayed_minutes, timing.delayMinutes)
@@ -49,7 +50,7 @@ internal fun Resources.delayText(timing: ReportedTiming): String {
         timing.delaySeconds < 0 -> getString(R.string.ride_early, getString(R.string.departure_minutes, abs(timing.delayMinutes)))
         else -> getString(R.string.ride_on_time)
     }
-    return if (timing.fromMonitor) getString(R.string.ride_at_boarding, label) else label
+    return getString(if (delay.atBoarding) R.string.ride_at_boarding else R.string.ride_at_next, label)
 }
 
 /** Pair each prediction with the timetable event it describes, even during long station stops. */

@@ -525,4 +525,13 @@
     <string name="appearance_motion">Reduce motion</string>
     <string name="appearance_motion_info">Reduce transitions and use a static loading icon</string>
     <string name="appearance_delay">Platform · delay</string>
+    <string name="ride_at_next">%1$s at the next stop</string>
+    <string name="ride_unit">min</string>
+    <string name="ride_from_gps">Estimated from phone GPS</string>
+    <string name="ride_position_note">App estimate from the vehicle position</string>
+    <string name="ride_gps_note">App estimate from phone GPS</string>
+    <string name="ride_from_delay">Estimated from the boarding delay</string>
+    <string name="ride_assumed">Arrival estimated from the last delay · Updated %1$s</string>
+    <string name="ride_phone_gps">Phone GPS</string>
+    <string name="ride_bus_sensor">Vehicle position</string>
 </resources>
