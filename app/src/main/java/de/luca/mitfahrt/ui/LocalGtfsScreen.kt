@@ -29,8 +29,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalResources
+import de.luca.mitfahrt.data.gtfs.GtfsImportMessage
+import de.luca.mitfahrt.data.gtfs.GtfsIssue
+import de.luca.mitfahrt.data.gtfs.localizedName
 import androidx.compose.ui.res.pluralStringResource
 import de.luca.mitfahrt.R
 import de.luca.mitfahrt.data.gtfs.GtfsImportPreview
@@ -121,8 +127,9 @@ internal fun LocalGtfsScreen(vm: RideViewModel) {
             AppLinearProgressIndicator(Modifier.fillMaxWidth())
         }
 
-        message?.let { text ->
-            Text(text, fontSize = 14.sp, lineHeight = 20.sp)
+        message?.let {
+            Text(it.uiText(now), fontSize = 14.sp, lineHeight = 20.sp,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
 
         preview?.let { candidate ->
@@ -291,10 +298,31 @@ internal fun RegionProfile.uiName(): String = when (id) {
 }
 
 @Composable
-internal fun GtfsFeedMetadata.uiName(): String {
-    val label = publisherName.ifBlank { agencyName }.trim()
-    return if (label.isEmpty()) stringResource(R.string.search_gtfs_plain)
-        else stringResource(R.string.search_gtfs_name, label)
+internal fun GtfsFeedMetadata.uiName(): String = localizedName(LocalResources.current)
+
+@Composable
+private fun GtfsImportMessage.uiText(now: Instant): String = when (this) {
+    is GtfsImportMessage.Imported -> {
+        val date = gtfsScreenDateFormatter
+        listOfNotNull(
+            stringResource(R.string.gtfs_imported, feed.uiName()),
+            stringResource(R.string.gtfs_count, feed.routeCount, feed.stopCount, feed.tripCount),
+            stringResource(R.string.gtfs_valid, date.format(feed.validFrom) + " – " + date.format(feed.validTo)),
+            when {
+                feed.isExpired(now) -> stringResource(R.string.gtfs_expired)
+                feed.isNotYetValid(now) -> stringResource(R.string.gtfs_future_date, date.format(feed.validFrom))
+                else -> null
+            }
+        ).joinToString("\n")
+    }
+    GtfsImportMessage.Removed -> stringResource(R.string.gtfs_removed)
+    is GtfsImportMessage.Failure -> {
+        val args = details.map { arg ->
+            if (arg is String) arg.take(160).filterNot { it.isISOControl() } else arg
+        }.toTypedArray()
+        val reason = stringResource(issue.text, *args)
+        if (issue == GtfsIssue.CLEAR_FAILED) reason else stringResource(R.string.gtfs_unchanged, reason)
+    }
 }
 
 @Composable

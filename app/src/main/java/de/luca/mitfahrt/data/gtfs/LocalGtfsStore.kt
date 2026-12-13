@@ -54,7 +54,7 @@ class LocalGtfsStore(
         // Remove the recovery copy before clearing so a later launch cannot restore deleted data.
         synchronized(activeIndexLock) {
             if (!previousDir.deleteRecursively() || !activeDir.deleteRecursively()) {
-                throw GtfsImportException("Der lokale Fahrplan konnte nicht vollständig entfernt werden.")
+                throw GtfsImportException(GtfsIssue.CLEAR_FAILED)
             }
             cachedFeedId = null
             cachedStops = emptyList()
@@ -77,14 +77,14 @@ class LocalGtfsStore(
     ): GtfsImportPreview {
         discardPreview()
         if (!rootDir.isDirectory && !rootDir.mkdirs()) {
-            throw GtfsImportException("Lokales GTFS-Verzeichnis konnte nicht erstellt werden.")
+            throw GtfsImportException(GtfsIssue.FOLDER)
         }
         // A killed process may leave one unconfirmed import. It can never become active on restart.
         rootDir.listFiles()?.filter { it.name.startsWith("staging-") }?.forEach { it.deleteRecursively() }
         val stagingDir = File(rootDir, "staging-${UUID.randomUUID()}")
         try {
             if (!stagingDir.mkdirs()) {
-                throw GtfsImportException("Temporäres GTFS-Verzeichnis konnte nicht erstellt werden.")
+                throw GtfsImportException(GtfsIssue.STAGING)
             }
             val zipFile = File(stagingDir, "input.zip")
             copyBoundedZip(input, zipFile)
@@ -111,7 +111,7 @@ class LocalGtfsStore(
     @Synchronized
     fun activatePreview(preview: GtfsImportPreview): GtfsFeedMetadata {
         val candidate = staged?.takeIf { it.preview === preview }
-            ?: throw GtfsImportException("Diese Vorschau ist nicht mehr verfügbar. Wähle die Datei neu aus.")
+            ?: throw GtfsImportException(GtfsIssue.OUTDATED)
         synchronized(activeIndexLock) {
             swapActiveIndex(File(candidate.directory, "index"))
             cachedFeedId = null
@@ -315,9 +315,7 @@ class LocalGtfsStore(
                 if (read < 0) break
                 totalBytes += read
                 if (totalBytes > limits.maxZipBytes) {
-                    throw GtfsImportException(
-                        "Die GTFS-ZIP-Datei überschreitet das Größenlimit von ${limits.maxZipBytes / (1024 * 1024)} MB."
-                    )
+                    throw GtfsImportException(GtfsIssue.ZIP_SIZE, limits.maxZipBytes / (1024 * 1024))
                 }
                 var offset = 0
                 while (headerCount < 4 && offset < read) {
@@ -330,7 +328,7 @@ class LocalGtfsStore(
             header[0] != 0x50.toByte() ||
             header[1] != 0x4B.toByte()
         ) {
-            throw GtfsImportException("Die ausgewählte Datei ist kein gültiges ZIP-Archiv.")
+            throw GtfsImportException(GtfsIssue.INVALID_ZIP)
         }
     }
 
@@ -346,11 +344,11 @@ class LocalGtfsStore(
                     val entry = zip.nextEntry ?: break
                     entryCount++
                     if (entryCount > limits.maxEntries) {
-                        throw GtfsImportException("Das GTFS-Archiv enthält zu viele Einträge (max. ${limits.maxEntries}).")
+                        throw GtfsImportException(GtfsIssue.ENTRIES, limits.maxEntries)
                     }
                     val normalized = GtfsPathSafety.validateAndNormalizeEntry(entry.name)
                     if (normalized != null && !seenSupported.add(normalized)) {
-                        throw GtfsImportException("Doppelte GTFS-Datei im Archiv: $normalized")
+                        throw GtfsImportException(GtfsIssue.DUPLICATE, normalized)
                     }
 
                     var entryBytes = 0L
@@ -361,10 +359,11 @@ class LocalGtfsStore(
                             if (read < 0) break
                             entryBytes += read
                             totalUnpackedBytes += read
-                            if (entryBytes > limits.maxEntryBytes || totalUnpackedBytes > limits.maxUnpackedBytes) {
-                                throw GtfsImportException(
-                                    "Die entpackten GTFS-Daten überschreiten das Limit von ${limits.maxUnpackedBytes / (1024 * 1024)} MB."
-                                )
+                            if (entryBytes > limits.maxEntryBytes) {
+                                throw GtfsImportException(GtfsIssue.ENTRY_LIMIT, limits.maxEntryBytes / (1024 * 1024))
+                            }
+                            if (totalUnpackedBytes > limits.maxUnpackedBytes) {
+                                throw GtfsImportException(GtfsIssue.UNPACKED, limits.maxUnpackedBytes / (1024 * 1024))
                             }
                             out?.write(buffer, 0, read)
                         }
@@ -377,7 +376,7 @@ class LocalGtfsStore(
         } catch (e: GtfsImportException) {
             throw e
         } catch (e: Exception) {
-            throw GtfsImportException("Das GTFS-ZIP-Archiv ist beschädigt und kann nicht gelesen werden.")
+            throw GtfsImportException(GtfsIssue.CORRUPT)
         }
     }
 
@@ -397,14 +396,10 @@ class LocalGtfsStore(
         val calendarDatesFile = File(rawDir, "calendar_dates.txt")
 
         if (!stopsFile.isFile || !routesFile.isFile || !tripsFile.isFile || !stopTimesFile.isFile) {
-            throw GtfsImportException(
-                "Unvollständiger GTFS-Feed: stops.txt, routes.txt, trips.txt und stop_times.txt sind erforderlich."
-            )
+            throw GtfsImportException(GtfsIssue.REQUIRED)
         }
         if (!calendarFile.isFile && !calendarDatesFile.isFile) {
-            throw GtfsImportException(
-                "Unvollständiger GTFS-Feed: calendar.txt oder calendar_dates.txt ist erforderlich."
-            )
+            throw GtfsImportException(GtfsIssue.CALENDAR)
         }
 
         val (agencyName, timezone) = parseAgency(File(rawDir, "agency.txt"))
@@ -414,7 +409,7 @@ class LocalGtfsStore(
         val rules = if (calendarFile.isFile) parseCalendarRules(calendarFile) else emptyMap()
         val exceptions = if (calendarDatesFile.isFile) parseCalendarExceptions(calendarDatesFile) else emptyMap()
         if (rules.isEmpty() && exceptions.isEmpty()) {
-            throw GtfsImportException("Der GTFS-Feed enthält keine gültigen Verkehrstage.")
+            throw GtfsImportException(GtfsIssue.SERVICE)
         }
 
         val (validFrom, validTo) = resolveValidityRange(feedInfo, rules, exceptions)
@@ -422,13 +417,13 @@ class LocalGtfsStore(
         val routes = parseRoutes(routesFile, translations)
         val trips = parseTrips(tripsFile, routes, translations)
         if (trips.isEmpty()) {
-            throw GtfsImportException("Der GTFS-Feed enthält keine gültigen Fahrten (trips.txt).")
+            throw GtfsImportException(GtfsIssue.TRIPS)
         }
 
         val stopNames = writeStopsIndex(stopsFile, File(indexDir, "stops.tsv"), translations)
         val stopCount = stopNames.size
         if (stopCount <= 0) {
-            throw GtfsImportException("Der GTFS-Feed enthält keine gültigen Haltestellen (stops.txt).")
+            throw GtfsImportException(GtfsIssue.STOPS)
         }
 
         val finalServices = trips.values.mapTo(hashSetOf()) { it.serviceId }.filterTo(hashSetOf()) {
@@ -443,7 +438,7 @@ class LocalGtfsStore(
             tripStopsDir = File(indexDir, "trip_stops").apply { mkdirs() }
         )
         if (stopTimeCount <= 0) {
-            throw GtfsImportException("Der GTFS-Feed enthält keine gültigen Abfahrtszeiten (stop_times.txt).")
+            throw GtfsImportException(GtfsIssue.DEPARTURES)
         }
 
         writeServicesJson(File(indexDir, "services.json"), rules, exceptions)
@@ -487,10 +482,10 @@ class LocalGtfsStore(
             val tz = row("agency_timezone")
             if (tz.isNotBlank()) {
                 runCatching { ZoneId.of(tz) }.getOrElse {
-                    throw GtfsImportException("Ungültige Zeitzone in agency.txt: $tz")
+                    throw GtfsImportException(GtfsIssue.ZONE, tz)
                 }
                 if (timezone != null && timezone != tz) {
-                    throw GtfsImportException("Uneinheitliche Zeitzonen in agency.txt")
+                    throw GtfsImportException(GtfsIssue.ZONES)
                 }
                 timezone = tz
             }
@@ -586,7 +581,7 @@ class LocalGtfsStore(
         val maxDate = feedInfo.endDate
             ?: (rules.values.map { it.endDate } + addedDates).maxOrNull()
         if (minDate == null || maxDate == null || maxDate.isBefore(minDate)) {
-            throw GtfsImportException("Der GTFS-Feed enthält keinen gültigen Gültigkeitszeitraum.")
+            throw GtfsImportException(GtfsIssue.RANGE)
         }
         return minDate to maxDate
     }
@@ -639,7 +634,7 @@ class LocalGtfsStore(
             val cleanTripId = sanitizeField(tripId)
             if (cleanTripId.isBlank() || serviceId.isBlank()) return@readCsv
             if (trips.size >= limits.maxTrips) {
-                throw GtfsImportException("Zu viele Fahrten im GTFS-Feed (max. ${limits.maxTrips}).")
+                throw GtfsImportException(GtfsIssue.TRIP_LIMIT, limits.maxTrips)
             }
             val routeInfo = routes[routeId]
             val line = routeInfo?.label ?: routeId.ifBlank { "?" }
@@ -724,7 +719,7 @@ class LocalGtfsStore(
             val rawName = row("stop_name")
             if (stopId.isBlank() || rawName.isBlank()) return@readCsv
             if (++count > limits.maxStops) {
-                throw GtfsImportException("Zu viele Haltestellen im GTFS-Feed (max. ${limits.maxStops}).")
+                throw GtfsImportException(GtfsIssue.STOP_LIMIT, limits.maxStops)
             }
             val name = sanitizeField(translations.stopNames[stopId] ?: translations.stopNames[rawName] ?: rawName)
             val lat = row("stop_lat").toDoubleOrNull()?.takeIf { it in -90.0..90.0 }
@@ -947,14 +942,14 @@ class LocalGtfsStore(
         restoreActiveIndex()
         val hadActive = activeDir.exists()
         if (previousDir.exists() && (!hadActive || !previousDir.deleteRecursively())) {
-            throw GtfsImportException("Die Sicherung des alten Fahrplans ist noch nicht verfügbar.")
+            throw GtfsImportException(GtfsIssue.BACKUP)
         }
         if (hadActive && !activeDir.renameTo(previousDir)) {
-            throw GtfsImportException("Vorhandener Fahrplan konnte nicht ersetzt werden.")
+            throw GtfsImportException(GtfsIssue.REPLACE_FAILED)
         }
         if (!newIndexDir.renameTo(activeDir)) {
             if (hadActive) previousDir.renameTo(activeDir)
-            throw GtfsImportException("Neuer Fahrplan konnte nicht aktiviert werden.")
+            throw GtfsImportException(GtfsIssue.ACTIVATE_FAILED)
         }
         previousDir.deleteRecursively()
     }

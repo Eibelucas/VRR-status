@@ -1,15 +1,20 @@
 package de.luca.mitfahrt
 
+import android.app.Activity
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import de.luca.mitfahrt.data.AppIconManager
 import de.luca.mitfahrt.data.Stop
+import de.luca.mitfahrt.data.gtfs.LocalGtfsStore
+import de.luca.mitfahrt.data.gtfs.sampleTimetable
 import de.luca.mitfahrt.data.regionProfile
 import de.luca.mitfahrt.data.vrrEnabled
 import de.luca.mitfahrt.shared.transit.BuiltInRegionProfiles
@@ -20,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -83,6 +89,54 @@ class MainActivityOfflineTest {
                 }
                 bitmap.recycle()
             }
+
+            // Exercise the real OpenDocument launcher and result callback with a synthetic provider.
+            fun chooseDocument(data: ByteArray?) {
+                compose.onNodeWithText("Choose GTFS ZIP").performScrollTo().assertIsEnabled().performClick()
+                scenario.onActivity { activity ->
+                    val shadow = shadowOf(activity)
+                    val request = shadow.nextStartedActivityForResult.intent
+                    assertEquals(Intent.ACTION_OPEN_DOCUMENT, request.action)
+                    assertTrue(request.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)!!.contains("application/zip"))
+                    val uri = Uri.parse("content://timetable.test/document/archive.zip")
+                    if (data == null) shadow.receiveResult(request, Activity.RESULT_CANCELED, Intent())
+                    else {
+                        shadowOf(app.contentResolver).registerInputStreamSupplier(uri) { data.inputStream() }
+                        shadow.receiveResult(request, Activity.RESULT_OK, Intent().setData(uri))
+                    }
+                }
+            }
+            fun waitForText(label: String) {
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText(label, substring = true).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            chooseDocument(null)
+            compose.onNodeWithText("Preview").assertDoesNotExist()
+            chooseDocument(sampleTimetable("Nordplatz"))
+            waitForText("Preview")
+            compose.onNodeWithText("Nordplatz", substring = true).performScrollTo().assertIsDisplayed()
+            assertNull(app.localGtfs.currentMetadata())
+            compose.onNodeWithText("Use timetable").performScrollTo().assertIsEnabled().performClick()
+            waitForText("Remove imported timetable")
+            compose.onNodeWithText("Imported Local GTFS · Musterstadt", substring = true).assertExists()
+            val imported = requireNotNull(LocalGtfsStore(app).currentMetadata())
+            assertEquals(2, imported.stopCount)
+            assertEquals(1, imported.tripCount)
+            assertEquals("Musterstadt", imported.agencyName)
+            compose.onNodeWithText("Preview").assertDoesNotExist()
+            chooseDocument("invalid".toByteArray())
+            waitForText("not a valid ZIP")
+            compose.onNodeWithText("existing data was left unchanged", substring = true).assertExists()
+            compose.runOnIdle { store.set("app_language", "de") }
+            waitForText("kein gültiges ZIP-Archiv")
+            compose.onNodeWithText("not a valid ZIP", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Vorschau").assertDoesNotExist()
+            compose.runOnIdle { store.set("app_language", "en") }
+            waitForText("not a valid ZIP")
+            compose.onNodeWithText("Preview").assertDoesNotExist()
+            assertEquals(imported, LocalGtfsStore(app).currentMetadata())
+            assertFalse(store.current().vrrEnabled())
         }
     }
 }

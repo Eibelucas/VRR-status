@@ -354,12 +354,13 @@ class GtfsLocalImportTest {
         vm.confirmGtfsImport()
         awaitCondition { !vm.gtfsImportBusy.value && vm.localGtfs.value != null }
         assertNull(vm.gtfsImportPreview.value)
-        assertTrue(vm.gtfsImportMessage.value?.contains("Importiert:") == true)
+        assertEquals(GtfsImportMessage.Imported(requireNotNull(vm.localGtfs.value)), vm.gtfsImportMessage.value)
 
         assertEquals(BuiltInRegionProfiles.MOENCHENGLADBACH.id, vm.search.value.regionId)
         vm.switchToLocalMode()
         awaitCondition { vm.search.value.regionId == BuiltInRegionProfiles.LOCAL_ONLY.id }
 
+        vm.settingsStore.set("app_language", "en")
         vm.query("Musterhalt")
         vm.search()
         awaitCondition { !vm.search.value.loading && vm.search.value.searched }
@@ -373,11 +374,38 @@ class GtfsLocalImportTest {
         assertFalse(board.liveMapVisible)
         assertEquals(1, board.departures.size)
         assertEquals("L99", board.departures.single().status.line)
+        val notice = requireNotNull(vm.search.value.boardNotice)
+        assertTrue(notice, notice.contains("Local GTFS · Offline-Testbetrieb"))
+        assertTrue(notice, notice.contains("scheduled times only"))
         assertEquals(ResolvedTimeState.SCHEDULE_ONLY, board.departures.single().status.time.state)
         assertEquals("GTFS lokal · Offline-Testbetrieb", board.departures.single().status.time.plannedProvenance?.source?.displayName)
         assertNotNull(board.departures.single().status.time.plannedProvenance?.validUntil)
 
         assertEquals(0, vrrCalls.get())
+    }
+
+    @Test
+    fun entryAndArchiveSizeErrorsDescribeTheCorrectLimitInBothLanguages() {
+        val bytes = buildGtfsZip("stops.txt" to "a".repeat(1024 * 1024 + 1))
+        val oneMb = 1024L * 1024
+        for ((limits, issue) in listOf(
+            GtfsImportLimits(maxEntryBytes = oneMb) to GtfsIssue.ENTRY_LIMIT,
+            GtfsImportLimits(maxUnpackedBytes = oneMb) to GtfsIssue.UNPACKED
+        )) {
+            val store = LocalGtfsStore(tempRoot, limits)
+            val ex = org.junit.Assert.assertThrows(GtfsImportException::class.java) {
+                store.prepareZip(bytes.inputStream())
+            }
+            assertEquals(issue, ex.issue)
+            assertEquals(listOf(oneMb / (1024 * 1024)), ex.details.toList())
+            for (lang in listOf("de", "en")) {
+                val strings = de.luca.mitfahrt.data.AppLocale.resources(app, lang)
+                val message = strings.getString(ex.issue.text, *ex.details)
+                assertTrue(message, message.contains("1 MB"))
+                assertTrue(message, message.contains(if (lang == "de") "überschreit" else "exceeds"))
+            }
+            assertNull(store.currentMetadata())
+        }
     }
 
     private fun expectImportFailure(block: () -> Unit) {

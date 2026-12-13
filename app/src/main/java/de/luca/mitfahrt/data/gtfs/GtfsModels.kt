@@ -1,5 +1,7 @@
 package de.luca.mitfahrt.data.gtfs
 
+import androidx.annotation.StringRes
+import de.luca.mitfahrt.R
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -8,7 +10,48 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import de.luca.mitfahrt.shared.transit.PickupMode
 
-class GtfsImportException(message: String) : Exception(message)
+/** Keep diagnostics stable and free of feed content. Translate only for the current UI. */
+enum class GtfsIssue(@StringRes val text: Int) {
+    CLEAR_FAILED(R.string.gtfs_error_clear_failed),
+    FOLDER(R.string.gtfs_error_folder),
+    STAGING(R.string.gtfs_error_staging),
+    OUTDATED(R.string.gtfs_error_outdated),
+    ZIP_SIZE(R.string.gtfs_error_zip_size),
+    INVALID_ZIP(R.string.gtfs_error_invalid_zip),
+    ENTRIES(R.string.gtfs_error_entries),
+    DUPLICATE(R.string.gtfs_error_duplicate),
+    UNPACKED(R.string.gtfs_error_unpacked),
+    CORRUPT(R.string.gtfs_error_corrupt),
+    REQUIRED(R.string.gtfs_error_required),
+    CALENDAR(R.string.gtfs_error_calendar),
+    SERVICE(R.string.gtfs_error_service),
+    TRIPS(R.string.gtfs_error_trips),
+    STOPS(R.string.gtfs_error_stops),
+    DEPARTURES(R.string.gtfs_error_departures),
+    ZONE(R.string.gtfs_error_zone),
+    ZONES(R.string.gtfs_error_zones),
+    RANGE(R.string.gtfs_error_range),
+    TRIP_LIMIT(R.string.gtfs_error_trip_limit),
+    STOP_LIMIT(R.string.gtfs_error_stop_limit),
+    BACKUP(R.string.gtfs_error_backup),
+    REPLACE_FAILED(R.string.gtfs_error_replace_failed),
+    ACTIVATE_FAILED(R.string.gtfs_error_activate_failed),
+    PATH_INVALID(R.string.gtfs_error_path_invalid),
+    PATH_EMPTY(R.string.gtfs_error_path_empty),
+    PATH_UNSAFE(R.string.gtfs_error_path_unsafe),
+    PATH_DEPTH(R.string.gtfs_error_path_depth),
+    OPEN_FAILED(R.string.gtfs_error_open_failed),
+    ENTRY_LIMIT(R.string.gtfs_error_entry_limit),
+    READ_FAILED(R.string.gtfs_error_read_failed)
+}
+
+class GtfsImportException(val issue: GtfsIssue, vararg val details: Any) : Exception(issue.name)
+
+sealed interface GtfsImportMessage {
+    data class Imported(val feed: GtfsFeedMetadata) : GtfsImportMessage
+    data object Removed : GtfsImportMessage
+    data class Failure(val issue: GtfsIssue, val details: List<Any> = emptyList()) : GtfsImportMessage
+}
 
 /** Resource limits guarding local GTFS ZIP ingestion against zip bombs and oversized feeds. */
 data class GtfsImportLimits(
@@ -62,6 +105,12 @@ data class GtfsFeedMetadata(
             val label = publisherName.ifBlank { agencyName }.trim()
             return if (label.isNotEmpty()) "GTFS lokal · $label" else "GTFS lokal"
         }
+}
+
+internal fun GtfsFeedMetadata.localizedName(strings: android.content.res.Resources): String {
+    val label = publisherName.ifBlank { agencyName }.trim()
+    return if (label.isEmpty()) strings.getString(R.string.search_gtfs_plain)
+        else strings.getString(R.string.search_gtfs_name, label)
 }
 
 /** Whether the imported timetable can supply the current offline departure board. */
@@ -185,18 +234,18 @@ object GtfsPathSafety {
             rawName.contains('\\') ||
             rawName.contains(':')
         ) {
-            throw GtfsImportException("Ungültiger Dateipfad im GTFS-Archiv: $rawName")
+            throw GtfsImportException(GtfsIssue.PATH_INVALID, rawName)
         }
         val trimmed = rawName.removeSuffix("/")
         if (trimmed.isEmpty()) {
-            throw GtfsImportException("Ungültiger leerer Pfad im GTFS-Archiv.")
+            throw GtfsImportException(GtfsIssue.PATH_EMPTY)
         }
         val segments = trimmed.split('/')
         if (segments.any { it.isEmpty() || it == "." || it == ".." }) {
-            throw GtfsImportException("Unsicherer Pfad im GTFS-Archiv: $rawName")
+            throw GtfsImportException(GtfsIssue.PATH_UNSAFE, rawName)
         }
         if (segments.size > 2) {
-            throw GtfsImportException("Zu tief verschachtelter Pfad im GTFS-Archiv: $rawName")
+            throw GtfsImportException(GtfsIssue.PATH_DEPTH, rawName)
         }
         if (rawName.endsWith("/")) return null
         val fileName = segments.last().lowercase(Locale.ROOT)

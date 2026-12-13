@@ -7,6 +7,9 @@ import androidx.lifecycle.viewModelScope
 import de.luca.mitfahrt.data.*
 import de.luca.mitfahrt.data.gtfs.GtfsImportException
 import de.luca.mitfahrt.data.gtfs.GtfsImportPreview
+import de.luca.mitfahrt.data.gtfs.GtfsImportMessage
+import de.luca.mitfahrt.data.gtfs.GtfsIssue
+import de.luca.mitfahrt.data.gtfs.localizedName
 import de.luca.mitfahrt.reports.DelayEvidence
 import de.luca.mitfahrt.shared.transit.BuiltInRegionProfiles
 import de.luca.mitfahrt.shared.transit.ResolvedStopBoard
@@ -791,7 +794,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     val localGtfs = app.localGtfs.metadata
     private val gtfsBusyState = MutableStateFlow(false)
     val gtfsImportBusy = gtfsBusyState.asStateFlow()
-    private val gtfsMessageState = MutableStateFlow<String?>(null)
+    private val gtfsMessageState = MutableStateFlow<GtfsImportMessage?>(null)
     val gtfsImportMessage = gtfsMessageState.asStateFlow()
     private val gtfsPreviewState = MutableStateFlow<GtfsImportPreview?>(null)
     val gtfsImportPreview = gtfsPreviewState.asStateFlow()
@@ -805,11 +808,11 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         try {
             app.localGtfs.clear()
         } catch (e: GtfsImportException) {
-            gtfsMessageState.value = e.message
+            gtfsMessageState.value = GtfsImportMessage.Failure(e.issue, e.details.toList())
             return
         }
         gtfsPreviewState.value = null
-        gtfsMessageState.value = "Importierter GTFS-Fahrplan wurde entfernt."
+        gtfsMessageState.value = GtfsImportMessage.Removed
         if (settingsStore.current().regionProfile().id == BuiltInRegionProfiles.LOCAL_ONLY.id) {
             backToStops()
         }
@@ -833,15 +836,15 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
                     }.getOrNull()?.takeIf { it.isNotBlank() } ?: "gtfs.zip"
 
                     val stream = app.contentResolver.openInputStream(source)
-                        ?: throw GtfsImportException("Die ausgewählte Datei konnte nicht geöffnet werden.")
+                        ?: throw GtfsImportException(GtfsIssue.OPEN_FAILED)
                     stream.use { app.localGtfs.prepareZip(it, fileName) }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: GtfsImportException) {
-                gtfsMessageState.value = "${e.message} Vorhandene Daten blieben unverändert."
+                gtfsMessageState.value = GtfsImportMessage.Failure(e.issue, e.details.toList())
             } catch (_: Exception) {
-                gtfsMessageState.value = "GTFS-ZIP konnte nicht gelesen werden. Vorhandene Daten blieben unverändert."
+                gtfsMessageState.value = GtfsImportMessage.Failure(GtfsIssue.READ_FAILED)
             } finally {
                 gtfsBusyState.value = false
             }
@@ -867,17 +870,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val meta = withContext(Dispatchers.IO) { app.localGtfs.activatePreview(candidate) }
                 gtfsPreviewState.value = null
-                val dateFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy")
-                val rangeText = "${dateFmt.format(meta.validFrom)}–${dateFmt.format(meta.validTo)}"
-                val now = Instant.now()
-                gtfsMessageState.value = buildString {
-                    append("Importiert: ${meta.sourceDisplayName} (${meta.stopCount} Halte, ${meta.tripCount} Fahrten, gültig $rangeText).")
-                    if (meta.isExpired(now)) {
-                        append(" Hinweis: Dieser Fahrplan ist bereits abgelaufen und liefert aktuell keine Abfahrten.")
-                    } else if (meta.isNotYetValid(now)) {
-                        append(" Hinweis: Dieser Fahrplan ist erst ab ${dateFmt.format(meta.validFrom)} gültig.")
-                    }
-                }
+                gtfsMessageState.value = GtfsImportMessage.Imported(meta)
                 if (settingsStore.current().regionProfile().id == BuiltInRegionProfiles.LOCAL_ONLY.id &&
                     mutable.value.selectedStop != null
                 ) {
@@ -886,9 +879,9 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: GtfsImportException) {
-                gtfsMessageState.value = "${e.message} Vorhandene Daten blieben unverändert."
+                gtfsMessageState.value = GtfsImportMessage.Failure(e.issue, e.details.toList())
             } catch (_: Exception) {
-                gtfsMessageState.value = "Der Fahrplan konnte nicht übernommen werden."
+                gtfsMessageState.value = GtfsImportMessage.Failure(GtfsIssue.ACTIVATE_FAILED)
             } finally {
                 gtfsBusyState.value = false
             }
@@ -1244,33 +1237,36 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun buildBoardNotice(regionId: String, board: ResolvedStopBoard): String? {
+        val strings = AppLocale.resources(app, settingsStore.state.value.string(AppLocale.SETTING_KEY))
         val dateFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy")
         val gtfsMeta = if (regionId == BuiltInRegionProfiles.LOCAL_ONLY.id) app.localGtfs.currentMetadata() else null
         return when {
             TransitSources.VRR_EFA_ID in board.unavailableSourceIds && board.departures.isNotEmpty() ->
-                "VRR gerade nicht erreichbar – Anzeige nutzt lokalen Fahrplan."
+                strings.getString(R.string.gtfs_board_unreachable)
             board.departures.any { it.isFictionalNotLive } ->
-                "Testdaten – nicht live."
+                strings.getString(R.string.gtfs_board_test)
             regionId == BuiltInRegionProfiles.LOCAL_ONLY.id && gtfsMeta != null && board.departures.isNotEmpty() ->
-                "${gtfsMeta.sourceDisplayName} · gültig ${dateFmt.format(gtfsMeta.validFrom)}–${dateFmt.format(gtfsMeta.validTo)} · nur Planzeiten, keine Netzanfragen."
+                strings.getString(R.string.gtfs_board, gtfsMeta.localizedName(strings),
+                    "${dateFmt.format(gtfsMeta.validFrom)}–${dateFmt.format(gtfsMeta.validTo)}")
             else -> null
         }
     }
 
     private fun emptyBoardError(settings: AppSettings, board: ResolvedStopBoard): String? {
         val profile = settings.regionProfile()
+        val strings = AppLocale.resources(app, settings.string(AppLocale.SETTING_KEY))
         val dateFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy")
         val gtfsMeta = if (profile.id == BuiltInRegionProfiles.LOCAL_ONLY.id) app.localGtfs.currentMetadata() else null
         val now = board.evaluatedAt
         return when {
             regionUsesVrr(settings) && !settings.vrrEnabled() ->
-                "VRR ist deaktiviert. Kein lokaler Fahrplan vorhanden."
+                strings.getString(R.string.gtfs_board_off)
             profile.id == BuiltInRegionProfiles.LOCAL_ONLY.id && gtfsMeta != null && gtfsMeta.isExpired(now) ->
-                "Lokaler GTFS-Fahrplan ist abgelaufen (gültig bis ${dateFmt.format(gtfsMeta.validTo)}). Bitte eine aktuelle GTFS-ZIP importieren."
+                strings.getString(R.string.gtfs_board_expired, dateFmt.format(gtfsMeta.validTo))
             profile.id == BuiltInRegionProfiles.LOCAL_ONLY.id && gtfsMeta != null && gtfsMeta.isNotYetValid(now) ->
-                "Lokaler GTFS-Fahrplan ist erst ab ${dateFmt.format(gtfsMeta.validFrom)} gültig."
+                strings.getString(R.string.gtfs_future_date, dateFmt.format(gtfsMeta.validFrom))
             profile.id == BuiltInRegionProfiles.LOCAL_ONLY.id ->
-                "Kein lokaler Fahrplan für diese Haltestelle gespeichert."
+                strings.getString(R.string.gtfs_board_missing)
             else -> null
         }
     }
